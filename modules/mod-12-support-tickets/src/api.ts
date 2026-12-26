@@ -11,6 +11,7 @@ import type {
   MailboxStatus,
   Priority,
   PublicTicket,
+  RequesterErasure,
   SlaPolicy,
   SlaPolicyVersion,
   Status,
@@ -66,7 +67,8 @@ export interface WebIntakeResult {
  * What the server says about signing in: with single sign-on the credentials
  * belong to PS-01 Identity, without it to this module's own admin account.
  */
-export type AuthMode = { sso: false } | { sso: true; org: string };
+/** `defaultCredentials`: the shipped admin login still works here — a development install. */
+export type AuthMode = ({ sso: false } | { sso: true; org: string }) & { defaultCredentials: boolean };
 
 export interface SettingsView {
   settings: HelpdeskSettings;
@@ -75,6 +77,8 @@ export interface SettingsView {
   notification_configured: boolean;
   mailbox_configured: boolean;
   files_configured: boolean;
+  /** Copies in PS-06 an erasure still has to delete. */
+  files_pending: number;
   public_base_url: string;
 }
 
@@ -107,9 +111,11 @@ export const api = {
   /** Which credentials this deployment accepts — readable before signing in. */
   authMode: () => request<AuthMode>('/api/auth-mode'),
   /** Who is signed in, and what they may do here (`view` / `edit` / `manage`). */
-  me: () => request<{ access: AccessLevel }>('/api/me'),
+  me: () => request<{ agent: string; access: AccessLevel }>('/api/me'),
   config: () => request<AppConfig>('/api/config'),
   agents: () => request<{ agents: Agent[] }>('/api/agents'),
+  saveAgent: (id: number | null, values: { name: string; email: string }) =>
+    request<Agent>(id === null ? '/api/agents' : `/api/agents/${id}`, { method: id === null ? 'POST' : 'PUT', body: JSON.stringify(values) }),
   dashboard: () => request<Dashboard>('/api/dashboard'),
 
   // ── Tickets (agent) ────────────────────────────────────────────────
@@ -140,6 +146,8 @@ export const api = {
   savePolicy: (policy: SlaPolicy) => request<PolicyView>('/api/sla-policy', { method: 'PUT', body: JSON.stringify(policy) }),
   settings: () => request<SettingsView>('/api/settings'),
   saveSettings: (values: Record<string, unknown>) => request<SettingsView>('/api/settings', { method: 'PUT', body: JSON.stringify(values) }),
+  previewErasure: (email: string) => request<RequesterErasure>('/api/erasures/preview', post({ email })),
+  eraseRequester: (email: string) => request<RequesterErasure>('/api/erasures', post({ email })),
   mailbox: () => request<MailboxStatus>('/api/mailbox'),
   testMailbox: () => request<{ mailbox: string; exists: number; unseen: number }>('/api/mailbox/test', post()),
   pollMailbox: () => request<{ fetched: number; taken: MailIngest[]; duplicates: number; remaining: number }>('/api/mailbox/poll', post()),

@@ -4,23 +4,24 @@ import {
   admitService,
   checkCredentials,
   clearedCookie,
-  COOKIE_NAME,
   createToken,
   parseBearer,
-  parseCookies,
   SERVICE_HEADER,
   sessionCookie,
   verifyIdentityPrincipal,
   verifyToken,
   type AuthConfig,
   type SeamFetch,
+  sessionCookieOf,
 } from './auth.js';
 import { identifyCaller, type ServiceCaller } from './callers.js';
 import { DomainError, fail, optionalInt, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
 import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
+import { exportSubject } from './export.js';
 import { Transport } from './transport.js';
 import { publicRegistry } from './bank-registry.js';
 import { renderIniLetter } from './ini-letter.js';
@@ -51,7 +52,7 @@ import {
   type OrderContext,
   type VopMode,
 } from './orders.js';
-import { countExchanges, exchangeDetail, listExchanges, sqliteRecorder } from './exchanges.js';
+import { countExchanges, exchangeDetail, listExchanges, pruneExchanges, sqliteRecorder } from './exchanges.js';
 import { chainHead, verifyChain } from './chain.js';
 import {
   countDownloads,
@@ -118,6 +119,8 @@ import type { BtfInput } from '../shared/types.js';
  */
 
 export interface AppOptions {
+  /** EBICS_EXCHANGE_RETENTION_DAYS, applied on every tick; 0 or unset keeps the conversations. */
+  exchangeRetentionDays?: number;
   db: Database.Database;
   auth: AuthConfig;
   /** 64 hex characters — the key store's encryption key. */
@@ -283,7 +286,7 @@ export function createApp(opts: AppOptions): express.Express {
   app.use(express.json({ limit: '8mb' }));
 
   const sessionOk = (req: Request): boolean => {
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+    const token = parseBearer(req.headers.authorization) ?? sessionCookieOf(req);
     return token !== undefined && token !== null && token !== '' && verifyToken(auth, token);
   };
 
@@ -298,10 +301,10 @@ export function createApp(opts: AppOptions): express.Express {
       next();
       return;
     }
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+    const token = parseBearer(req.headers.authorization) ?? sessionCookieOf(req);
     if (token && auth.identityUrl) {
       const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void verifyIdentityPrincipal(auth.identityUrl, token, doFetch)
+      void verifyIdentityPrincipal(auth.identityUrl, auth.identityOrg, token, doFetch)
         .then((principal) => {
           if (principal === null) {
             res.status(401).json({ error: 'Authentication required' });
@@ -807,10 +810,21 @@ export function createApp(opts: AppOptions): express.Express {
     })().catch(next);
   });
 
+  /**
+   * Subject access / portability: everything this service holds about one
+   * person (server/export.ts). A caller granted `export` — the operator's own
+   * token (deploy/export-subject.mjs), or a person.
+   */
+  app.get('/api/export', requireCaller('export'), (req, res) => {
+    const subject = typeof req.query.subject === 'string' ? req.query.subject.trim() : '';
+    if (!subject) fail(422, 'subject query parameter is required');
+    res.json(exportSubject(db, subject, now()));
+  });
+
   app.get('/api/orders', requireCaller('orders'), (req, res) => {
     const query = req.query as Record<string, unknown>;
     const page = pageParams(query);
-    const filter = { connection: optionalText(query, 'connection') };
+    const filter = { connection: optionalText(query, 'connection'), msgId: optionalText(query, 'msg_id') };
     res.json({ orders: listOrders(db, { ...filter, ...page }), total: countOrders(db, filter), ...page });
   });
 
@@ -977,7 +991,11 @@ export function createApp(opts: AppOptions): express.Express {
 
   app.post('/api/tick', requireCaller('tick'), (req, res, next) => {
     void (async () => {
-      res.json(await tick(exchangeCtx(req)));
+      const result = await tick(exchangeCtx(req));
+      // Here and not only on the internal ticker: a generated stack drives this
+      // route instead, so EBICS_EXCHANGE_RETENTION_DAYS never took effect there.
+      const pruned = pruneExchanges(db, opts.exchangeRetentionDays ?? 0, now);
+      res.json({ ...result, exchanges_pruned: pruned });
     })().catch(next);
   });
 
@@ -995,6 +1013,11 @@ export function createApp(opts: AppOptions): express.Express {
     // stack trace: the recovery is an operator action, not a code fix.
     if (err instanceof KeyStoreError) {
       res.status(500).json({ error: err.message });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

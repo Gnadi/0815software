@@ -55,7 +55,7 @@ export function ProfileRequestsView({ ownEmployeeId, onOpen, onAuthLost }: { own
           <p className="resource__desc">Names and private addresses people asked to change. Approving writes the new value into the record.</p>
         </div>
       </div>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <label className="mono table__id">
         <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> SHOW DECIDED ONES TOO
       </label>
@@ -105,7 +105,7 @@ export function ProfileRequestsView({ ownEmployeeId, onOpen, onAuthLost }: { own
                       <button className="rowbtn mono" disabled={busy} onClick={() => void run(() => api.approveChange(r.id))}>
                         APPROVE
                       </button>
-                      <input className="field__input" placeholder="Why not?" value={notes[r.id] ?? ''} onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })} />
+                      <input aria-label="Reason for refusing" className="field__input" placeholder="Why not?" value={notes[r.id] ?? ''} onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })} />
                       <button className="rowbtn rowbtn--danger mono" disabled={busy || !(notes[r.id] ?? '').trim()} onClick={() => void run(() => api.rejectChange(r.id, notes[r.id]!.trim()))}>
                         REJECT
                       </button>

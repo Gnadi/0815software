@@ -12,7 +12,7 @@ cron entry point). Tests: `deploy/test/backup-offsite.test.ts`,
 | Event | Data | Why |
 | --- | --- | --- |
 | Shutdown, reboot, `docker compose down`/`up` | **safe** | Every service and module writes to a SQLite file on its own Docker volume (`/data/data.db`). Nothing lives only in memory; containers restart by themselves (`restart: unless-stopped`). |
-| Power cut or crash mid-operation | **safe up to the last completed save** | SQLite in WAL mode commits atomically: a transaction is either fully on disk or not at all, and the database is never left half-written. The one request in flight at that instant may be lost and has to be repeated. |
+| Power cut or crash mid-operation | **safe up to the last completed save** | SQLite in WAL mode commits atomically: a transaction is either fully on disk or not at all, and the database is never left half-written. Every package runs with `synchronous = FULL`: a save is confirmed once it is on the disk, not when the system gets round to it. The one request in flight at that instant may be lost and has to be repeated. |
 | A bad update, an operator mistake | **last snapshot** | The last `BACKUP_KEEP_LOCAL` snapshots stay on each volume, so you can roll back without fetching anything. |
 | The disk or the whole machine dies, theft, fire | **last archive that left the host** | Only what is on a target in `BACKUP_TARGETS` survives this. **Without a target, nothing does.** |
 | Ransomware on the host | **depends on the target** | Something with root on the host can reach every target the host can write to. See [Making a target tamper-proof](#making-a-target-tamper-proof). |
@@ -23,6 +23,9 @@ so a customer who cannot lose a day runs it more often (e.g. `0 */4 * * *`).
 
 ## What a run does
 
+0. The containers that must be in the backup come from `manifest.json` (every
+   service and module of the stack). One that is stopped, restarting or does
+   not answer makes the run a failure — it is never skipped as "no data".
 1. Every running container that ships `scripts/backup.mjs` snapshots its
    database (better-sqlite3's online backup API — never a file copy of a live
    database) and its files folders (MOD-01 documents, MOD-08 exports, MOD-09
@@ -33,7 +36,14 @@ so a customer who cannot lose a day runs it more often (e.g. `0 */4 * * *`).
    loss and checked against their pinned digest (offline: loaded again from
    the bundle, `load.sh`, docs/NETWORK.md) — and nothing of the business. PS-14's own database (who installed what, the call log) is
    backed up like every service's.
-2. Older `run-*` folders beyond `BACKUP_KEEP_LOCAL` are deleted.
+   Each is asked first how big its snapshot will be and how much room its
+   volume has. Without room for it and 64 MiB more, that service is not
+   snapshotted and the run fails and says so: filling the disk would stop the
+   live databases on it. The same goes for the copy on the host
+   (`BACKUP_WORK_DIR`), where the snapshot in the container is kept.
+2. Older `run-*` folders beyond `BACKUP_KEEP_LOCAL` are deleted, after a
+   failed snapshot too (with its half-written folder): a full volume is the
+   usual reason for one.
 3. The snapshots, plus the stack's `.env`, `docker-compose.yml`, `Caddyfile`,
    `manifest.json` and monitoring config, are packed into **one** archive:
    `0815-<customer>-<YYYYMMDDTHHMMSSZ>.bak`. The `.env` is included because a
@@ -42,8 +52,9 @@ so a customer who cannot lose a day runs it more often (e.g. `0 */4 * * *`).
 4. The archive is encrypted — AES-256-GCM, key from scrypt over
    `BACKUP_PASSPHRASE`, the header authenticated too — and copied to every
    target. Each target then applies retention.
-5. The outcome goes to `backup-status.json`; a failure is POSTed to
-   `BACKUP_ALERT_URL`, a success pings `BACKUP_HEARTBEAT_URL`.
+5. A failure is POSTed to `BACKUP_ALERT_URL`, a success pings
+   `BACKUP_HEARTBEAT_URL`; the outcome goes to `backup-status.json`. A mistake
+   in `backup.env` counts as a failed run and is alerted the same way.
 
 The run exits non-zero unless every container was snapshotted **and** every
 target holds the archive. Half a backup still gets uploaded, but it is
@@ -93,7 +104,8 @@ is refused unless `BACKUP_ALLOW_SAME_DISK=yes`.
 
 **SFTP** (`sftp://user@host[:port]/path`): a NAS or a server reachable over
 SSH. Only SFTP is used, never a shell, so a transfer-only account is enough.
-It runs in batch mode — no password prompts — so log in with a key:
+It runs in batch mode — no password prompts — so log in with a key, as the user
+the job runs as (root, with a stack on release images):
 
 ```sh
 ssh-keygen -t ed25519 -f /root/.ssh/0815-backup -N ''          # once, on the host
@@ -104,7 +116,9 @@ echo 'BACKUP_SFTP_IDENTITY=/root/.ssh/0815-backup' >> backup.env
 ```
 
 An unknown host key is refused rather than accepted silently; `check` says
-which command adds it.
+which command adds it. `backup.sh` of a stack on release images shows the job
+this host's `~/.ssh/known_hosts` and the key file, both read-only; a file
+elsewhere goes into `BACKUP_SFTP_KNOWN_HOSTS`.
 
 **S3-compatible storage** (`s3://bucket/prefix`): AWS, Hetzner Object
 Storage, IONOS, Wasabi, Backblaze B2, or MinIO on your own NAS. Set
@@ -179,14 +193,17 @@ A stack built from the checkout runs the repository's script:
 ```
 
 `verify` is the weekly restore drill: on every target it fetches the newest
-archive, decrypts it, checks every database in it is really a SQLite file and
-that `.env` is there, and fails when the newest is more than 36 hours old.
+archive, decrypts it, checks that every service and module of the stack and
+the `.env` are in it, runs SQLite's `integrity_check` on every database, and fails when the newest is more than 36 hours old.
 
 Host requirements, for a stack built from the checkout: Docker with the
-compose plugin, Node 22, `tar`, and the `sftp` client for sftp:// targets (the
+compose plugin, Node 22.13 or newer, `tar`, and the `sftp` client for sftp:// targets (the
 setup image brings all of these for `backup.sh`). Nothing is installed from npm. The working
 folder (`.backup-work` in the stack directory, or `BACKUP_WORK_DIR`) needs
-room for about twice the size of all data.
+room for about twice the size of all data. Every run makes a folder of its own
+in it and deletes only that. While a run or an applied restore works, a
+`.backup.lock` in the stack directory keeps a second one from starting; the
+lock of a killed run expires after five minutes.
 
 ## Restoring
 
@@ -198,10 +215,68 @@ node <repo>/deploy/backup.mjs restore /opt/customers/xy --archive NAME --apply -
 
 Without `--apply`, `restore` only fetches, decrypts and unpacks the archive
 into `<stack>/restore-<stamp>/` and changes nothing that is running. With
-`--apply --yes` it then stops the stack, writes every service's snapshot into
-its volume (removing stale `-wal`/`-shm` files first — a stale WAL next to a
-restored database would be replayed into it), puts the files folders back,
-and starts the stack; pending schema migrations apply on boot.
+`--apply --yes` it then checks every database of the archive while the stack
+still runs, stops it, writes every service's snapshot into its volume (moving
+the present database with its `-wal`/`-shm` aside — a stale WAL next to a
+restored database would be replayed into it), puts the files folders back, and
+starts the stack; pending schema migrations apply on boot.
+
+**It is all or nothing.** The present data stays on the volume as
+`*.before-restore` until every service has been written. Fails one of them — a
+missing image, a full volume — all go back to what they had and the stack runs
+again as before. A new host has nothing to go back to: there the stack stays
+stopped, and the message names every service. Each volume needs room for the
+archive's data beside its own; without it the restore stops before it changes
+anything.
+
+### What the archive does not know
+
+The archive is from last night, and the world went on until the crash. Three
+things left the house since and are in none of the restored databases. Do this
+**before anybody works in the stack** — `restore` says so at the end, too:
+
+1. **Number ranges.** Invoices, credit notes, offers and orders sent since the
+   archive carry numbers the stack would now give out again. Find the last one
+   sent (sent mail, the customers, the bank) and move the range past it. With
+   PS-10, once per range, `used_through` being the last number sent — the call
+   itself takes the next one, so write down what became of it:
+
+   ```sh
+   curl -X POST https://<platform domain>/number/api/next -H "Authorization: Bearer <admin token>" \
+     -H 'Content-Type: application/json' -d '{"scope":"invoice","used_through":123,"key":"restore-2026-12-24"}'
+   ```
+
+   (`<admin token>` is the answer of `POST /number/api/login` with
+   `PS10_ADMIN_PASSWORD` from `.env`.) Without PS-10 a module numbers from its own
+   documents: enter the missing ones first, in their old order.
+2. **Payments.** A payment run handed to the bank since the archive is open
+   again, and would be paid twice if it were sent again. Compare the open runs
+   with the bank statement first, and mark as paid what the bank has.
+3. **Documents.** Enter the invoices, orders and receipts of the missing hours
+   again, with the numbers and dates they were sent with. They exist outside: a
+   customer or the tax office holds them.
+
+The services are also not from one instant: they are snapshotted one after the
+other, a few seconds to minutes apart. A document that crossed from one to
+another in that time can be in the first and not in the second.
+
+### Erasures
+
+An archive from before an erasure brings the person back. So keep a file
+`erasures.txt` in the stack folder — outside the databases, which are what a
+restore overwrites — and add a line whenever somebody is erased:
+
+```
+2026-12-24 ada@example.com — PS-01, PS-11, MOD-07 (orders 2026-0012, 2026-0019)
+```
+
+After `--apply`, `restore` prints the lines from the archive's day on: erase
+those people again before the stack is used. The file is in every archive; a
+line written after the last backup is lost with the host, so note an erasure
+where you keep the passphrase, too, if the host itself could go. A line can go
+once the oldest archive is younger than it (twelve months with the default
+retention) — until then it is the one place that still names the person, and
+needed to keep the promise made to them.
 
 ### After a bad update (same host)
 
@@ -216,11 +291,11 @@ Your current `.env` and compose file are kept; the archived copies are in
 For an even quicker rollback without any target, the last snapshots are still
 on each volume under `/data/backups/run-*`: stop the container, copy the
 `backup-*.db` over `/data/data.db` (deleting `data.db-wal` and `data.db-shm`),
-start it.
+start it — it takes the file over as its own.
 
 ### After losing the host
 
-1. New machine: install Docker, Node 22 and `tar`; clone this repository to the
+1. New machine: install Docker, Node 22.13 or newer and `tar`; clone this repository to the
    same path as before (the compose file's build contexts point there — if it
    has to be elsewhere, fix the `context:` lines after step 3).
 2. Recreate the stack folder with just `backup.env`: the target and the

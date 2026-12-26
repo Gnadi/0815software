@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, errorText, type ReportAlert } from '../api';
+import { parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 
 /**
  * "Tell me when …" — a person's thresholds on this report's figure: the named
@@ -31,14 +33,14 @@ export function AlertsPanel({ reportId, columns }: { reportId: number; columns: 
   return (
     <div className="alerts">
       <div className="field__label mono">TELL ME WHEN THE FIRST ROW’S …</div>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <form
         className="alerts__form"
         onSubmit={(e) => {
           e.preventDefault();
           setError('');
           api
-            .createAlert(reportId, { column, op, threshold: Number(threshold.replace(',', '.')) })
+            .createAlert(reportId, { column, op, threshold: parseDecimal(threshold) ?? NaN })
             .then(() => {
               setThreshold('');
               return load();
@@ -57,7 +59,7 @@ export function AlertsPanel({ reportId, columns }: { reportId: number; columns: 
           <option value="above">goes above</option>
           <option value="below">goes below</option>
         </select>
-        <input className="field__input" inputMode="decimal" value={threshold} onChange={(e) => setThreshold(e.target.value)} placeholder="value" aria-label="Threshold" />
+        <DecimalInput signed value={threshold} onText={setThreshold} placeholder="value" aria-label="Threshold" />
         <button className="btn mono" type="submit" disabled={!column || threshold.trim() === ''}>
           ADD
         </button>
@@ -67,7 +69,9 @@ export function AlertsPanel({ reportId, columns }: { reportId: number; columns: 
           {alerts.map((a) => (
             <li key={a.id}>
               {a.column_name} {a.op} {a.threshold}{' '}
-              <button className="btn btn--ghost mono" onClick={() => void api.deleteAlert(a.id).then(load).catch((err) => setError(errorText(err, 'Could not remove it')))}>
+              <button className="btn btn--ghost mono" onClick={() => {
+                  if (window.confirm(`Remove the alert "${a.column_name} ${a.op} ${a.threshold}"?`)) void api.deleteAlert(a.id).then(load).catch((err) => setError(errorText(err, 'Could not remove it')));
+                }}>
                 REMOVE
               </button>
             </li>

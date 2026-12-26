@@ -90,8 +90,8 @@ export interface Session {
  * (token_version), a changed grant. `directory`: a session a shell asked for
  * (handoff.ts) — the module never saw a PS-01 token for it, so it asks PS-01's
  * directory, with the machine token, which levels this email holds here.
- * That covers a disabled account and a changed grant, not a password change;
- * the shell's own session is the one the password ends.
+ * That covers a disabled account, a changed grant, and — through the time the
+ * directory names — a password change or "sign out everywhere" since.
  */
 export type SessionLink =
   | { kind: 'token'; token: string }
@@ -102,7 +102,8 @@ export type SessionLink =
 /** PS-01's answer about one session: still good (at this level), over, or unknown for now. */
 export type SessionVerdict =
   // `actor`: who a delegation stands for — the one link that does not name its person.
-  | { status: 'valid'; access: AccessLevel; actor?: string }
+  // `signedOutAt`: from a directory answer — what the person had open before then is over.
+  | { status: 'valid'; access: AccessLevel; actor?: string; signedOutAt?: number | null }
   | { status: 'ended' }
   | { status: 'unreachable' };
 
@@ -123,10 +124,25 @@ export interface Sessions {
   create(actor: string, access: AccessLevel, link?: SessionLink | null, now?: number): string;
   /** The session a token names, re-checked against PS-01 when it is due; null when it is over. */
   read(token: string, now?: number): Promise<Session | null>;
+  /**
+   * The person got a new PS-01 token in exchange for the one this session was
+   * opened with — signing out everywhere else, switching the second factor on.
+   * The old one is over there, and without this so would the session be.
+   */
+  relink(id: string, token: string, now?: number): void;
   /** End one session, naming who ended it. */
   revoke(id: string, by: string, now?: number): void;
-  /** End every session of one person here; how many were live. */
-  revokeActor(actor: string, by: string, now?: number): number;
+  /**
+   * End what one person has open here: their sessions, and whatever else was
+   * registered with `alsoEnd`. How many of each were live.
+   */
+  revokeActor(actor: string, by: string, now?: number): { sessions: number; keys: number };
+  /**
+   * Something besides a session that lets a person in and ends with them — the
+   * personal MCP keys (server/mcp.ts). A thief's first move with a stolen
+   * session is a key that outlives it.
+   */
+  alsoEnd(end: (actor: string, by: string, now: number) => number): void;
   /** Who is signed in, for a manager. */
   live(now?: number): SessionSummary[];
 }
@@ -136,6 +152,7 @@ interface SessionRow {
   actor: string;
   access: string;
   ceiling: string;
+  created_at: number;
   expires_at: number;
   last_seen: number;
   revoked_at: number | null;
@@ -220,6 +237,7 @@ export function openSessions(
   const grace = (config.revalidateGraceSeconds ?? 900) * 1000;
   const byId = db.prepare('SELECT * FROM sessions WHERE id = ?');
   const inFlight = new Map<string, Promise<SessionVerdict>>();
+  const others: ((actor: string, by: string, now: number) => number)[] = [];
   let prunedAt = -Infinity;
 
   const prune = (now: number): void => {
@@ -279,9 +297,15 @@ export function openSessions(
       const link = check ? linkOf(row) : null;
       if (check && link && now - row.checked_at >= interval) {
         const verdict = await ask(row.id, link, check);
-        if (verdict.status === 'ended') {
-          revoke(row.id, 'ps-01', now);
-          return null;
+        const overtaken = verdict.status === 'valid' && verdict.signedOutAt != null && row.created_at < verdict.signedOutAt;
+        if (verdict.status === 'ended' || overtaken) {
+          const after = byId.get(row.id) as SessionRow | undefined;
+          if (!after || after.revoked_at !== null || after.link_data === row.link_data) {
+            revoke(row.id, 'ps-01', now);
+            return null;
+          }
+          // The answer is about a token this session has exchanged meanwhile (`relink`).
+          row = after;
         }
         if (verdict.status === 'valid') {
           const access = lowerOf(row.ceiling as AccessLevel, verdict.access);
@@ -297,14 +321,27 @@ export function openSessions(
       return { id: row.id, actor: row.actor, access: row.access as AccessLevel };
     },
 
+    relink(id, token, now = clock()) {
+      db.prepare("UPDATE sessions SET link_data = ?, checked_at = ? WHERE id = ? AND link_kind = 'token' AND revoked_at IS NULL").run(
+        seal(token, config.secret),
+        now,
+        id,
+      );
+    },
+
     revoke(id, by, now = clock()) {
       revoke(id, by, now);
     },
 
     revokeActor(actor, by, now = clock()) {
-      return db
+      const sessions = db
         .prepare('UPDATE sessions SET revoked_at = ?, revoked_by = ? WHERE actor = ? AND revoked_at IS NULL AND expires_at >= ?')
         .run(now, by, actor, now).changes;
+      return { sessions, keys: others.reduce((n, end) => n + end(actor, by, now), 0) };
+    },
+
+    alsoEnd(end) {
+      others.push(end);
     },
 
     live(now = clock()) {
@@ -362,6 +399,15 @@ export function checkCredentials(config: AuthConfig, username: unknown, password
     safeEqual(username, config.username) &&
     safeEqual(password, config.password)
   );
+}
+
+/**
+ * Does the shipped login (admin/admin, agent/agent) still open this module?
+ * The sign-in screen prints it then, and only then: in production the guard
+ * refuses to start on it, so the hint would be a false invitation.
+ */
+export function usesDefaultCredentials(config: AuthConfig): boolean {
+  return config.username === config.password && ['admin', 'agent'].includes(config.password);
 }
 
 export function sessionCookie(config: AuthConfig, token: string): string {
@@ -505,9 +551,9 @@ export function sessionRoutes(sessions: Sessions): Router {
   const router = Router();
   router.post('/sessions/sign-out-everywhere', (_req, res) => {
     const actor = actorOf(res, sessions.config);
-    const revoked = sessions.revokeActor(actor, actor);
+    const ended = sessions.revokeActor(actor, actor);
     res.setHeader('Set-Cookie', clearedCookie());
-    res.json({ revoked });
+    res.json({ revoked: ended.sessions, keys_revoked: ended.keys });
   });
   router.get('/sessions', (_req, res) => {
     res.json({ sessions: sessions.live() });
@@ -518,7 +564,8 @@ export function sessionRoutes(sessions: Sessions): Router {
       res.status(422).json({ error: 'Validation failed', details: [{ field: 'actor', message: 'is required' }] });
       return;
     }
-    res.json({ revoked: sessions.revokeActor(actor.trim(), actorOf(res, sessions.config)) });
+    const ended = sessions.revokeActor(actor.trim(), actorOf(res, sessions.config));
+    res.json({ revoked: ended.sessions, keys_revoked: ended.keys });
   });
   return router;
 }

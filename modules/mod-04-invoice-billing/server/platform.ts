@@ -1,3 +1,4 @@
+import type { MasterParty } from './party-links.js';
 import type { MatchVerdict } from '../shared/types.js';
 
 /** One line invoiced against a PO so far, as sent to MOD-06 to match line by line. */
@@ -9,6 +10,9 @@ export interface InvoicedLine {
 }
 import {
   DocumentReadingClient,
+  IntegrationClient,
+  type MailFetchResult,
+  type MailboxProbeResult,
   ServiceError,
   type ReadInvoiceInput,
   type InvoiceExtraction,
@@ -19,10 +23,22 @@ import {
   NotificationClient,
   NumberClient,
   PaymentsClient,
+  type BankOrder,
   type PaymentIntent,
 } from '@0815software/platform-clients';
 import type { SelfParty } from './seller.js';
+import { DomainError } from './invoices.js';
 import { bookingKey, type BankBooking } from '../shared/matching.js';
+
+/** What PS-10 is told about the invoice it numbers. */
+export interface NumberDraw {
+  /** The invoice date: its year decides which numbers it belongs to. */
+  date: string;
+  /** Names the draft, so asking again after a lost answer returns the same number. */
+  key: string;
+  /** The highest number already given in that year (`highestNumberOf`). */
+  usedThrough: number;
+}
 
 /** Which period of bookings to ask the bank for. */
 export interface BookingRange {
@@ -47,6 +63,7 @@ export interface BookingRange {
  *                               instead of a human downloading the file, AND
  *                               read back what arrived on the account so
  *                               incoming payments can be matched to invoices
+ *   - PS-05 Integration Hub   — read the mailbox suppliers send invoices to
  *   - PS-11 Customers         — resolve an imported customer against the
  *                               stack's party master data, so billing an offer
  *                               bills the same party the quote was for
@@ -91,6 +108,8 @@ export interface PlatformConfig {
   procurementUrl?: string;
   /** Base URL of PS-15 Document Reading, which reads supplier invoices into bills. */
   readingUrl?: string;
+  /** Base URL of PS-05 Integration Hub, which reads the mailbox suppliers write to. */
+  integrationUrl?: string;
   /** READING_TIMEOUT_SECONDS: how long one reading may take (default 90). */
   readingTimeoutSeconds?: number;
   /** Base URL of MOD-11 Time Tracking, whose approved expense claims are paid here. */
@@ -104,11 +123,38 @@ export interface PlatformConfig {
   numberScope?: string;
 }
 
+/** The PS-05 calls the mailbox poller makes (server/bill-mailbox.ts). */
+export interface MailboxApi {
+  connections(): Promise<{ id: number; name: string; account: string | null; status: string }[]>;
+  probe(connectionId: number): Promise<MailboxProbeResult>;
+  fetch(connectionId: number, limit: number): Promise<MailFetchResult>;
+  ack(connectionId: number, uidvalidity: number, uids: number[]): Promise<number>;
+}
+
+/**
+ * How long PS-05 gets to read the mailbox: it allows the mail server
+ * MAIL_TIMEOUT_SECONDS (30) for every step and carries up to 25 MB. Given up
+ * earlier, a slow batch would come back unread every time.
+ */
+export const MAIL_READ_TIMEOUT_MS = 10 * 60_000;
+
+/** The PS-06 bucket of the issued documents; the registry grants this module exactly it. */
+const ARCHIVE_BUCKET = 'invoices';
+
 /** A file as the archive (PS-06) takes it. */
 export interface ArchivedDocument {
   filename: string;
   contentType: string;
   content: Buffer;
+  /** Last day (YYYY-MM-DD) the archive may neither replace nor delete it. */
+  retainUntil: string;
+}
+
+/** What the archive says it holds now. */
+export interface ArchiveReceipt {
+  sha256?: string | undefined;
+  /** Null: a PS-06 that does not know retention yet took the file and ignored the day. */
+  retainUntil: string | null;
 }
 
 export interface InvoiceIssuedInfo {
@@ -116,12 +162,6 @@ export interface InvoiceIssuedInfo {
   customerEmail: string | null;
   customerName: string;
   totalFormatted: string;
-  /**
-   * What the customer receives, to archive: its e-invoice when it takes one —
-   * stored as every later download serves it — else the PDF. Built only when
-   * an archive is wired, because building an e-invoice records its delivery.
-   */
-  document: () => ArchivedDocument;
   actor: string;
 }
 
@@ -169,7 +209,7 @@ export interface PayInvoiceInfo {
 }
 
 /** A PS-08 intent as this module needs it, or null when Payments is not configured. */
-export type PaymentResult = { id: number; public_id: string; status: string; amount_minor: number } | null;
+export type PaymentResult = { id: number; public_id: string; status: string; amount_minor: number; amount_refunded_minor?: number; checkout_url?: string | null } | null;
 
 /** A customer as PS-11 needs to see it. */
 export interface PartyInfo {
@@ -199,7 +239,7 @@ export interface OfferBilledInfo {
  * to be here.
  */
 export interface PaymentRunEventInfo {
-  event: 'created' | 'submitted' | 'rejected' | 'executed' | 'discarded';
+  event: 'created' | 'submitted' | 'outcome_unknown' | 'partly_rejected' | 'rejected' | 'executed' | 'discarded' | 'released';
   runId: number;
   /** The pain.001 MsgId — how the bank identifies the same file. */
   messageId: string;
@@ -220,7 +260,43 @@ export interface PaymentRunSubmission {
 }
 
 /** What PS-12 said, or null when it is not configured. */
-export type BankOrderResult = { orderId: string; status: string; message: string | null } | null;
+export type BankOrderResult = {
+  orderId: string;
+  status: string;
+  message: string | null;
+  transfers?: { end_to_end_id: string; status: 'settled' | 'rejected' | 'contested'; reason: string | null }[];
+  otherTransfers?: 'settled' | 'open';
+} | null;
+
+/**
+ * The payment file certainly did not reach the bank service. Any OTHER error
+ * from `submitPaymentRun` means nobody knows — a timeout says how long we
+ * waited, not what happened — and the run must stay as it is.
+ */
+export class PaymentNotSentError extends Error {}
+
+/** Failures that happen before a single byte of the request is accepted. */
+const NEVER_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']);
+
+function neverConnected(err: unknown): boolean {
+  const code = (e: unknown) => (e as { code?: unknown } | null)?.code;
+  return [code(err), code((err as Error | null)?.cause)].some((c) => typeof c === 'string' && NEVER_CONNECTED.has(c));
+}
+
+/**
+ * PS-12 talks to the bank inside the request: one round to open the upload and
+ * one per segment, each allowed 30 seconds. The client's ordinary ten seconds
+ * gave up while the bank was still answering.
+ */
+const SUBMIT_TIMEOUT_MS = 180_000;
+
+const bankOrder = (order: BankOrder): NonNullable<BankOrderResult> => ({
+  orderId: order.public_id,
+  status: order.status,
+  message: order.message,
+  ...(order.transfers === undefined ? {} : { transfers: order.transfers }),
+  ...(order.other_transfers === undefined ? {} : { otherTransfers: order.other_transfers }),
+});
 
 /** What `creditorChanged` records: the change, never the account number. */
 export interface CreditorChangedInfo {
@@ -230,8 +306,24 @@ export interface CreditorChangedInfo {
   fields: string[];
 }
 
+export interface SourceReportInfo {
+  number: string;
+  action: 'billed' | 'released';
+  invoiceId: number;
+  /** The person who billed it, or cancelled the invoice — recorded over there. */
+  actor: string;
+}
+
 export interface PlatformHooks {
+  /** Every customer PS-11 holds, to check this module's links against; null without PS-11 or while it is down. */
+  masterCustomers?(): Promise<MasterParty[] | null>;
   invoiceIssued(info: InvoiceIssuedInfo): Promise<void>;
+  /**
+   * Put a file into the archive (PS-06) and say what it holds. Absent
+   * without FILES_URL. Throws when it was not taken: the caller writes that
+   * down and tries again (server/document-archive.ts).
+   */
+  archiveDocument?(document: ArchivedDocument): Promise<ArchiveReceipt>;
   /**
    * Create a PS-08 intent for an invoice WITHOUT charging it, so the route can
    * re-check the open amount before anything moves. Null when PAYMENTS_URL is
@@ -240,10 +332,15 @@ export interface PlatformHooks {
   createPaymentIntent(info: PayInvoiceInfo): Promise<PaymentResult>;
   /** Charge an intent created above. Null when Payments is not configured. */
   confirmPaymentIntent(intentId: number): Promise<PaymentResult>;
+  /** Call off an intent nobody has paid yet. Throws when the customer was quicker. */
+  cancelPaymentIntent(intentId: number): Promise<PaymentResult>;
   /** Re-read an intent's status — how a payment that settles later is followed up. */
   paymentIntentStatus(intentId: number): Promise<PaymentResult>;
-  /** The next invoice number from PS-10, or null to use the local counter. */
-  nextInvoiceNumber(): Promise<string | null>;
+  /**
+   * The next invoice number from PS-10, or null to use the local counter.
+   * Not best-effort: throws a DomainError saying what to do when PS-10 has none.
+   */
+  nextInvoiceNumber(draw?: NumberDraw): Promise<string | null>;
   /**
    * Resolve a customer against PS-11's party master data. Returns null when
    * PS-11 is not configured or unreachable; the caller then falls back to its
@@ -272,12 +369,13 @@ export interface PlatformHooks {
    */
   fetchDeliveryNote?(number: string): Promise<unknown | null>;
   /**
-   * Tell MOD-17 its delivery note became a draft here, so its screen stops
-   * listing it as not invoiced. Best-effort: the import is idempotent on the
-   * delivery note number, so a lost call costs a stale label, never a
-   * second invoice.
+   * Tell MOD-17 that a delivery note became an invoice here, or that this
+   * invoice is gone again. Throws when MOD-17 did not take it: the message is
+   * kept and sent again (server/source-reports.ts). Absent when not wired.
    */
-  deliveryNoteBilled?(info: { number: string; invoiceId: number; actor: string }): Promise<void>;
+  tellOrders?(info: SourceReportInfo): Promise<void>;
+  /** The same for an offer of MOD-13. */
+  tellOffers?(info: SourceReportInfo): Promise<void>;
   /** Whether MOD-06 is wired — decided by configuration, not by asking it. */
   procurementConfigured?: boolean;
   /**
@@ -287,6 +385,8 @@ export interface PlatformHooks {
    * records that and keeps the last verdict it had.
    */
   matchInvoice?(poNumber: string, invoicedNetCents: number, lines?: InvoicedLine[]): Promise<MatchVerdict>;
+  /** Whether PS-08 is wired — decides if the invoice offers a payment link. */
+  paymentsConfigured?: boolean;
   /** Whether MOD-11 is wired — decided by configuration, not by asking it. */
   expenseClaimsConfigured?: boolean;
   /** MOD-11's approved claims waiting to be paid by transfer. THROWS an OfferFetchError when it fails. */
@@ -301,6 +401,8 @@ export interface PlatformHooks {
   expenseClaimHandedOver?(info: { number: string; reference: string; actor: string }): Promise<void>;
   /** Tell MOD-11 the claim's bill is paid. THROWS; the caller keeps it to retry. */
   expenseClaimPaid?(info: { number: string; bill: string; reference: string; actor: string }): Promise<void>;
+  /** Tell it that the bank sent a reported payment back. */
+  expenseClaimReturned?(info: { number: string; bill: string; reference: string; reason: string | null; actor: string }): Promise<void>;
   /** Whether PS-15 is wired — decided by configuration, not by asking it. */
   readingConfigured?: boolean;
   /**
@@ -310,6 +412,8 @@ export interface PlatformHooks {
    * then types the bill as before.
    */
   readInvoice?(input: ReadInvoiceInput): Promise<InvoiceExtraction>;
+  /** The mailbox suppliers write to, through PS-05 — absent without INTEGRATION_URL and the service token. */
+  mailbox?: MailboxApi;
   /**
    * The stack owner's own party from PS-11 — the seller letterhead. Null when
    * PS-11 is unset or has no `self` party yet: the module then uses Settings /
@@ -341,6 +445,8 @@ export interface PlatformHooks {
   mcpEvent?(info: { actor: string; action: string; resource: string; metadata?: Record<string, unknown> }): Promise<void>;
   /** A payment was entered by hand — recorded on the audit trail (PS-07). */
   paymentRecorded?(info: PaymentRecordedInfo): Promise<void>;
+  /** A payment was taken back — corrected or returned (PS-07). */
+  paymentReversed?(info: PaymentRecordedInfo & { kind: string; reason: string }): Promise<void>;
   /** A manager paid a held bill anyway — recorded on the audit trail (PS-07). */
   matchReleased?(info: { actor: string; billId: number; poNumber: string; reason: string }): Promise<void>;
   /**
@@ -379,6 +485,11 @@ export interface PlatformHooks {
   submitPaymentRun(run: PaymentRunSubmission): Promise<BankOrderResult>;
   /** Re-read a bank order's status. Null when PS-12 is not configured. */
   bankOrderStatus(orderId: string): Promise<BankOrderResult>;
+  /**
+   * The order PS-12 holds for a run whose answer was lost. `undefined` when it
+   * never got the file, null when PS-12 is not configured.
+   */
+  findBankOrder(messageId: string): Promise<BankOrderResult | undefined>;
 }
 
 /** The no-op hooks used when nothing is configured. */
@@ -390,6 +501,9 @@ export const noopPlatform: PlatformHooks = {
     return null;
   },
   async confirmPaymentIntent() {
+    return null;
+  },
+  async cancelPaymentIntent() {
     return null;
   },
   async paymentIntentStatus() {
@@ -426,7 +540,19 @@ export const noopPlatform: PlatformHooks = {
   async bankOrderStatus() {
     return null;
   },
+  async findBankOrder() {
+    return null;
+  },
 };
+
+/**
+ * A number of `..` passes through encodeURIComponent unchanged and `fetch`
+ * then resolves it: the call would reach another route of the peer, with our
+ * token. No document has such a number.
+ */
+function refuseDotSegments(url: string, source: string): void {
+  if (/\/\.{1,2}(\/|$)/.test(url)) throw new OfferFetchError(404, `The ${source} has no document with this number`);
+}
 
 /**
  * GET a document transfer from a peer module (MOD-13 offers, MOD-17
@@ -434,6 +560,7 @@ export const noopPlatform: PlatformHooks = {
  * status the route can pass on.
  */
 async function fetchTransfer(url: string, what: string, source: string, serviceToken?: string): Promise<unknown> {
+  refuseDotSegments(url, source);
   // Bounded like every platform-client call: a peer that accepts the
   // connection and then stalls must not hold the operator's import request
   // open indefinitely.
@@ -471,6 +598,7 @@ async function fetchTransfer(url: string, what: string, source: string, serviceT
 
 /** POST to a peer module and insist on a 2xx — the answer matters to the caller. */
 async function postToPeer(url: string, payload: unknown, source: string, serviceToken?: string): Promise<unknown> {
+  refuseDotSegments(url, source);
   let res: Response;
   try {
     res = await fetch(url, {
@@ -488,7 +616,18 @@ async function postToPeer(url: string, payload: unknown, source: string, service
 }
 
 function intentResult(intent: PaymentIntent): PaymentResult {
-  return { id: intent.id, public_id: intent.public_id, status: intent.status, amount_minor: intent.amount_minor };
+  return { id: intent.id, public_id: intent.public_id, status: intent.status, amount_minor: intent.amount_minor, amount_refunded_minor: intent.amount_refunded_minor, ...(intent.checkout_url ? { checkout_url: intent.checkout_url } : {}) };
+}
+
+function mailboxApi(options: { baseUrl: string; serviceToken: string }): MailboxApi {
+  const hub = new IntegrationClient(options);
+  const reader = new IntegrationClient({ ...options, timeoutMs: MAIL_READ_TIMEOUT_MS });
+  return {
+    connections: async () => (await hub.listMailboxes()).connections.map((c) => ({ id: c.id, name: c.name, account: c.external_account, status: c.status })),
+    probe: (id) => reader.probeMailbox(id),
+    fetch: (id, limit) => reader.fetchMail(id, { limit }),
+    ack: async (id, uidvalidity, uids) => (await reader.ackMail(id, uidvalidity, uids)).acknowledged,
+  };
 }
 
 export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
@@ -503,6 +642,9 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
     ? new CustomersClient({ baseUrl: cfg.customersUrl, serviceToken: cfg.serviceToken })
     : null;
   const banking = cfg.bankingUrl ? new BankingClient({ baseUrl: cfg.bankingUrl, serviceToken: cfg.serviceToken }) : null;
+  const bankingSubmit = cfg.bankingUrl
+    ? new BankingClient({ baseUrl: cfg.bankingUrl, serviceToken: cfg.serviceToken, timeoutMs: SUBMIT_TIMEOUT_MS })
+    : null;
   const bankConnection = cfg.bankConnection ?? 'main';
   const offersUrl = cfg.offersUrl ? cfg.offersUrl.replace(/\/+$/, '') : null;
   const ordersUrl = cfg.ordersUrl ? cfg.ordersUrl.replace(/\/+$/, '') : null;
@@ -510,14 +652,40 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   const timeTrackingUrl = cfg.timeTrackingUrl ? cfg.timeTrackingUrl.replace(/\/+$/, '') : null;
   // A vision model reading a scan takes far longer than any other call here.
   const reading = cfg.readingUrl ? new DocumentReadingClient({ baseUrl: cfg.readingUrl, serviceToken: cfg.serviceToken, timeoutMs: (cfg.readingTimeoutSeconds ?? 90) * 1000 }) : null;
-  if (!notify && !files && !audit && !payments && !numbers && !customers && !banking && !offersUrl && !ordersUrl && !procurementUrl && !reading && !timeTrackingUrl) {
+  // The mailbox is read as a machine: PS-05 opens its mail routes to the service token, and to nothing less.
+  const integration = cfg.integrationUrl && cfg.serviceToken ? { baseUrl: cfg.integrationUrl, serviceToken: cfg.serviceToken } : null;
+  if (!notify && !files && !audit && !payments && !numbers && !customers && !banking && !offersUrl && !ordersUrl && !procurementUrl && !reading && !timeTrackingUrl && !integration) {
     return noopPlatform;
   }
 
   const channel = cfg.invoiceChannel ?? 'transactional-email';
   const numberScope = cfg.numberScope ?? 'invoice';
 
+  let bucketReady = false;
+
   return {
+    ...(integration && { mailbox: mailboxApi(integration) }),
+
+    ...(files && {
+      async archiveDocument(document: ArchivedDocument): Promise<ArchiveReceipt> {
+        if (!bucketReady) {
+          // PS-06 answers 404 to an object in a bucket nobody made.
+          await files.createBucket(ARCHIVE_BUCKET).catch((err) => {
+            if (!(err instanceof ServiceError) || err.status !== 409) throw err;
+          });
+          bucketReady = true;
+        }
+        try {
+          const held = await files.put(ARCHIVE_BUCKET, document.filename, document.content, { content_type: document.contentType, retain_until: document.retainUntil });
+          return { sha256: held.sha256, retainUntil: held.retain_until ?? null };
+        } catch (err) {
+          // Restored or replaced underneath: make the bucket again next time.
+          if (err instanceof ServiceError && err.status === 404) bucketReady = false;
+          throw err;
+        }
+      },
+    }),
+
     async invoiceIssued(info: InvoiceIssuedInfo): Promise<void> {
       const tasks: Promise<unknown>[] = [];
 
@@ -531,16 +699,6 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
             // looking for a file that was never there.
             body: `Dear ${info.customerName},\n\nyour invoice ${info.number} for ${info.totalFormatted} has been issued.`,
           }),
-        );
-      }
-      if (files) {
-        // Built inside the task: a file that cannot be built must not stop the
-        // email or the audit event.
-        tasks.push(
-          (async () => {
-            const document = info.document();
-            return files.put('invoices', document.filename, document.content, { content_type: document.contentType });
-          })(),
         );
       }
       if (audit) {
@@ -561,12 +719,21 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       }
     },
 
-    async nextInvoiceNumber(): Promise<string | null> {
+    async nextInvoiceNumber(draw?: NumberDraw): Promise<string | null> {
       if (!numbers) return null;
-      // Not best-effort: numbering is authoritative, so a failure propagates
+      // Not best-effort: numbering is authoritative, so a failure is said
       // rather than silently falling back to the local counter.
-      const n = await numbers.next(numberScope);
-      return n.formatted;
+      try {
+        const n = await numbers.next(numberScope, draw && { date: draw.date, key: draw.key, used_through: draw.usedThrough });
+        return n.formatted;
+      } catch (err) {
+        console.warn('[mod-04] PS-10 gave no invoice number:', err);
+        if (err instanceof ServiceError && err.status === 409) throw new DomainError(409, `The number service refused: ${err.message}`);
+        throw new DomainError(
+          503,
+          'The number service (PS-10) gave no number. The invoice is still a draft and nothing was issued — try again in a moment; a number already drawn for it is kept.',
+        );
+      }
     },
 
     async createPaymentIntent(info: PayInvoiceInfo): Promise<PaymentResult> {
@@ -585,9 +752,30 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       return intentResult(await payments.confirm(intentId));
     },
 
+    async cancelPaymentIntent(intentId: number): Promise<PaymentResult> {
+      if (!payments) return null;
+      return intentResult(await payments.cancel(intentId));
+    },
+
     async paymentIntentStatus(intentId: number): Promise<PaymentResult> {
       if (!payments) return null;
       return intentResult(await payments.getIntent(intentId));
+    },
+
+    async masterCustomers() {
+      if (!customers) return null;
+      try {
+        const all: MasterParty[] = [];
+        for (let offset = 0; ; ) {
+          const page = await customers.list({ kind: 'customer', limit: 500, offset });
+          all.push(...page.parties);
+          offset += page.parties.length;
+          if (page.parties.length === 0 || offset >= page.total) return all;
+        }
+      } catch (err) {
+        console.warn('[mod-04] customer list failed:', err);
+        return null;
+      }
     },
 
     async resolveParty(info: PartyInfo): Promise<number | null> {
@@ -627,23 +815,32 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       return fetchTransfer(`${ordersUrl}/api/delivery-notes/${encodeURIComponent(number)}/transfer`, `delivery note ${number}`, 'order source', cfg.peerToken);
     },
 
-    async deliveryNoteBilled(info: { number: string; invoiceId: number; actor: string }): Promise<void> {
-      if (!ordersUrl) return;
-      try {
-        const res = await fetch(`${ordersUrl}/api/delivery-notes/${encodeURIComponent(info.number)}/invoiced`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(cfg.peerToken ? { 'X-Service-Token': cfg.peerToken } : {}) },
-          body: JSON.stringify({ reference: `mod-04-invoice-billing:draft ${info.invoiceId}`, actor: info.actor }),
-          signal: AbortSignal.timeout(OFFER_FETCH_TIMEOUT_MS),
-        });
-        if (!res.ok) console.warn(`[mod-04] telling MOD-17 that ${info.number} was billed failed (${res.status})`);
-      } catch (err) {
-        console.warn('[mod-04] telling MOD-17 that a delivery note was billed failed:', err);
-      }
-    },
+    tellOrders: ordersUrl
+      ? async ({ number, action, invoiceId, actor }: SourceReportInfo) => {
+          const route = action === 'billed' ? 'invoiced' : 'invoice-withdrawn';
+          await postToPeer(
+            `${ordersUrl}/api/delivery-notes/${encodeURIComponent(number)}/${route}`,
+            { reference: `mod-04-invoice-billing:draft ${invoiceId}`, actor },
+            'order source',
+            cfg.peerToken,
+          );
+        }
+      : undefined,
+
+    tellOffers: offersUrl
+      ? async ({ number, action, invoiceId, actor }: SourceReportInfo) => {
+          await postToPeer(
+            `${offersUrl}/api/offers/${encodeURIComponent(number)}/followups`,
+            { kind: action === 'billed' ? 'billed' : 'bill_withdrawn', reference: `mod-04-invoice-billing:draft ${invoiceId}`, actor },
+            'offer source',
+            cfg.peerToken,
+          );
+        }
+      : undefined,
 
     procurementConfigured: Boolean(procurementUrl),
 
+    paymentsConfigured: payments !== null,
     expenseClaimsConfigured: Boolean(timeTrackingUrl),
 
     async listExpenseClaims(): Promise<unknown> {
@@ -664,6 +861,11 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
     async expenseClaimPaid(info: { number: string; bill: string; reference: string; actor: string }): Promise<void> {
       if (!timeTrackingUrl) throw new OfferFetchError(501, 'No time tracking is configured — set TIME_TRACKING_URL to pay expense claims');
       await postToPeer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(info.number)}/paid`, { bill: info.bill, reference: info.reference, actor: info.actor }, 'time tracking module', cfg.peerToken);
+    },
+
+    async expenseClaimReturned(info: { number: string; bill: string; reference: string; reason: string | null; actor: string }): Promise<void> {
+      if (!timeTrackingUrl) throw new OfferFetchError(501, 'No time tracking is configured — set TIME_TRACKING_URL to pay expense claims');
+      await postToPeer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(info.number)}/payment-returned`, { bill: info.bill, reference: info.reference, reason: info.reason, actor: info.actor }, 'time tracking module', cfg.peerToken);
     },
 
     async matchInvoice(poNumber: string, invoicedNetCents: number, lines?: InvoicedLine[]): Promise<MatchVerdict> {
@@ -805,6 +1007,20 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       }
     },
 
+    async paymentReversed(info: PaymentRecordedInfo & { kind: string; reason: string }): Promise<void> {
+      if (!audit) return;
+      try {
+        await audit.record({
+          actor: info.actor,
+          action: 'invoice.payment_reversed',
+          resource: `invoice:${info.invoiceNumber}`,
+          metadata: { date: info.date, total: info.totalFormatted, kind: info.kind, reason: info.reason },
+        });
+      } catch (err) {
+        console.warn('[mod-04] audit failed:', err);
+      }
+    },
+
     async matchReleased(info: { actor: string; billId: number; poNumber: string; reason: string }): Promise<void> {
       if (!audit) return;
       try {
@@ -868,7 +1084,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       // business, decided once when they set the connection up with the bank's
       // documentation in front of them — not a constant compiled into a module
       // that only knows it has produced a pain.001.
-      const order = await banking.submitOrder({
+      const submission = {
         connection: bankConnection,
         payload: Buffer.from(run.xml, 'utf8'),
         // The run's MsgId end to end: a double-click, a retry and a
@@ -876,14 +1092,32 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
         // file's own MsgId as well, so even a lost key cannot pay twice.
         idempotencyKey: `payment-run:${run.messageId}`,
         actor: run.actor,
-      });
-      return { orderId: order.public_id, status: order.status, message: order.message };
+      };
+      try {
+        return bankOrder(await bankingSubmit!.submitOrder(submission));
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err);
+        if (neverConnected(err)) throw new PaymentNotSentError(`the bank service cannot be reached (${why})`);
+        // PS-12 records an order before it talks to the bank, so it can say
+        // whether it got the file. If it cannot be asked either, the original
+        // error stands, and the outcome is unknown.
+        const known = await banking.findOrder(bankConnection, run.messageId).catch(() => {
+          throw err;
+        });
+        if (known === null) throw new PaymentNotSentError(why);
+        return bankOrder(known);
+      }
     },
 
     async bankOrderStatus(orderId: string): Promise<BankOrderResult> {
       if (!banking) return null;
-      const order = await banking.getOrder(orderId);
-      return { orderId: order.public_id, status: order.status, message: order.message };
+      return bankOrder(await banking.getOrder(orderId));
+    },
+
+    async findBankOrder(messageId: string): Promise<BankOrderResult | undefined> {
+      if (!banking) return null;
+      const order = await banking.findOrder(bankConnection, messageId);
+      return order === null ? undefined : bankOrder(order);
     },
 
     async fetchBankBookings(range: BookingRange): Promise<BankBooking[] | null> {
@@ -924,6 +1158,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
           credit: entry.credit,
           end_to_end_id: entry.end_to_end_id,
           seq: entry.seq,
+          statement_id: entry.statement_id,
         }),
         amount_text: entry.amount,
         // PS-12 keeps the exact string the bank wrote and, beside it, that

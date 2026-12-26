@@ -31,6 +31,8 @@ const seller: SellerConfig = {
   name: '0815software GmbH',
   addressLines: ['Beispielgasse 8/15', '1010 Wien', 'Austria'],
   vatId: 'ATU00000000',
+  iban: 'AT611904300234573201',
+  bic: 'BKAUATWW',
   email: 'invoices@0815software.example.at',
 };
 
@@ -43,7 +45,7 @@ let cookie: string;
 
 function customer(name: string, partyId: number | null = null): number {
   const info = db
-    .prepare('INSERT INTO customers (name, email, created_at) VALUES (?, ?, ?)')
+    .prepare("INSERT INTO customers (name, email, address, created_at) VALUES (?, ?, 'Weg 1\n1010 Wien', ?)")
     .run(name, `${name.toLowerCase().replace(/\W+/g, '')}@example`, '2026-01-01T00:00:00Z');
   const id = Number(info.lastInsertRowid);
   if (partyId !== null) db.prepare('UPDATE customers SET party_id = ? WHERE id = ?').run(partyId, id);

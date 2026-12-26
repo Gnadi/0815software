@@ -1,8 +1,10 @@
 import type Database from 'better-sqlite3';
-import { computeTotals, LINE_ROUNDING, type LineAmounts, type LineRounding } from '../shared/money.js';
+import { computeTotals, LINE_ROUNDING, withVatRounding, type LineAmounts, type LineRounding } from '../shared/money.js';
 import { BUCHUNGSSTAPEL_COLUMNS } from '../shared/datev-columns.js';
 import type { TaxExemptionCategory } from '../shared/types.js';
-import { DomainError, nowIso } from './invoices.js';
+import { countryOfVatId } from '../shared/address.js';
+import { isEuCountry } from '../shared/countries.js';
+import { creditNoteVatRounding, DomainError, nowIso } from './invoices.js';
 
 /**
  * Bookkeeping exports: the issued invoices of a period as a booking batch the
@@ -29,8 +31,18 @@ import { DomainError, nowIso } from './invoices.js';
  * one — the same advice this module gives for the SEPA file.
  */
 
-/** The revenue groups a booking can fall into: standard rates, and the 0 % categories. */
-export const REVENUE_KEYS = ['S19', 'S7', 'S20', 'S13', 'S10', 'E', 'AE', 'K', 'G', 'Z', 'O'] as const;
+/**
+ * The revenue groups a booking can fall into: standard rates, and the 0 %
+ * categories. Two categories of the invoice are several groups in the books,
+ * because the VAT return asks for them on different lines:
+ *
+ * - Reverse charge (AE): at home (`AEI`, § 13b UStG, § 19 UStG-AT), in another
+ *   EU state (`AE`, which also goes into the EC sales list with the customer's
+ *   VAT id), in a third country (`AED`). Decided by the two countries on the invoice.
+ * - Exempt (E): under a provision for the supply (`E`), or because the seller is
+ *   a Kleinunternehmer (`KU`). Decided by the legal ground the invoice names.
+ */
+export const REVENUE_KEYS = ['S19', 'S7', 'S20', 'S13', 'S10', 'S4_9', 'E', 'KU', 'AEI', 'AE', 'AED', 'K', 'G', 'Z', 'O'] as const;
 export type RevenueKey = (typeof REVENUE_KEYS)[number];
 
 export const REVENUE_LABELS: Record<RevenueKey, string> = {
@@ -39,8 +51,12 @@ export const REVENUE_LABELS: Record<RevenueKey, string> = {
   S20: '20 % USt (AT)',
   S13: '13 % USt (AT)',
   S10: '10 % USt (AT)',
+  S4_9: '4,9 % USt (AT, Grundnahrungsmittel seit 1.7.2026)',
   E: 'steuerfrei (E)',
-  AE: 'Reverse Charge (AE)',
+  KU: 'Kleinunternehmer (E, § 19 UStG / § 6 Abs. 1 Z 27 UStG-AT)',
+  AEI: 'Reverse Charge im Inland (AE, § 13b UStG / § 19 UStG-AT)',
+  AE: 'Reverse Charge, Leistung im EU-Ausland (AE)',
+  AED: 'Reverse Charge, Leistung im Drittland (AE)',
   K: 'innergemeinschaftliche Lieferung (K)',
   G: 'Ausfuhr (G)',
   Z: 'Nullsatz (Z)',
@@ -86,10 +102,14 @@ const empty = (): Record<RevenueKey, RevenueAccount> =>
     RevenueAccount
   >;
 
-/** The automatic revenue accounts of SKR03 and SKR04 (DATEV Kontenrahmen) — suggestions. */
+/**
+ * The automatic revenue accounts of SKR03 and SKR04 (DATEV Kontenrahmen) —
+ * suggestions. 8192/4184 is the Kleinunternehmer account since 2026, when the
+ * revenue became tax-exempt (JStG 2024); 8195/4185 before it is "a.F.".
+ */
 export const DATEV_SUGGESTED: Record<'SKR03' | 'SKR04', Partial<Record<RevenueKey, number>>> = {
-  SKR03: { S19: 8400, S7: 8300, E: 8100, AE: 8336, K: 8125, G: 8120 },
-  SKR04: { S19: 4400, S7: 4300, E: 4100, AE: 4336, K: 4125, G: 4120 },
+  SKR03: { S19: 8400, S7: 8300, E: 8100, KU: 8192, AEI: 8337, AE: 8336, AED: 8338, K: 8125, G: 8120 },
+  SKR04: { S19: 4400, S7: 4300, E: 4100, KU: 4184, AEI: 4337, AE: 4336, AED: 4338, K: 4125, G: 4120 },
 };
 
 export function defaultSettings(): AccountingSettings {
@@ -99,6 +119,8 @@ export function defaultSettings(): AccountingSettings {
   bmdRevenue.S20 = { account: 4000, tax_code: '1' };
   bmdRevenue.S10 = { account: 4010, tax_code: '1' };
   bmdRevenue.S13 = { account: 4013, tax_code: '1' };
+  // S4_9 stays blank: no usual account has settled for it yet, so the export
+  // asks for the client's own rather than booking onto a guess.
   return {
     datev: {
       consultant_number: null,
@@ -247,7 +269,7 @@ export function writeSettings(
 
 /** One booking: a receivable (or its reversal, or a payment) on one revenue group. */
 export interface Booking {
-  kind: 'invoice' | 'cancellation' | 'credit_note' | 'payment';
+  kind: 'invoice' | 'cancellation' | 'credit_note' | 'payment' | 'payment_reversal';
   date: string;
   /** The invoice number; the cancellation's carries -ST, a credit note's is its own (-GS<n>). */
   document: string;
@@ -264,12 +286,42 @@ export interface Booking {
   payment_terms_days: number;
 }
 
-function revenueKeyOf(rate: number, category: TaxExemptionCategory | null): RevenueKey | null {
-  if (rate > 0) return `S${rate}` as RevenueKey;
-  return category;
+/** What of an invoice decides its revenue group at 0 %. */
+interface ZeroRateFacts {
+  tax_exemption_category: TaxExemptionCategory | null;
+  tax_exemption_reason: string | null;
+  customer_country: string | null;
+  customer_vat_id: string | null;
+  buyer_snapshot: string | null;
+  seller_snapshot: string | null;
 }
 
-interface InvoiceRow {
+/** § 19 UStG is the German Kleinunternehmer; § 19 UStG-AT is reverse charge, which is not category E. */
+const KLEINUNTERNEHMER = /kleinunternehmer|§\s*19\b|§\s*6\s*Abs\.?\s*1\s*Z\.?\s*27/i;
+
+export function revenueKeyOf(rate: number, facts: ZeroRateFacts): RevenueKey | null {
+  if (rate > 0) return `S${String(rate).replace('.', '_')}` as RevenueKey;
+  const category = facts.tax_exemption_category;
+  if (category === 'E') return KLEINUNTERNEHMER.test(facts.tax_exemption_reason ?? '') ? 'KU' : 'E';
+  if (category !== 'AE') return category;
+  const { seller, buyer } = countriesOf(facts);
+  if (seller === null || buyer === null) return 'AE';
+  if (seller === buyer) return 'AEI';
+  return isEuCountry(buyer) ? 'AE' : 'AED';
+}
+
+/** Both countries as the invoice froze them; the customer's own where it froze nothing. */
+function countriesOf(facts: ZeroRateFacts): { seller: string | null; buyer: string | null } {
+  const party = (snapshot: string | null) => (snapshot === null ? null : (JSON.parse(snapshot) as { country?: string | null; vat_id?: string | null }));
+  const seller = party(facts.seller_snapshot);
+  const buyer = party(facts.buyer_snapshot);
+  return {
+    seller: seller?.country ?? countryOfVatId(seller?.vat_id),
+    buyer: buyer ? (buyer.country ?? countryOfVatId(buyer.vat_id)) : (facts.customer_country ?? countryOfVatId(facts.customer_vat_id)),
+  };
+}
+
+interface InvoiceRow extends ZeroRateFacts {
   id: number;
   number: string;
   status: string;
@@ -277,12 +329,9 @@ interface InvoiceRow {
   cancelled_on: string | null;
   delivery_date: string | null;
   payment_terms_days: number;
-  tax_exemption_category: TaxExemptionCategory | null;
   customer_id: number;
   customer_name: string;
-  customer_vat_id: string | null;
   debtor_account: number | null;
-  buyer_snapshot: string | null;
   /** NULL only on rows written without finalize; see `roundingOf` in server/invoices.ts. */
   line_rounding: LineRounding | null;
 }
@@ -299,8 +348,8 @@ export function bookingsFor(
   const invoices = db
     .prepare(
       `SELECT i.id, i.number, i.status, i.issue_date, i.cancelled_on, i.delivery_date, i.payment_terms_days,
-              i.tax_exemption_category, i.customer_id, i.buyer_snapshot, i.line_rounding,
-              c.name AS customer_name, c.vat_id AS customer_vat_id, c.debtor_account
+              i.tax_exemption_category, i.tax_exemption_reason, i.customer_id, i.buyer_snapshot, i.seller_snapshot, i.line_rounding,
+              c.name AS customer_name, c.vat_id AS customer_vat_id, c.country_code AS customer_country, c.debtor_account
        FROM invoices i JOIN customers c ON c.id = i.customer_id
        WHERE i.status <> 'draft'
          AND ((i.issue_date BETWEEN @from AND @to)
@@ -341,7 +390,7 @@ export function bookingsFor(
     // Booked as the invoice was issued: its own rounding, not today's.
     const totals = computeTotals(linesByInvoice.get(invoice.id) ?? [], invoice.line_rounding ?? LINE_ROUNDING);
     const rows = totals.by_rate.map((r) => ({
-      revenue_key: revenueKeyOf(r.rate, invoice.tax_exemption_category),
+      revenue_key: revenueKeyOf(r.rate, invoice),
       rate: r.rate,
       gross_cents: r.base_cents + r.vat_cents,
       vat_cents: r.vat_cents,
@@ -362,8 +411,9 @@ export function bookingsFor(
   const credits = db
     .prepare(
       `SELECT cn.id AS credit_note_id, cn.number AS credit_number, cn.issue_date AS credit_date,
-              i.number, i.delivery_date, i.payment_terms_days, i.tax_exemption_category, i.customer_id, i.buyer_snapshot,
-              i.line_rounding, c.name AS customer_name, c.vat_id AS customer_vat_id, c.debtor_account
+              i.number, i.delivery_date, i.payment_terms_days, i.tax_exemption_category, i.tax_exemption_reason, i.customer_id,
+              i.buyer_snapshot, i.seller_snapshot, i.line_rounding,
+              c.name AS customer_name, c.vat_id AS customer_vat_id, c.country_code AS customer_country, c.debtor_account
        FROM credit_notes cn JOIN invoices i ON i.id = cn.invoice_id JOIN customers c ON c.id = i.customer_id
        WHERE cn.issue_date BETWEEN @from AND @to ORDER BY cn.issue_date, cn.number`,
     )
@@ -375,7 +425,8 @@ export function bookingsFor(
   const creditLines = db.prepare('SELECT quantity, unit_price_cents, vat_rate FROM credit_note_lines WHERE credit_note_id = ? ORDER BY position, id');
   for (const cn of credits) {
     const buyer = cn.buyer_snapshot ? (JSON.parse(cn.buyer_snapshot) as { name: string; vat_id: string | null }) : null;
-    for (const r of computeTotals(creditLines.all(cn.credit_note_id) as LineAmounts[], cn.line_rounding ?? LINE_ROUNDING).by_rate) {
+    const totals = computeTotals(creditLines.all(cn.credit_note_id) as LineAmounts[], cn.line_rounding ?? LINE_ROUNDING);
+    for (const r of withVatRounding(totals, creditNoteVatRounding(db, cn.credit_note_id)).by_rate) {
       out.push({
         kind: 'credit_note',
         date: cn.credit_date,
@@ -385,7 +436,7 @@ export function bookingsFor(
         customer_name: buyer?.name ?? cn.customer_name,
         customer_vat_id: buyer ? buyer.vat_id : cn.customer_vat_id,
         customer_account: cn.debtor_account,
-        revenue_key: revenueKeyOf(r.rate, cn.tax_exemption_category),
+        revenue_key: revenueKeyOf(r.rate, cn),
         rate: r.rate,
         gross_cents: r.base_cents + r.vat_cents,
         vat_cents: r.vat_cents,
@@ -398,19 +449,26 @@ export function bookingsFor(
   if (options.payments) {
     const payments = db
       .prepare(
-        `SELECT p.date, p.amount_cents, i.number, i.customer_id, i.payment_terms_days, i.delivery_date, i.buyer_snapshot,
+        `SELECT p.kind, p.date, p.amount_cents, i.number, i.customer_id, i.payment_terms_days, i.delivery_date, i.buyer_snapshot,
                 c.name AS customer_name, c.vat_id AS customer_vat_id, c.debtor_account
-         FROM payments p JOIN invoices i ON i.id = p.invoice_id JOIN customers c ON c.id = i.customer_id
-         WHERE p.date BETWEEN @from AND @to ORDER BY p.date, p.id`,
+         FROM (SELECT 'payment' AS kind, id, 0 AS rid, invoice_id, date, amount_cents FROM payments
+               UNION ALL
+               SELECT 'payment_reversal', pay.id, r.id, pay.invoice_id, r.date, r.amount_cents
+               FROM payment_reversals r JOIN payments pay ON pay.id = r.payment_id) p
+         JOIN invoices i ON i.id = p.invoice_id JOIN customers c ON c.id = i.customer_id
+         WHERE p.date BETWEEN @from AND @to ORDER BY p.date, p.id, p.rid`,
       )
-      .all(range) as (Omit<InvoiceRow, 'id' | 'status' | 'issue_date' | 'cancelled_on' | 'tax_exemption_category'> & {
+      .all(range) as (Omit<InvoiceRow, 'id' | 'status' | 'issue_date' | 'cancelled_on' | keyof ZeroRateFacts> & {
+      customer_vat_id: string | null;
+      buyer_snapshot: string | null;
+      kind: 'payment' | 'payment_reversal';
       date: string;
       amount_cents: number;
     })[];
     for (const p of payments) {
       const buyer = p.buyer_snapshot ? (JSON.parse(p.buyer_snapshot) as { name: string }) : null;
       out.push({
-        kind: 'payment',
+        kind: p.kind,
         date: p.date,
         document: p.number,
         invoice_number: p.number,
@@ -561,15 +619,17 @@ export function datevExport(
     let side: 'S' | 'H';
     let buKey = '';
     let text: string;
-    if (b.kind === 'payment') {
+    const payment = b.kind === 'payment' || b.kind === 'payment_reversal';
+    if (payment) {
       if (settings.bank_account === null) {
         problems.push({ field: 'datev.bank_account', message: 'Exporting payments needs the bank account (e.g. 1200 in SKR03, 1800 in SKR04)' });
         continue;
       }
       account = settings.bank_account;
       contra = debtor;
-      side = 'S';
-      text = `Zahlung ${b.customer_name}`;
+      // Money received: the bank in Soll. Taken back: the same accounts the other way round.
+      side = b.kind === 'payment' ? 'S' : 'H';
+      text = `${b.kind === 'payment' ? 'Zahlung' : 'Zahlung zurück'} ${b.customer_name}`;
     } else {
       const revenue = b.revenue_key ? settings.revenue[b.revenue_key] : undefined;
       if (!b.revenue_key || !revenue || revenue.account === null) {
@@ -578,7 +638,7 @@ export function datevExport(
           field: `datev.revenue.${b.revenue_key ?? 'missing_category'}`,
           message: b.revenue_key
             ? `No revenue account configured for ${what} (first needed by ${b.invoice_number})`
-            : `${b.invoice_number} has 0 % lines without a VAT category — set it on the invoice`,
+            : `${b.invoice_number} was issued with 0 % lines and no reason for them, which an issued invoice cannot be given any more — cancel it and issue it again, or book it by hand`,
           once: b.revenue_key !== null,
         });
         continue;
@@ -599,7 +659,7 @@ export function datevExport(
     row[9] = `${b.date.slice(8, 10)}${b.date.slice(5, 7)}`; // Belegdatum, TTMM
     row[10] = `"${belegfeld(b.document)}"`; // Belegfeld 1 — the OPOS key
     row[13] = quoted(text, 60); // Buchungstext
-    if (b.kind !== 'payment' && (b.revenue_key === 'AE' || b.revenue_key === 'K') && b.customer_vat_id) {
+    if (!payment && (b.revenue_key === 'AE' || b.revenue_key === 'K') && b.customer_vat_id) {
       row[39] = quoted(b.customer_vat_id.replace(/\s/g, '').toUpperCase(), 15); // EU-Land u. UStID (Bestimmung)
     }
     // Leistungsdatum (115) stays empty on purpose: DATEV requires "Datum Zuord.
@@ -671,7 +731,7 @@ export function bmdExport(
         field: `bmd.revenue.${b.revenue_key ?? 'missing_category'}`,
         message: b.revenue_key
           ? `No revenue account and tax code configured for ${REVENUE_LABELS[b.revenue_key]} (first needed by ${b.invoice_number})`
-          : `${b.invoice_number} has 0 % lines without a VAT category — set it on the invoice`,
+          : `${b.invoice_number} was issued with 0 % lines and no reason for them, which an issued invoice cannot be given any more — cancel it and issue it again, or book it by hand`,
         once: b.revenue_key !== null,
       });
       continue;
@@ -687,7 +747,7 @@ export function bmdExport(
       date(b.date),
       settings.symbol,
       '1', // buchcode: Soll (Ausgangsrechnung); the sign carries the direction
-      String(b.rate),
+      String(b.rate).replace('.', ','),
       revenue.tax_code,
       `${sign}${decimalComma(b.gross_cents)}`,
       b.vat_cents === 0 ? '0,00' : `${vatSign}${decimalComma(b.vat_cents)}`,

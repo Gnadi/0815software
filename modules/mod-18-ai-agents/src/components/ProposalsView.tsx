@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProposalDetail, ProposalStatus } from '../../shared/types';
 import { Can, useCan } from '../access';
 import { api } from '../api';
@@ -10,13 +10,14 @@ const STATUS: Record<ProposalStatus, string> = {
   rejected: 'Abgelehnt',
   executed: 'Ausgeführt',
   failed: 'Fehlgeschlagen',
+  unknown: 'Ausgang unbekannt',
 };
 
 /** In the history: what happened, not where it stands. */
-const EVENT: Record<ProposalStatus, string> = { proposed: 'Vorgeschlagen', approved: 'Freigegeben', rejected: 'Abgelehnt', executed: 'Ausgeführt', failed: 'Fehlgeschlagen' };
+const EVENT: Record<ProposalStatus, string> = { proposed: 'Vorgeschlagen', approved: 'Freigegeben', rejected: 'Abgelehnt', executed: 'Ausgeführt', failed: 'Fehlgeschlagen', unknown: 'Keine Antwort erhalten' };
 
 // The run badges' colours: waiting, under way, done, failed, stopped.
-const TONE: Record<ProposalStatus, string> = { proposed: 'run-queued', approved: 'run-running', rejected: 'run-cancelled', executed: 'run-succeeded', failed: 'run-failed' };
+const TONE: Record<ProposalStatus, string> = { proposed: 'run-queued', approved: 'run-running', rejected: 'run-cancelled', executed: 'run-succeeded', failed: 'run-failed', unknown: 'run-paused' };
 
 function Badge({ status }: { status: ProposalStatus }) {
   return <span className={`badge badge--${TONE[status]} mono`}>{STATUS[status]}</span>;
@@ -28,8 +29,13 @@ export function ProposalsView({ open, onAuthLost }: { open: (id: number) => void
   const [items, setItems] = useState<ProposalDetail[] | null>(null);
   const [error, setError] = useState('');
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const reload = useCallback(async () => {
-    setItems((await api.proposals(filter || undefined)).proposals);
+    const asked = ++latest.current;
+    const { proposals } = await api.proposals(filter || undefined);
+    if (asked !== latest.current) return;
+    setItems(proposals);
   }, [filter]);
   const guard = makeGuard(onAuthLost, setError, reload);
 
@@ -41,18 +47,19 @@ export function ProposalsView({ open, onAuthLost }: { open: (id: number) => void
   return (
     <section>
       <Head eyebrow="VORSCHLÄGE" title="Vorschläge">
-        <select className="field__input" value={filter} onChange={(e) => setFilter(e.target.value as ProposalStatus | '')}>
+        <select aria-label="Status" className="field__input" value={filter} onChange={(e) => setFilter(e.target.value as ProposalStatus | '')}>
           <option value="proposed">Wartend</option>
           <option value="">Alle</option>
           <option value="executed">Ausgeführt</option>
           <option value="failed">Fehlgeschlagen</option>
+          <option value="unknown">Ausgang unbekannt</option>
           <option value="rejected">Abgelehnt</option>
         </select>
       </Head>
       <p className="field__hint">
         Was ein Agent ändern würde, tut er nicht selbst: er schlägt es vor, und erst Ihre Freigabe führt es aus — mit Ihrem Namen.
       </p>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <div className="table-wrap">
         <table className="table">
           <thead>
@@ -77,7 +84,7 @@ export function ProposalsView({ open, onAuthLost }: { open: (id: number) => void
                 <td className="table__id mono">{p.id}</td>
                 <td>{p.agent_title}</td>
                 <td>
-                  {p.title} <span className="mono field__hint">{p.action}</span>
+                  <button type="button" className="linklike">{p.title}</button> <span className="mono field__hint">{p.action}</span>
                 </td>
                 <td>
                   <Badge status={p.status} />
@@ -105,12 +112,14 @@ export function ProposalDetailView({ id, back, openRun, onAuthLost }: { id: numb
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [checked, setChecked] = useState(false);
   const canApprove = useCan('edit');
 
   const reload = useCallback(async () => {
     const r = await api.proposal(id);
     setP(r.proposal);
     setText(pretty(r.proposal.final_arguments ?? r.proposal.arguments ?? {}));
+    setChecked(false);
   }, [id]);
   const guard = makeGuard(onAuthLost, setError, reload);
 
@@ -118,6 +127,8 @@ export function ProposalDetailView({ id, back, openRun, onAuthLost }: { id: numb
     void guard(async () => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+
+  const unknown = p?.status === 'unknown';
 
   const approve = async () => {
     let args: unknown;
@@ -128,13 +139,13 @@ export function ProposalDetailView({ id, back, openRun, onAuthLost }: { id: numb
       return;
     }
     setBusy(true);
-    await guard(() => api.approveProposal(id, args as Record<string, unknown>));
+    await guard(() => api.approveProposal(id, args as Record<string, unknown>, unknown));
     setBusy(false);
   };
 
   // A failed one may be approved again, corrected; the others are decided.
-  const open = p?.status === 'proposed' || p?.status === 'failed';
-  const result = [...(p?.events ?? [])].reverse().find((e) => e.type === 'executed' || e.type === 'failed');
+  const open = p?.status === 'proposed' || p?.status === 'failed' || unknown;
+  const result = [...(p?.events ?? [])].reverse().find((e) => e.type === 'executed' || e.type === 'failed' || e.type === 'unknown');
 
   return (
     <section>
@@ -148,7 +159,7 @@ export function ProposalDetailView({ id, back, openRun, onAuthLost }: { id: numb
           </button>
         )}
       </Head>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {p && (
         <>
           <div className="stat-row">
@@ -171,7 +182,7 @@ export function ProposalDetailView({ id, back, openRun, onAuthLost }: { id: numb
               <div className="stat__value mono">{when(p.created_at)}</div>
             </div>
           </div>
-          {p.reason && <div className="resource__error mono">{p.reason}</div>}
+          {p.reason && <div className="resource__error mono" role="alert">{p.reason}</div>}
           {result?.detail && (
             <>
               <h2 className="section-title mono">{result.type === 'executed' ? 'ERGEBNIS' : 'FEHLER'}</h2>
@@ -190,15 +201,31 @@ export function ProposalDetailView({ id, back, openRun, onAuthLost }: { id: numb
           ) : (
             <pre className="mono">{pretty(p.final_arguments ?? p.arguments)}</pre>
           )}
+          {unknown && (
+            <div className="field">
+              <p>
+                Die Aktion wurde abgeschickt, aber es kam keine Antwort. <strong>Sie kann trotzdem ausgeführt worden sein.</strong> Sehen Sie
+                dort nach, bevor Sie sie noch einmal freigeben — sonst passiert sie vielleicht doppelt.
+              </p>
+              <button className="btn btn--ghost" disabled={busy} onClick={() => void guard(() => api.confirmProposal(id))}>
+                Sie wurde ausgeführt
+              </button>
+              <Can>
+                <label>
+                  <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} /> Ich habe nachgesehen: sie wurde nicht ausgeführt.
+                </label>
+              </Can>
+            </div>
+          )}
           {open && (
             <div className="form__actions">
               <Can>
-                <button className="btn btn--primary" disabled={busy} onClick={() => void approve()}>
-                  {busy ? 'Wird ausgeführt…' : p.status === 'failed' ? 'Erneut freigeben' : 'Freigeben und ausführen'}
+                <button className="btn btn--primary" disabled={busy || (unknown && !checked)} onClick={() => void approve()}>
+                  {busy ? 'Wird ausgeführt…' : p.status === 'failed' || unknown ? 'Erneut freigeben' : 'Freigeben und ausführen'}
                 </button>
               </Can>
               <>
-                  <input className="field__input" placeholder="Grund (optional)" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+                  <input aria-label="Grund (optional)" className="field__input" placeholder="Grund (optional)" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
                   <button className="btn btn--ghost" disabled={busy} onClick={() => void guard(() => api.rejectProposal(id, reason))}>
                     Ablehnen
                   </button>

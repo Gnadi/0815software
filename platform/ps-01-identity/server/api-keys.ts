@@ -107,6 +107,7 @@ export async function mintApiKey(
 }
 
 export interface VerifiedKey {
+  prefix: string;
   orgId: number;
   /** null = the key carries every permission (unscoped, backward compatible). */
   scopes: Permission[] | null;
@@ -128,5 +129,5 @@ export async function verifyApiKey(
     .get(prefix) as ApiKeyRow | undefined;
   if (!row || !(await verifyPassword(secretPart, row.key_hash))) return null;
   db.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?').run(nowIso(now), row.id);
-  return { orgId: row.org_id, scopes: parseScopes(row.scopes) };
+  return { prefix: row.prefix, orgId: row.org_id, scopes: parseScopes(row.scopes) };
 }

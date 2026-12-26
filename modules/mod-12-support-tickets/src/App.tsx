@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { AccessProvider, type AccessLevel } from './access';
 import { CannedView } from './components/CannedView';
 import { SettingsView } from './components/SettingsView';
 import type { Agent, AppConfig } from '../shared/types';
-import { api, ApiError } from './api';
+import { api } from './api';
 import { AgentsView } from './components/AgentsView';
 import { Dashboard } from './components/Dashboard';
 import { Login } from './components/Login';
@@ -13,16 +13,20 @@ import { Queue } from './components/Queue';
 import { SlaPolicyView } from './components/SlaPolicyView';
 import { TicketDetail } from './components/TicketDetail';
 import { AiApps } from './components/AiApps';
+import { ChangeLog } from './components/ChangeLog';
+import { NotRunning, SignInAgain, useSession } from './session';
+import { useView, type Screens } from './view';
 
 type AgentView =
-  | { name: 'queue' }
+  | { name: 'queue'; status?: string }
   | { name: 'ticket'; ref: string }
   | { name: 'dashboard' }
   | { name: 'agents' }
   | { name: 'policy' }
   | { name: 'canned' }
   | { name: 'settings' }
-  | { name: 'ai' };
+  | { name: 'ai' }
+  | { name: 'changes' };
 
 const NAV: { view: AgentView; label: string; manage?: boolean }[] = [
   { view: { name: 'queue' }, label: 'Queue' },
@@ -32,46 +36,52 @@ const NAV: { view: AgentView; label: string; manage?: boolean }[] = [
   { view: { name: 'canned' }, label: 'Canned Responses' },
   { view: { name: 'settings' }, label: 'Settings', manage: true },
   { view: { name: 'ai' }, label: 'AI apps' },
+  { view: { name: 'changes' }, label: 'Change log', manage: true },
 ];
+
+/** Every screen, and what its address carries (src/view.ts). */
+const SCREENS: Screens<AgentView> = {
+  queue: ['status?'],
+  ticket: ['ref'],
+  dashboard: [],
+  agents: [],
+  policy: [],
+  canned: [],
+  settings: [],
+  ai: [],
+  changes: [],
+};
+
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => AgentView> = {
+  tickets: (ref) => ({ name: 'ticket', ref }),
+};
 
 /** The authenticated agent console (login gate → shell). */
 function AgentConsole() {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
-  const [loggedOut, setLoggedOut] = useState(false);
   const [access, setAccess] = useState<AccessLevel>('view');
-  const [view, setView] = useState<AgentView>({ name: 'queue' });
+  const { view, setView, go, restart } = useView<AgentView>(SCREENS, { name: 'queue' }, { base: '/agent' });
 
-  const load = useCallback(async () => {
-    try {
-      // /api/config doubles as the session probe and is the ONE source of
-      // the workflow + SLA policy for the whole console.
-      const [cfg, ag] = await Promise.all([api.config(), api.agents()]);
-      setConfig(cfg);
-      setAgents(ag.agents);
-      setAccess((await api.me()).access);
-      setLoggedOut(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
-      else throw err;
-    }
-  }, []);
+  const session = useSession(async () => {
+    // /api/config doubles as the session probe and is the ONE source of
+    // the workflow + SLA policy for the whole console.
+    const [cfg, ag] = await Promise.all([api.config(), api.agents()]);
+    setConfig(cfg);
+    setAgents(ag.agents);
+    const me = await api.me();
+    setAccess(me.access);
+    return me.agent;
+  }, restart);
+  const { onAuthLost } = session;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const onAuthLost = useCallback(() => {
-    setConfig(null);
-    setView({ name: 'queue' });
-    setLoggedOut(true);
-  }, []);
-
-  if (loggedOut) {
-    return <Login onSuccess={() => void load()} />;
-  }
-  if (!config) {
-    return <div className="boot mono">LOADING…</div>;
+  if (!session.running || !config) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
   }
 
   const activeNav = view.name === 'ticket' ? 'queue' : view.name;
@@ -79,6 +89,9 @@ function AgentConsole() {
   return (
     <AccessProvider level={access}>
       <div className="shell">
+        <SignInAgain session={session}>
+          <Login onSuccess={session.start} />
+        </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
             <span className="sidebar__num">MOD-12</span>
@@ -89,7 +102,7 @@ function AgentConsole() {
               <button
                 key={target.name}
                 className={`sidebar__item mono ${target.name === activeNav ? 'is-active' : ''}`}
-                onClick={() => setView(target)}
+                onClick={() => go(target)}
               >
                 {label}
               </button>
@@ -101,7 +114,7 @@ function AgentConsole() {
             <button
               className="sidebar__logout mono"
               onClick={() => {
-                void api.logout().then(onAuthLost);
+                void session.signOut(api.logout);
               }}
             >
               LOG OUT ↗
@@ -110,7 +123,7 @@ function AgentConsole() {
         </aside>
         <main className="main">
           {view.name === 'queue' && (
-            <Queue agents={agents} onOpen={(ref) => setView({ name: 'ticket', ref })} onAuthLost={onAuthLost} />
+            <Queue initialStatus={view.status} agents={agents} onOpen={(ref) => setView({ name: 'ticket', ref })} onAuthLost={onAuthLost} />
           )}
           {view.name === 'ticket' && (
             <TicketDetail
@@ -122,11 +135,12 @@ function AgentConsole() {
             />
           )}
           {view.name === 'dashboard' && <Dashboard config={config} onAuthLost={onAuthLost} />}
-          {view.name === 'agents' && <AgentsView agents={agents} />}
-          {view.name === 'policy' && <SlaPolicyView config={config} onSaved={() => void load()} onAuthLost={onAuthLost} />}
+          {view.name === 'agents' && <AgentsView agents={agents} onChanged={session.start} onAuthLost={onAuthLost} />}
+          {view.name === 'policy' && <SlaPolicyView config={config} onSaved={session.start} onAuthLost={onAuthLost} />}
           {view.name === 'canned' && <CannedView onAuthLost={onAuthLost} />}
           {view.name === 'settings' && <SettingsView onAuthLost={onAuthLost} />}
           {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
+          {view.name === 'changes' && <ChangeLog records={RECORDS} onOpen={setView} onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

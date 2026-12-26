@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import { nowIso } from './auth.js';
 import { enqueue } from './queue.js';
 import { DomainError, fail } from './errors.js';
-import { isAllowedPushEndpoint, sendPush, type PushFetch, type Subscription } from './webpush.js';
+import { isAllowedPushEndpoint, isUsableSubscriptionKey, sendPush, type PushFetch, type Subscription } from './webpush.js';
 
 /**
  * Notifications addressed to a PERSON — the layer docs/NOTIFICATIONS-PLAN.md
@@ -302,7 +302,10 @@ export function parseEvent(body: Record<string, unknown>): EventInput {
   const detail = text('detail', 600, false);
   const href = text('href', 500, false);
   // Module-relative paths only: the app turns them into a pane of that module.
-  if (href && !href.startsWith('/')) errors.push({ field: 'href', message: 'must be a path starting with /' });
+  // It is joined to the module's own address where it is tapped. `//` or `/\`
+  // would name another host there, a control character is dropped by browsers.
+  if (href && (!/^\/(?!\/)/.test(href) || /[\u0000-\u001f\u007f\\]/.test(href)))
+    errors.push({ field: 'href', message: 'must be a path in the module, starting with one /' });
   const key = text('idempotency_key', 200, true);
   const actor = text('actor', 320, false);
   if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);
@@ -405,8 +408,8 @@ export function saveSubscription(
   if (!isAllowedPushEndpoint(endpoint, allowedHosts)) {
     fail(422, 'Validation failed', [{ field: 'subscription.endpoint', message: 'is not a known push service' }]);
   }
-  if (Buffer.from(p256dh, 'base64url').length !== 65 || Buffer.from(auth, 'base64url').length !== 16) {
-    fail(422, 'Validation failed', [{ field: 'subscription.keys', message: 'must carry p256dh (65 bytes) and auth (16 bytes)' }]);
+  if (!isUsableSubscriptionKey(p256dh, auth)) {
+    fail(422, 'Validation failed', [{ field: 'subscription.keys', message: 'must carry p256dh (a P-256 public key, 65 bytes) and auth (16 bytes)' }]);
   }
   // An endpoint belongs to one browser profile. If someone else signs in on
   // that device, the subscription moves to them — the previous person must
@@ -526,24 +529,24 @@ async function runNotifyTick(db: Database.Database, deps: NotifyDeps, now: numbe
   const setState = db.prepare('UPDATE notify_events SET state = ?, delivered_at = ? WHERE id = ?');
   const pending = db.prepare("SELECT * FROM notify_events WHERE state = 'pending' ORDER BY id").all() as EventRow[];
 
-  for (const event of pending) {
+  const handle = async (event: EventRow): Promise<void> => {
     const prefs = effectivePrefs(db, event.recipient);
     if (!event.security && prefs.muted.includes(event.category)) {
       setState.run('muted', nowIso(now), event.id);
       result.muted++;
-      continue;
+      return;
     }
     if (event.urgency === 'badge') {
       setState.run('counted', nowIso(now), event.id);
       result.counted++;
-      continue;
+      return;
     }
     const local = localTime(now, prefs.timezone);
     const bypass = event.security === 1 || event.oncall === 1;
     if (event.urgency === 'digest' || (!bypass && inQuietHours(prefs, local))) {
       setState.run('digest', null, event.id);
       result.held++;
-      continue;
+      return;
     }
     const accepted = await pushToPerson(
       db,
@@ -565,15 +568,24 @@ async function runNotifyTick(db: Database.Database, deps: NotifyDeps, now: numbe
       setState.run('digest', null, event.id);
       result.held++;
     }
+  };
+  // One at a time, each on its own: an event that cannot be handled stays
+  // pending and is said in the log — it must not hold up everyone behind it.
+  for (const event of pending) {
+    try {
+      await handle(event);
+    } catch (err) {
+      console.error(`[ps-03] notification ${event.id} could not be delivered; it stays pending`, err);
+    }
   }
 
   // Digests: per person with something waiting, inside the window after the
   // configured time on a working day, once per kind and local date.
   const waiting = db.prepare("SELECT DISTINCT recipient FROM notify_events WHERE state = 'digest'").all() as { recipient: string }[];
-  for (const { recipient } of waiting) {
+  const digest = async (recipient: string): Promise<void> => {
     const prefs = effectivePrefs(db, recipient);
     const local = localTime(now, prefs.timezone);
-    if (!prefs.workdays.includes(local.weekday)) continue;
+    if (!prefs.workdays.includes(local.weekday)) return;
     for (const kind of ['briefing', 'wrapup'] as const) {
       const cfg = prefs[kind];
       if (!cfg.enabled) continue;
@@ -608,6 +620,13 @@ async function runNotifyTick(db: Database.Database, deps: NotifyDeps, now: numbe
       }
       db.prepare(`UPDATE notify_events SET state = 'digested', delivered_at = ? WHERE recipient = ? AND state = 'digest'`).run(nowIso(now), recipient);
       result.digests++;
+    }
+  };
+  for (const { recipient } of waiting) {
+    try {
+      await digest(recipient);
+    } catch (err) {
+      console.error('[ps-03] a digest could not be sent; its items wait for the next one', err);
     }
   }
   // What was delivered stops being needed after the window the feed shows;

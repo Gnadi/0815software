@@ -4,6 +4,7 @@ import { api, ApiError, receiptFileUrl } from '../../api';
 import { fmtEur } from '../../format';
 import { newClientId, removeFromOutbox, type OutboxItem } from '../../pwa/outbox';
 import { CATEGORY_LABEL, fmtKm, fmtLocal } from './common';
+import { fmtDateTime } from '../../when';
 
 /**
  * What is recorded and not yet claimed — on the server, and still on this
@@ -78,10 +79,10 @@ export function ItemsPanel({ trips, mileage, receipts, waiting, online, onChange
               <div className="item__main">
                 <div>{w.label}</div>
                 <div className="mono item__meta">
-                  {w.kind.toUpperCase()} · {w.created_at.slice(0, 16).replace('T', ' ')}
+                  {w.kind.toUpperCase()} · {fmtDateTime(w.created_at)}
                   {w.file ? ' · WITH PICTURE' : ''}
                 </div>
-                {w.error && <div className="mono item__error">REFUSED: {w.error}</div>}
+                {w.error && <div className="mono item__error" role="alert">REFUSED: {w.error}</div>}
               </div>
               <button type="button" className="rowbtn rowbtn--danger mono" onClick={() => window.confirm(`Discard "${w.label}" from this device?`) && void removeFromOutbox(w.id).then(() => onChanged('Discarded'))}>
                 DISCARD
@@ -108,7 +109,7 @@ export function ItemsPanel({ trips, mileage, receipts, waiting, online, onChange
               <div className="mono item__meta">
                 {fmtLocal(t.start_local)} – {fmtLocal(t.end_local)} · {t.periods.length} PERIOD(S){t.nights_flat ? ` · ${t.nights_flat} NIGHT(S)` : ''}
               </div>
-              {t.rate_problem && <div className="mono item__error">{t.rate_problem}</div>}
+              {t.rate_problem && <div className="mono item__error" role="alert">{t.rate_problem}</div>}
             </div>
             <div className="item__amount mono">{fmtEur(t.total_cents)}</div>
             <button type="button" className="rowbtn rowbtn--danger mono" onClick={() => remove('this trip', () => api.deleteTrip(t.id))}>
@@ -127,7 +128,7 @@ export function ItemsPanel({ trips, mileage, receipts, waiting, online, onChange
                 {m.travel_date} · {fmtKm(m.km_tenths)}
                 {m.passengers ? ` · +${m.passengers}` : ''}
               </div>
-              {m.rate_problem && <div className="mono item__error">{m.rate_problem}</div>}
+              {m.rate_problem && <div className="mono item__error" role="alert">{m.rate_problem}</div>}
             </div>
             <div className="item__amount mono">{fmtEur(m.amount_cents)}</div>
             <button type="button" className="rowbtn rowbtn--danger mono" onClick={() => remove('this drive', () => api.deleteMileage(m.id))}>
@@ -155,7 +156,7 @@ export function ItemsPanel({ trips, mileage, receipts, waiting, online, onChange
                   </>
                 )}
               </div>
-              {r.file_missing && <div className="mono item__error">NEEDS ITS PICTURE</div>}
+              {r.file_missing && <div className="mono item__error" role="alert">NEEDS ITS PICTURE</div>}
             </div>
             <div className="item__amount mono">{r.paid_by === 'company' ? <s>{fmtEur(r.gross_cents)}</s> : fmtEur(r.gross_cents)}</div>
             <button type="button" className="rowbtn rowbtn--danger mono" onClick={() => remove('this receipt', () => api.deleteReceipt(r.id))}>
@@ -167,7 +168,7 @@ export function ItemsPanel({ trips, mileage, receipts, waiting, online, onChange
 
       {all.size > 0 && (
         <div className="claimbar">
-          <input className="field__input" placeholder="Title, e.g. Linz workshop (optional)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} />
+          <input aria-label="Title (optional)" className="field__input" placeholder="Title, e.g. Linz workshop (optional)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} />
           <div className="claimbar__total mono">{fmtEur(total)}</div>
           <button
             type="button"
@@ -186,7 +187,7 @@ export function ItemsPanel({ trips, mileage, receipts, waiting, online, onChange
         </div>
       )}
       {blocked.length > 0 && <div className="lockbar mono">{blocked[0]}</div>}
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
     </div>
   );
 }

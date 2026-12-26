@@ -95,6 +95,13 @@ instead of failing as an unknown value.
 typically its address in the company network. A host with a second interface
 (a management network, a public address) then does not serve the stack there.
 
+## Who reaches the services' own addresses
+
+Every Platform Service has an address under the bare domain (`/audit`, `/banking`, …)
+and asks for its own sign-in there. `--admin-from <networks>` closes them to
+everybody else; what stays open, and why, is in
+[deploy/README.md](../deploy/README.md#what-is-open-to-the-outside).
+
 ## Names in the company network
 
 Every name of the stack must resolve to the host in the company's DNS:
@@ -140,8 +147,9 @@ SMTP itself (Node's `net` and `tls`, no library):
   that takes mail from this host's address without a login, and only with
   `SMTP_ALLOW_PLAINTEXT=true` written out — a password is never sent over it.
 - **A certificate from the company's own authority** is trusted with
-  `SMTP_CA_FILE=/certs/ca.crt`: the root goes into the stack's `certs/` folder,
-  which PS-03 sees read-only. Nothing else is trusted beyond the public roots.
+  `SMTP_CA_FILE=/certs/ca.crt`: the root goes into the stack's `certs/mail/`
+  folder as `ca.crt`, readable for everyone — the only part of `certs/` PS-03
+  sees, because the private keys lie beside it. Nothing else is trusted beyond the public roots.
 - **`MAIL_FROM`** is the sender the server must let this account send as. A
   channel that names its own sender keeps it, unless that is a placeholder at
   `example.com` — then `MAIL_FROM` is used, rather than a mail the server
@@ -241,6 +249,7 @@ scratch container and volume are removed either way. The bundle:
 | `images.txt`, `bundle.json` | what is in it: references, release, digests, model |
 | `SHA256SUMS` | checksums over all of the above, `sha256sum -c` format |
 | `load.sh` | the loader for the offline host |
+| `LICENSES.txt` | whose software the bundle carries, and where its source is ([LICENSING](./LICENSING.md)) |
 
 **Loading** — on the offline host, which needs Docker and a shell, nothing
 else:

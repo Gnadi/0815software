@@ -3,10 +3,14 @@ import type { ChannelType } from '../../shared/types.js';
 
 /** What a provider is handed to actually deliver. */
 export interface OutboundMessage {
+  /** The message's own id: a provider that takes an idempotency key delivers it once, however often it is asked. */
+  id?: number;
   channelType: ChannelType;
   to: string;
   subject: string | null;
   body: string;
+  /** The body is the text itself, as every message sent without a template is; a mail template's is HTML. */
+  plain?: boolean;
   config: Record<string, unknown>;
 }
 

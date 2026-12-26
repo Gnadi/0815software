@@ -99,6 +99,8 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
 
     async fetchOffer(offerNumber: string): Promise<unknown | null> {
       if (!offersUrl) return null;
+      // encodeURIComponent leaves `..` alone and `fetch` resolves it: another route of the peer, with our token.
+      if (/^\.{1,2}$/.test(offerNumber)) throw new OfferFetchError(404, `offer ${offerNumber} does not exist`);
       // Bounded like every platform-client call: an offers instance that
       // accepts the connection and then stalls must not hold the operator's
       // import request open indefinitely.

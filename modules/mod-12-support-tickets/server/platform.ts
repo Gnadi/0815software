@@ -68,13 +68,15 @@ export interface MailboxApi {
 
 export interface PlatformHooks {
   ticketCreated(info: TicketCreatedInfo): Promise<void>;
-  /** A change to the MCP settings or keys (server/mcp.ts) — recorded on the audit trail (PS-07). */
+  /** A change to the MCP settings or keys (server/mcp.ts) or to the agent roster — recorded on the audit trail (PS-07). */
   mcpEvent?(info: { actor: string; action: string; resource: string; metadata?: Record<string, unknown> }): Promise<void>;
   suggestReply(info: SuggestReplyInfo): Promise<string | null>;
   /** True when PS-03 is wired — the settings screen says so. */
   notificationConfigured?: boolean;
   mailRequester?(mail: RequesterMail): Promise<void>;
   attachmentStored?(copy: AttachmentCopy): Promise<void>;
+  /** Delete the copy PS-06 keeps under this key (attachmentKey); settles too when there is none. Throws when it is not sure. */
+  attachmentRemoved?(key: string): Promise<void>;
   mailbox?: MailboxApi;
 }
 
@@ -87,7 +89,18 @@ export const noopPlatform: PlatformHooks = {
   },
 };
 
+/** An ordinary bucket: an erasure has to be able to delete from it. */
 const BUCKET = 'mod-12-attachments';
+
+/** Where in the bucket a file's copy lies. */
+export const attachmentKey = (ref: string, id: number, filename: string): string => `${ref}/${id}-${filename}`;
+
+/**
+ * How long PS-05 gets to read the mailbox. It allows the mail server up to
+ * MAIL_TIMEOUT_SECONDS (30) for every step and carries up to 25 MB; the usual
+ * ten seconds gave up on a slow batch, which then came back unread every time.
+ */
+export const MAIL_READ_TIMEOUT_MS = 10 * 60_000;
 
 export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   const notify = cfg.notificationUrl
@@ -99,6 +112,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   // The mailbox is read as a machine: PS-05 opens its mail routes to the
   // service token, and to nothing less.
   const integration = cfg.integrationUrl && cfg.serviceToken ? new IntegrationClient({ baseUrl: cfg.integrationUrl, serviceToken: cfg.serviceToken }) : null;
+  const mailReader = integration && new IntegrationClient({ baseUrl: cfg.integrationUrl!, serviceToken: cfg.serviceToken, timeoutMs: MAIL_READ_TIMEOUT_MS });
   if (!notify && !audit && !ai && !files && !integration) return noopPlatform;
 
   const channel = cfg.ackChannel ?? 'transactional-email';
@@ -130,7 +144,8 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       }
       if (audit) {
         tasks.push(
-          audit.record({ actor: info.requesterEmail || 'requester', action: 'ticket.created', resource: `ticket:${info.ref}` }),
+          // Not whom: the trail cannot forget, and the ticket says it as long as it may.
+          audit.record({ actor: 'requester', action: 'ticket.created', resource: `ticket:${info.ref}` }),
         );
       }
       const results = await Promise.allSettled(tasks);
@@ -147,12 +162,16 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       // server first, so a draft costs nothing and the thread — names, email
       // addresses, what the customer wrote — need not leave the house. Only a
       // PS-04 with no class set up (or too old to have classes) gets the
-      // former call, which uses its configured vendor or its demo model.
+      // former call — flagged all the same, so that it answers from the demo
+      // or the company's own Ollama and never from a vendor nobody approved.
+      // The draft stays with the ticket; PS-04 need not keep the thread.
       if (await hasSmallClass(ai)) {
-        const result = await ai.chatWithModel({ tier: 'small', messages, personal_data: true, priority: 'interactive', max_tokens: 800, actor: info.actor });
-        return result.text;
+        const result = await ai.chatWithModel({ tier: 'small', messages, personal_data: true, keep_content: false, priority: 'interactive', max_tokens: 800, actor: info.actor });
+        // A model that declined has no draft; one cut off at its limit has a part, and shows it.
+        if (result.stop_reason === 'refused') return null;
+        return result.stop_reason === 'length' ? `${result.text} […]` : result.text;
       }
-      const result = await ai.chat({ messages });
+      const result = await ai.chat({ messages, personal_data: true, keep_content: false });
       return result.text ?? null;
     },
 
@@ -172,22 +191,30 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
               await files.createBucket(BUCKET).catch(() => undefined);
               bucketReady = true;
             }
-            await files.put(BUCKET, `${copy.ref}/${copy.id}-${copy.filename}`, copy.bytes, { content_type: copy.contentType, metadata: { ticket: copy.ref } });
+            await files.put(BUCKET, attachmentKey(copy.ref, copy.id, copy.filename), copy.bytes, { content_type: copy.contentType, metadata: { ticket: copy.ref } });
+          },
+          async attachmentRemoved(key: string): Promise<void> {
+            try {
+              await files.remove(BUCKET, key);
+            } catch (err) {
+              // No such file, or no bucket at all: nothing was ever copied.
+              if (!(err instanceof ServiceError && err.status === 404)) throw err;
+            }
           },
         }
       : {}),
 
-    ...(integration
+    ...(integration && mailReader
       ? {
           mailbox: {
             async connections() {
               const { connections } = await integration.listMailboxes();
               return connections.map((c) => ({ id: c.id, name: c.name, account: c.external_account, status: c.status }));
             },
-            probe: (id: number) => integration.probeMailbox(id),
-            fetch: (id: number, limit: number) => integration.fetchMail(id, { limit }),
+            probe: (id: number) => mailReader.probeMailbox(id),
+            fetch: (id: number, limit: number) => mailReader.fetchMail(id, { limit }),
             async ack(id: number, uidvalidity: number, uids: number[]) {
-              return (await integration.ackMail(id, uidvalidity, uids)).acknowledged;
+              return (await mailReader.ackMail(id, uidvalidity, uids)).acknowledged;
             },
           },
         }

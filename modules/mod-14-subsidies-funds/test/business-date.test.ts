@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDb } from '../server/db.js';
 import type { People, PersonEvent } from '../server/people.js';
-import { getApplicationRow, transitionApplication } from '../server/applications.js';
+import { createApplication, getApplicationRow, transitionApplication } from '../server/applications.js';
 import { DEFAULT_BUSINESS_TIMEZONE, setBusinessTimeZone } from '../server/business-date.js';
 import { configFromEnv } from '../server/config.js';
 import { collectInbox, watchSubsidies } from '../server/inbox-rules.js';
@@ -56,6 +56,12 @@ describe('the business date', () => {
     const db = fixture();
     transitionApplication(db, 2, { to: 'submitted', actor: 'ada@acme.test', note: null, at: NOW });
     expect(getApplicationRow(db, 2).submission_date).toBe('2026-01-02');
+  });
+
+  it('numbers an application in the year of the business date', () => {
+    const db = fixture();
+    const input = { programId: 1, title: 'New Year', eligibleCostsCents: 100, requestedAmountCents: 50, submissionDate: null, reference: null, notes: null };
+    expect(getApplicationRow(db, createApplication(db, { ...input, createdAt: '2026-12-31T23:30:00Z' }, 'ada@acme.test')).ref).toMatch(/^APP-2027-/);
   });
 
   it('counts the screens\' "in Nd" from the viewer\'s own day', () => {

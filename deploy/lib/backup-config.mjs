@@ -33,6 +33,7 @@ export const KEYS = {
   BACKUP_HEARTBEAT_URL: '',
   BACKUP_ALLOW_SAME_DISK: '',
   BACKUP_SFTP_IDENTITY: '',
+  BACKUP_SFTP_KNOWN_HOSTS: '',
   BACKUP_S3_ENDPOINT: '',
   BACKUP_S3_REGION: '',
   BACKUP_S3_ACCESS_KEY_ID: '',
@@ -188,6 +189,9 @@ BACKUP_ALLOW_SAME_DISK=${v('BACKUP_ALLOW_SAME_DISK')}
 
 # sftp:// targets: private key to log in with (default: the user's ~/.ssh keys).
 BACKUP_SFTP_IDENTITY=${v('BACKUP_SFTP_IDENTITY')}
+# …and the file that holds the server's host key (default: ~/.ssh/known_hosts of
+# the user this runs as). An unknown host is refused, never accepted silently.
+BACKUP_SFTP_KNOWN_HOSTS=${v('BACKUP_SFTP_KNOWN_HOSTS')}
 
 # s3:// targets. Endpoint of the provider, e.g. https://fsn1.your-objectstorage.com
 # (Hetzner), https://s3.eu-central-1.wasabisys.com, http://nas.local:9000 (MinIO).
@@ -198,6 +202,7 @@ BACKUP_S3_ACCESS_KEY_ID=${v('BACKUP_S3_ACCESS_KEY_ID')}
 BACKUP_S3_SECRET_ACCESS_KEY=${v('BACKUP_S3_SECRET_ACCESS_KEY')}
 
 # Scratch space while an archive is built (default: .backup-work in this dir).
+# Each run makes a folder of its own in it and deletes only that one.
 # Needs room for about twice the size of all databases and files together.
 BACKUP_WORK_DIR=${v('BACKUP_WORK_DIR')}
 `;

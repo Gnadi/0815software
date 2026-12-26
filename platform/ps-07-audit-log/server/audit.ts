@@ -244,7 +244,10 @@ export interface PruneResult {
  * the two disagree, and deleting by timestamp would then punch a hole in the
  * middle of the chain: every surviving event after the hole fails
  * verification, permanently, with nothing to repair it from. So the cutoff is
- * resolved to an id first, and the delete is expressed on the id.
+ * resolved to an id first, and the delete is expressed on the id: everything
+ * BEFORE the first event still inside the window. Not "up to the last one
+ * outside it" — a server that booted before NTP and stamped one event 2020
+ * would take every fresh event before it along.
  */
 export function pruneForRetention(
   db: Database.Database,
@@ -255,7 +258,11 @@ export function pruneForRetention(
   if (!retentionDays || retentionDays <= 0) return { pruned: 0, anchor: getAnchor(db) };
   const cutoff = nowIso(now - retentionDays * 86_400_000);
   const lastPruned = db
-    .prepare('SELECT id, hash FROM audit_events WHERE recorded_at < ? ORDER BY id DESC LIMIT 1')
+    .prepare(
+      `SELECT id, hash FROM audit_events
+        WHERE id < COALESCE((SELECT MIN(id) FROM audit_events WHERE recorded_at >= ?), 9223372036854775807)
+        ORDER BY id DESC LIMIT 1`,
+    )
     .get(cutoff) as { id: number; hash: string } | undefined;
   if (!lastPruned) return { pruned: 0, anchor: getAnchor(db) };
   return db.transaction((): PruneResult => {

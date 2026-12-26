@@ -421,6 +421,10 @@ describe('POST /api/offers/import-deal — what it refuses', () => {
       .expect(502);
     expect(String(res.body.error)).toMatch(/unreachable/i);
     expect(String(res.body.error)).not.toBe('Internal server error');
+
+    // A number of `..` would walk to another route of the peer: refused here, before any call.
+    const walked = await request(app).post('/api/offers/import-deal').set('Cookie', cookie).send({ deal_id: '..' }).expect(404);
+    expect(String(walked.body.error)).not.toMatch(/unreachable/i);
   });
 
   it('requires a deal id', async () => {
@@ -437,15 +441,15 @@ describe('importTransfer — the numbers', () => {
     doc.totals.net_cents += 1;
     // Same self-checking rule the billing direction uses: a rounding
     // disagreement between two modules must never become a wrong document.
-    expect(() => importTransfer(db, doc, { actor: 'erika' })).toThrowError(/cannot be quoted/);
+    expect(() => importTransfer(db, doc, { actor: 'erika', defaultVatRate: 20 })).toThrowError(/cannot be quoted/);
   });
 
   it('refuses a currency it cannot quote', () => {
-    expect(() => importTransfer(db, dealTransfer({ currency: 'CHF' }), { actor: 'erika' })).toThrowError(/Only EUR/);
+    expect(() => importTransfer(db, dealTransfer({ currency: 'CHF' }), { actor: 'erika', defaultVatRate: 20 })).toThrowError(/Only EUR/);
   });
 
   it('refuses a transfer from a future version of the contract', () => {
-    expect(() => importTransfer(db, dealTransfer({ transfer_version: TRANSFER_VERSION + 1 }), { actor: 'erika' })).toThrowError(
+    expect(() => importTransfer(db, dealTransfer({ transfer_version: TRANSFER_VERSION + 1 }), { actor: 'erika', defaultVatRate: 20 })).toThrowError(
       /cannot be quoted/,
     );
   });

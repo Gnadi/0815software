@@ -64,6 +64,8 @@ export interface AccountOptions {
   /** PS-03 and the stack's service token, when notifications are configured. */
   notification: { url: string; serviceToken: string } | null;
   vault: IdentityVault;
+  /** PS-01 exchanged the person's token: this session goes on with the new one (auth.ts: `relink`). */
+  relink(res: Response, token: string): void;
   actorOf: (res: Response) => string;
   /** What waits for this person across the modules they can reach. */
   inbox: (actor: string) => Promise<ShellInbox>;
@@ -175,8 +177,10 @@ export function accountRouter(opts: AccountOptions): express.Router {
       const { client, actor } = identityAs(res);
       const out = await client.mfaConfirm(text(body(req).otp));
       // Switching the factor on ended every other PS-01 session, this one's
-      // included; the fresh token keeps the account page working.
+      // included; the fresh token keeps this session and the account page going
+      // — the recovery codes are on the screen, once.
       opts.vault.remember(actor, out.token);
+      opts.relink(res, out.token);
       return { totp_enabled: true, recovery_codes: out.recovery_codes };
     }),
   );
@@ -214,7 +218,10 @@ export function accountRouter(opts: AccountOptions): express.Router {
     handle(async (req, res) => {
       const { client, actor } = identityAs(res);
       const out = await client.revokeMySessions();
-      if (out.token) opts.vault.remember(actor, out.token);
+      if (out.token) {
+        opts.vault.remember(actor, out.token);
+        opts.relink(res, out.token);
+      }
       let devicesRemoved = 0;
       if (opts.notification) {
         const keep = text(body(req).keep_endpoint);

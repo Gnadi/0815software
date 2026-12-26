@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ExportFormat, ParamValues, PivotConfig, PivotResult, QueryResult, Report } from '../../shared/types';
 import { CHART_KINDS } from '../../shared/types';
 import { api, ApiError, errorText, exportCsvUrl, exportXlsxUrl, missingRequired } from '../api';
+import { useBusy } from '../busy';
 import { pivotCell } from '../format';
 import { ResultTable } from './ReportEditor';
 import { ParamForm, describeValues, given } from './ParamForm';
@@ -29,8 +30,11 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
   const [values, setValues] = useState<ParamValues>({});
   const [applied, setApplied] = useState<ParamValues>({});
 
+  /** The newest run wins: the export goes out with `applied`, so an older result must not stand above it. */
+  const latest = useRef(0);
   const run = useCallback(
     async (r: Report, v: ParamValues) => {
+      const asked = ++latest.current;
       setRunError('');
       setApplied(v);
       if (missingRequired(r.params, v).length > 0) {
@@ -38,8 +42,10 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
         return;
       }
       try {
-        setResult(await api.runReport(r.id, v));
+        const found = await api.runReport(r.id, v);
+        if (asked === latest.current) setResult(found);
       } catch (err) {
+        if (asked !== latest.current) return;
         if (err instanceof ApiError && err.status === 401) return onAuthLost();
         setResult(null);
         setRunError(errorText(err, 'Failed to run report'));
@@ -64,6 +70,8 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
     void load();
   }, [load]);
 
+  const { busy, once } = useBusy();
+
   async function runNow() {
     setRunMsg('');
     try {
@@ -79,7 +87,7 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
     }
   }
 
-  if (error) return <div className="resource__error mono">{error}</div>;
+  if (error) return <div className="resource__error mono" role="alert">{error}</div>;
   if (!report) return <div className="boot mono">RUNNING…</div>;
   const missing = missingRequired(report.params, applied);
 
@@ -111,7 +119,7 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
               <option value="xlsx">xlsx</option>
               <option value="csv">csv</option>
             </select>
-            <button className="btn btn--primary" onClick={() => void runNow()} disabled={missing.length > 0}>
+            <button className="btn btn--primary" onClick={() => void once(runNow)} disabled={missing.length > 0 || busy}>
               RUN EXPORT NOW
             </button>
           </Can>
@@ -124,7 +132,7 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
         </button>
       </ParamForm>
 
-      {runMsg && <div className="resource__error mono" style={{ borderColor: 'var(--line-strong)', color: 'var(--fg-dim)' }}>{runMsg}</div>}
+      {runMsg && <div className="resource__error mono" role="alert" style={{ borderColor: 'var(--line-strong)', color: 'var(--fg-dim)' }}>{runMsg}</div>}
 
       {result && result.columns.length > 0 && <AlertsPanel reportId={report.id} columns={result.columns} />}
 
@@ -136,7 +144,7 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
         ))}
       </div>
 
-      {runError && <div className="resource__error mono">{runError}</div>}
+      {runError && <div className="resource__error mono" role="alert">{runError}</div>}
       {!result && !runError && missing.length > 0 && (
         <div className="table-wrap">
           <div className="table__empty mono">
@@ -147,7 +155,7 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
       {result && tab === 'preview' && (
         <>
           <div className="section-title mono">
-            {result.rows.length} ROWS · {result.elapsed_ms}MS{result.truncated ? ' · TRUNCATED' : ''}
+            {result.rows.length} ROWS · {result.elapsed_ms}MS{result.truncated ? ' · ONLY THE FIRST ROWS — A PIVOT OR A DOWNLOAD TAKES ALL OF THEM' : ''}
           </div>
           <ResultTable result={result} />
         </>
@@ -258,7 +266,7 @@ function PivotBuilder({
         )}
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {pivot && (
         <div className="table-wrap result-scroll">
@@ -341,6 +349,8 @@ function ChartBuilder({
     }
   }
 
+  const { busy, once } = useBusy();
+
   async function save() {
     setError('');
     try {
@@ -418,13 +428,13 @@ function ChartBuilder({
           PREVIEW
         </button>
         <Can>
-          <button className="btn btn--primary" onClick={() => void save()} disabled={!svg}>
+          <button className="btn btn--primary" onClick={() => void once(save)} disabled={!svg || busy}>
             SAVE + EMBED
           </button>
         </Can>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {Object.keys(values).length > 0 && (
         <p className="hint mono">Saved with these values — an embed always shows them: {describeValues(values)}</p>

@@ -260,7 +260,12 @@ describe('SLA breach is derived from fixed clock inputs', () => {
 
 // ── SLA dashboard ────────────────────────────────────────────────────
 describe('SLA dashboard', () => {
-  it('derives breached / at-risk counts by priority (from the seed)', async () => {
+  it('derives breached / at-risk counts by priority', async () => {
+    // One of its own: a settled ticket of the seed is no open work, however late it was.
+    at(0);
+    const { ref } = await submitWeb('urgent');
+    at(24 * 60);
+    expect((await detail(ref)).sla.first_response.state).toBe('breached');
     const res = await request(app).get('/api/dashboard').set('Cookie', cookie);
     expect(res.status).toBe(200);
     expect(res.body.totals.breached).toBeGreaterThan(0);
@@ -293,8 +298,9 @@ describe('requester follow-up reopens a resolved ticket', () => {
     const last = d.events[d.events.length - 1]!;
     expect(last.type).toBe('status_change');
     expect(last.payload.reopened).toBe(true);
-    // The resolution timestamp is the FIRST time it entered resolved and survives the reopen.
-    expect(d.resolved_at).toBeTruthy();
+    // Unresolved again, and on the clock with what was left of it.
+    expect(d.resolved_at).toBeNull();
+    expect(d.sla.resolution.met_at).toBeNull();
   });
 });
 

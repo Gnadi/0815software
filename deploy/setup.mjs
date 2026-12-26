@@ -297,10 +297,10 @@ export function fieldErrors(form) {
   if (modules.length === 0) errors.push({ field: 'modules', message: 'select at least one module' });
   const unknown = modules.filter((id) => !allModules.some((m) => m.id === id));
   if (unknown.length > 0) errors.push({ field: 'modules', message: `unknown module ${unknown.join(', ')}` });
-  if (form.acmeEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(form.acmeEmail).trim())) {
+  if (form.acmeEmail && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(String(form.acmeEmail).trim())) {
     errors.push({ field: 'acmeEmail', message: `"${form.acmeEmail}" is not an email address` });
   }
-  if (form.ownerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(form.ownerEmail).trim())) {
+  if (form.ownerEmail && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(String(form.ownerEmail).trim())) {
     errors.push({ field: 'ownerEmail', message: `"${form.ownerEmail}" is not an email address` });
   }
   const { container, stacksRoot } = mode();

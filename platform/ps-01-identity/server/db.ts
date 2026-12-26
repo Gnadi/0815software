@@ -2,6 +2,7 @@ import { leaverSchema } from './leavers.js';
 import Database from 'better-sqlite3';
 import { authorizationSchema } from './authorization.js';
 import { delegationSchema } from './delegations.js';
+import { appendOnly } from './append-only.js';
 import { runMigrations, type Migration } from './migrations.js';
 
 /**
@@ -364,13 +365,66 @@ export const MIGRATIONS: Migration[] = [
       leaverSchema(db);
     },
   },
+  {
+    id: 14,
+    name: 'ending-sessions-and-who-did-it',
+    up(db) {
+      // `signed_out_at`: when everything the person had open was last ended —
+      // modules hold their own sessions and MCP keys against it.
+      const has = (table: string) => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== undefined;
+      const cols = db.prepare("PRAGMA table_info('users')").all() as { name: string }[];
+      if (cols.length > 0 && !cols.some((c) => c.name === 'signed_out_at')) db.exec('ALTER TABLE users ADD COLUMN signed_out_at INTEGER');
+      // Signed-out session tokens, until they would have expired anyway (server/auth.ts).
+      db.exec(`
+      CREATE TABLE IF NOT EXISTS revoked_tokens (
+        mac_hash   TEXT    PRIMARY KEY,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS login_places (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        place   TEXT    NOT NULL,
+        last_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, place)
+      );
+    `);
+      if (!has('auth_events')) return;
+      // The type list goes: every new kind of event meant copying the whole
+      // table to extend it, and server/app.ts names them in one type anyway.
+      db.exec(`
+      CREATE TABLE auth_events_new (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        org_id     INTEGER,
+        user_id    INTEGER,
+        type       TEXT    NOT NULL,
+        ip         TEXT,
+        meta       TEXT    NOT NULL DEFAULT '{}',
+        created_at TEXT    NOT NULL
+      );
+      INSERT INTO auth_events_new (id, org_id, user_id, type, ip, meta, created_at)
+        SELECT id, org_id, user_id, type, ip, meta, created_at FROM auth_events;
+      DROP TABLE auth_events;
+      ALTER TABLE auth_events_new RENAME TO auth_events;
+      CREATE INDEX IF NOT EXISTS idx_auth_events_org ON auth_events(org_id, created_at, id);
+    `);
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
   db.pragma('foreign_keys = ON');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
   runMigrations(db, MIGRATIONS);
+  keepHistory(db);
   return db;
+}
+
+/** The sign-in log is written once; an erasure takes the address out, the retention period the row. */
+export function keepHistory(db: Database.Database): void {
+  appendOnly(db, { auth_events: { mayChange: ['ip', 'meta'], deletable: true } });
 }

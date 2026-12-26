@@ -18,7 +18,9 @@ suite proves each of them:
    the Austrian/German legal expectation. Numbers are assigned
    atomically at the moment a draft is finalized — drafts have no
    number, deleted drafts leave no gap, and a cancelled invoice keeps
-   its number forever.
+   its number forever. An invoice cannot be dated in the future, and dating
+   one before the last issued (or more than a year back) has to be confirmed
+   (`confirm_backdated`, else 409): numbers and dates run together.
 3. **Sent invoices are immutable.** Any edit or delete of a sent invoice
    is a 409; corrections happen via cancellation (which keeps the
    number) plus a new invoice. "Overdue" and payment status are derived
@@ -61,7 +63,7 @@ License.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-04-invoice-billing
@@ -85,14 +87,17 @@ npm run build
 npm start             # http://localhost:3004
 ```
 
-The server seeds an empty database automatically on first start, so
+In development the server seeds an empty database on first start, so
 `npm run seed` is optional. No binary database file is committed; delete
 `data.db` at any time to start fresh.
 
+In production it starts empty: example data loads there only with
+`DEMO_DATA=true` (a public demo) — `server/guard.ts`.
+
 ## Data model
 
-Eighteen tables, no stored derived state — money coming in, reminding
-and repeating it, the e-invoices that went out, and money going out:
+No stored derived state — money coming in, reminding and repeating it, the
+e-invoices that went out, and money going out:
 
 ```
 customers          name, email, vat_id, address              (CRUD via UI/API)
@@ -116,7 +121,10 @@ invoice_lines      invoice, position, description, quantity (at most four
 payments           invoice, date, amount_cents, note, actor (who recorded it;
                    NULL on payments from before the column)
                    external_ref (a bank booking's key, or ps08:<intent>)
-                   UNIQUE (external_ref)   ← one arrival, one payment
+                   attempt (0; counts up after a correction, see below)
+                   UNIQUE (external_ref, invoice, attempt)  ← one arrival, one payment
+payment_reversals  payment, kind (correction | returned), date, amount_cents,
+                   reason, actor — append-only; paid = payments − reversals
 online_payments    invoice, PS-08 intent id / public_id, amount_cents,
                    started_by, PS-08's last status, problem
                    UNIQUE (public_id)      (only with PAYMENTS_URL set)
@@ -124,7 +132,7 @@ invoice_counters   year → last_seq                           (the number sourc
 accounting_settings  one row: DATEV / BMD export settings (JSON), who saved it
 seller_settings      one row: the seller fields the admin set (JSON), who saved it
 dunning_settings     one row: the dunning levels (JSON), who saved it
-dunning_notices      invoice, level, what was claimed and the letter text
+dunning_notices      invoice, level, what was claimed, the letter text, both parties that day
                      UNIQUE (invoice, level)   ← append-only
 credit_notes         invoice, seq, number (<invoice>-GS<seq>), issue_date,
                      reason, actor   UNIQUE (invoice, seq) ← never updated
@@ -139,6 +147,19 @@ issued_documents     invoice, document (invoice | cancellation |
                      sha256, renderer, who fetched it first, when
                      UNIQUE (invoice, document, format)
                      ← append-only; triggers refuse UPDATE and DELETE
+archive_deliveries   issued document, when PS-06 took it, until when it keeps it, attempts, last error
+bill_documents       bill, filename, type, the file's bytes, sha256, who, when
+                     UNIQUE (bill, sha256)
+                     ← append-only; triggers refuse UPDATE and DELETE
+bill_mailbox_settings  one row: the mailbox, how often, how long kept (JSON), who saved it
+incoming_mails       Message-ID, place in the mailbox, sender, subject, dates,
+                     what was left out and why; never the text of the mail
+                     UNIQUE (dedupe_key)   ← each message once
+incoming_documents   mail, filename, type, bytes (emptied once a bill has them),
+                     sha256, received_at   ← deleted after the retention period
+incoming_decisions   APPEND-ONLY: document, set_aside | reopened | billed, bill,
+                     reason, actor, at; goes with its document
+                     UNIQUE (document) where billed, UNIQUE (bill)
 
 creditors          name, iban (validated), bic, note         (who we pay)
 creditor_history   APPEND-ONLY: creditor, event (created|changed|confirmed|
@@ -210,7 +231,9 @@ One value beside them is **stored** rather than derived, and deliberately:
 recompute "the bank refused it" — that is the bank's fact, not ours. It also
 carries the distinction that matters most: `failed` means the conversation with
 the bank broke and whether the file arrived is **unknown**, so the run stays
-`submitted` and its bills stay scheduled. Releasing bills whose file may be
+`submitted` and its bills stay scheduled. `partial` means the bank refused some
+of the transfers; which ones is stored on the items (`bank_status`), for the
+same reason. Releasing bills whose file may be
 sitting in a bank's queue is how the same invoice gets paid twice.
 
 ### Published reporting views (`report_*`)
@@ -284,7 +307,7 @@ draft ──finalize──▶ sent ──payments cover gross──▶ paid   (d
 
 - Drafts: fully editable, deletable, no number, never on a statement.
 - Sent: immutable (edits → 409), accepts payments, appears in the ledger.
-- Paid: derived, not a stored state — recorded payments equal gross.
+- Paid: derived, not a stored state — payments minus what was taken back equal gross.
 - Cancelled: keeps its number; no edits, deletes or payments (409).
   A wrong invoice = cancel + issue a new one.
 - Credited in part: a partial credit note takes back part of a correct
@@ -334,9 +357,9 @@ draft ──finalize──▶ sent ──payments cover gross──▶ paid   (d
   register data) and the DATEV / BMD settings. Everyone with a level may read
   them; saving needs **`manage`**. Every field shows where its value comes
   from; every save records who and when.
-- **Auth** — single staff login from env vars; stateless HMAC-signed
-  session cookie (HttpOnly, SameSite=Lax, optional Secure), exactly as
-  in MOD-02/MOD-03.
+- **Auth** — a local staff login from env vars, everybody's own with PS-01; signed session
+  cookie naming a row in this database, so signing out ends it (HttpOnly, SameSite=Lax,
+  optional Secure).
 
 ## Configuration
 
@@ -371,6 +394,7 @@ the Settings screen by whoever holds `manage`, and what is saved there wins (see
 | `PROCUREMENT_URL` | — | MOD-06 Procurement: match bills naming a PO before they are paid |
 | `READING_URL` | — | PS-15 Document Reading: read a supplier invoice (e-invoice, PDF, scan) into the bill form |
 | `READING_TIMEOUT_SECONDS` | `90` | How long one reading may take (10–3600); a stack with models on its own server sets 720 |
+| `INTEGRATION_URL` | — | PS-05 Integration Hub: collect supplier invoices from a mailbox, once switched on in Settings (needs `PLATFORM_SERVICE_TOKEN`) |
 | `TIME_TRACKING_URL` | — | MOD-11 Time Tracking: take an employee's approved expense claim over as a bill, and report back when it is paid |
 | `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on ([MCP tools](#mcp-tools)) |
 
@@ -418,11 +442,17 @@ POST   /api/invoices/:id/credit-notes  {reason, lines, issue_date?} — partial 
 GET    /api/invoices/:id/credit-notes/:noteId/pdf   the credit note as a PDF
 POST   /api/invoices/:id/payments      {amount_cents, date?, note?}
                                        overpayment → 422
+POST   /api/invoices/:id/payments/:paymentId/reversals
+                                       {kind: correction|returned, reason, amount_cents?, date?}
+                                       take a payment back (manage); more than is left → 422
 POST   /api/invoices/:id/pay           collect the open balance via PS-08 — 501 without
                                        PAYMENTS_URL; 409 while one is processing, or when
                                        the open amount changed before the charge
 GET    /api/invoices/:id/online-payments  the PS-08 payments started for it: status, booked, problem
-GET    /api/invoices/:id/pdf           the invoice as a generated PDF
+GET    /api/invoices/:id/pdf           the PDF as issued (stored like the formats below); a draft's preview
+                                       ?document=cancellation — its cancellation
+                                       ?view=account — with payments / cancelled, drawn now, never stored
+GET    /api/archive                    copies in PS-06: {configured, archived, waiting, failing, last_error}
 GET    /api/invoices/:id/einvoice      what XRechnung / ZUGFeRD / ebInterface would still refuse —
                                        for a draft as if sent now; the customer's format;
                                        the files already delivered (issued: sha256, who, when)
@@ -472,30 +502,46 @@ POST   /api/bills                      {creditor_id, reference, amount_cents,
                                         lines: [{description, net_cents, item_id?,
                                         quantity?, unit_code?, unit_price_cents?, vat_rate?}]
                                         — on PUT: omitted keeps them, [] removes them
+                                        document?: {content_base64, filename} — the original,
+                                        kept with the bill; must be the file of document_sha256
+POST   /api/bills/:id/documents        {content_base64, filename} — add the original later
+GET    /api/bills/:id/documents/:documentId   the file as it arrived
 GET    /api/bills/:id
 PUT    /api/bills/:id                  open bills only — scheduled/paid → 409
-DELETE /api/bills/:id                  never-run open bills only → 409
+DELETE /api/bills/:id                  never-run open bills without an original → else 409
 POST   /api/bills/:id/cancel           open only — kept, never deleted
 POST   /api/bills/:id/mark-paid        settled outside a run; scheduled → 409
 POST   /api/bills/:id/check-match      ask MOD-06 again (501 without PROCUREMENT_URL)
 POST   /api/bills/:id/release-match    {reason} — pay a held bill anyway (manage)
 POST   /api/bills/read                 {content_base64, content_type, filename} → {extraction,
                                         proposal} — PS-15 reads, nothing saved (501 without READING_URL)
+GET    /api/bills/incoming             ?state=waiting|duplicate|billed|set_aside&limit=&offset= — what came in
+                                        by mail, counts per state, the last poll (edit)
+GET    /api/bills/incoming-mails       mails nothing could be taken from, and why (edit)
+GET    /api/bills/incoming/:id/file    the document as it arrived (edit)
+POST   /api/bills/incoming/:id/read    like /api/bills/read, for this document
+POST   /api/bills/incoming/:id/set-aside  {reason}; /reopen puts it back
+                                        (POST /api/bills with {incoming_id} makes a bill of it)
 GET    /api/expense-claims             MOD-11's approved claims to pay by transfer, the bills they became,
                                         and the paid reports MOD-11 has not confirmed (sent again here)
 POST   /api/bills/import-expense-claim {claim_number} → the bill (201), or the one it already became (200);
                                         501 without TIME_TRACKING_URL
 GET    /api/settings/bill-reading      {model, available} — which model may read documents
 PUT    /api/settings/bill-reading      {model: null|tier:small|tier:medium|tier:large|anthropic|openai|gemini|ollama|kimi} (manage)
+GET    /api/settings/bill-mailbox      the settings, PS-05's mailboxes, the last poll and its error (manage)
+PUT    /api/settings/bill-mailbox      {enabled, connection_id, poll_seconds, retention_days} (manage)
+POST   /api/settings/bill-mailbox/test log in and count, changes nothing (manage)
+POST   /api/settings/bill-mailbox/poll read it now (manage)
 
 GET    /api/payment-runs               the runs + the debtor config
 POST   /api/payment-runs               {bill_ids: [], execution_date?} → the run
 GET    /api/payment-runs/:id           the frozen transfers inside it
-GET    /api/payment-runs/:id/sepa.xml  THE FILE — pain.001.001.03, as a download
+GET    /api/payment-runs/:id/sepa.xml  THE FILE — pain.001.001.09, as a download
 POST   /api/payment-runs/:id/submit    send it to the bank via PS-12 (BANKING_URL)
 POST   /api/payment-runs/:id/refresh   re-read the bank's word on a sent run
 POST   /api/payment-runs/:id/mark-executed  the bank executed it → bills settled
 POST   /api/payment-runs/:id/discard   not uploaded → bills back to open
+POST   /api/payment-runs/:id/release   outcome unknown, bank says it never got it → bills back to open
 
 GET    /api/receivables/suggestions    what arrived, matched to open invoices
 POST   /api/receivables/apply          record what a human confirmed
@@ -544,7 +590,7 @@ deployment.
 
 `test/sepa.test.ts` and `test/bills.test.ts` cover the payables half:
 IBAN check digits, non-SEPA countries and the placeholders `SELLER_IBAN` and
-`SELLER_BIC`; the SEPA character set; the exact bytes of a rendered `pain.001.001.03`
+`SELLER_BIC`; the SEPA character set; the exact bytes of a rendered `pain.001.001.09`
 (golden file, element order included) and that rendering it twice is
 identical; refusing to pay a bill that is already in a run, both through
 the API and at the unique index; a run's frozen creditor surviving a
@@ -567,7 +613,11 @@ start-date lock and the access levels.
 independent BigInt computation for 160,000 quantities and prices; at most four
 decimals, refused at the API and at finalize; and an upgrade leaving every
 invoice issued before it at the amounts it was issued with, its credit notes
-included. `test/einvoice-pdf.test.ts` pins that the PDF says what the XML
+included. `test/document-archive.test.ts` pins that every issued document
+reaches PS-06 once, byte for byte, after an outage or a late start as well,
+and that it has to be kept there for the period of the seller's country, also
+when it was archived before PS-06 knew retention.
+`test/einvoice-pdf.test.ts` pins that the PDF says what the XML
 says: texts in full, the quantity's four decimals, the seller's identifiers,
 and names in letters the PDF font lacks shown without their accents.
 
@@ -575,7 +625,7 @@ and names in letters the PDF font lacks shown without their accents.
 
 This is an *internal* tool — put it behind your VPN or reverse proxy.
 
-- Any box with Node 20+ works: `npm ci && npm run build && npm start`
+- Any box with Node 22.13+ works: `npm ci && npm run build && npm start`
   under systemd, Docker, or a PaaS that allows a persistent disk (the
   SQLite file must survive restarts — mount a volume for `DATABASE_PATH`).
 - Set `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SESSION_SECRET`
@@ -593,7 +643,17 @@ matching `*_URL` env vars are set, **issuing an invoice** also:
   issued (PS-03 carries no attachments, so the email carries no file),
 - archives what the customer receives in **PS-06 File Storage** — its
   e-invoice in the format set on the customer, as every download serves it,
-  else the PDF — and
+  else the PDF. Cancellations and credit notes go there too. What PS-06 did not
+  take is kept in `archive_deliveries`, said on the Invoices screen and sent
+  again every five minutes, with invoices issued before the archive was wired
+  ([`server/document-archive.ts`](./server/document-archive.ts)). Each copy
+  goes with the day it has to be kept until — eight years in Germany (§ 147
+  AO, § 14b UStG), seven in Austria (§ 132 BAO), ten elsewhere, from the end of
+  the year on the document (`server/retention.ts`) — and PS-06 lets nobody
+  replace or delete it before. What it took without a day is sent once more.
+  If it holds other bytes under that name (this database was restored from an
+  older backup than PS-06), the screen says so and somebody has to look: neither
+  copy is changed — and
 - records an `invoice.issued` event on **PS-07 Audit Log**.
 
 With `PAYMENTS_URL` set, `POST /api/invoices/:id/pay` collects an invoice's
@@ -608,6 +668,13 @@ and nothing below runs ([`server/online-payments.ts`](./server/online-payments.t
 - **One intent, at most one payment.** The payment's `external_ref` is
   `ps08:<public_id>` under the UNIQUE index, so any number of polls cannot
   book it twice.
+- **The customer pays on the provider's page.** With Stripe behind PS-08 the
+  answer carries `payment.checkout_url`, the page to send the customer to. It
+  is good for a day; "pay" hands out the same one while it is open, a new one
+  after that or — with the old one closed — when the open amount has changed.
+- **The button is on the invoice.** "Get payment link" shows the page's address to
+  copy into a mail, and below it what became of every payment started. It is
+  there only with `PAYMENTS_URL` set and something left to pay.
 - **Checked before charging.** The intent is created, the open amount read
   again, and only then confirmed — a change in between (a payment typed in, a
   credit note) is a `409` with nothing charged. The idempotency key names the
@@ -619,7 +686,17 @@ and nothing below runs ([`server/online-payments.ts`](./server/online-payments.t
 Pinned by `test/platform.test.ts` ("pay-an-invoice via PS-08").
 
 With `NUMBER_URL` set, invoice numbers are sourced from **PS-10 Number**
-(authoritative, gapless) instead of the local per-year counter.
+(authoritative, gapless) instead of the local per-year counter. Pinned by
+`test/ps10-numbering.test.ts`:
+
+- **An outage of PS-10 stops issuing** — the one exception to "a service outage
+  never fails the local operation": two counters for one sequence would issue
+  a number twice. The answer is a `503` saying so; the invoice stays a draft.
+- **A lost answer leaves no gap.** The draft is named to PS-10, which returns
+  the number already drawn for it when asked again.
+- **The invoice date decides the year**, not the clock of PS-10.
+- **Switching over in the middle of a year** — in or out — goes on after the
+  highest `INV-<year>-…` issued so far, whichever side counted it.
 
 With `CUSTOMERS_URL` set, an imported customer is resolved against
 **PS-11 Customers** — the stack's party master data — instead of being copied
@@ -670,17 +747,34 @@ same amount is ordinary, and "the oldest" is a tie-break that would be wrong
 about half the time.
 
 What it does handle without asking: a collective payment naming several
-invoices is spent across them in order; a part payment is proposed as a part
+invoices is spent across them in order, and what is left over stays on the list
+until it is placed; a booking in another currency is listed, never proposed; a part payment is proposed as a part
 payment; a debit and a reversal are never proposed at all.
 
-**One arrival becomes at most one payment.** `payments.external_ref` holds the
-booking's identity under a UNIQUE index, and that identity is built from what
-the *bank* said — not from the row that delivered it, because a statement can
-be re-read from its stored bytes and row ids change underneath.
+**A payment is taken back, never edited.** A payment on the wrong invoice, a
+mistyped amount, a returned direct debit: *Take back* on the invoice (level
+`manage`) writes a reversal beside the payment, with the reason and the person.
+A `correction` says the entry was wrong — a bank booking behind it is offered
+again; `returned` says the money went back. Open amount, dunning, statement,
+reporting views and the bookkeeping export follow, since all are derived. What
+is refunded in PS-08 is taken back by itself within hours. A reversal on the
+bank account is listed under incoming payments, never booked without a person
+(`test/payment-reversals.test.ts`).
+
+**One arrival is recorded once, and never for more than it brought.**
+`payments.external_ref` holds the booking's identity, UNIQUE per invoice — one
+transfer may settle several — and the sum recorded from a booking is checked
+against its amount in the transaction that writes. The identity is built from
+what the *bank* said — not from the row that delivered it, because a statement
+can be re-read from its stored bytes and row ids change underneath. Where the
+bank writes `NONREF` or `NOTPROVIDED` it gave no reference; then it is the
+movement itself plus the bank's statement id (`test/matching.test.ts`,
+`test/receivables.test.ts`).
 
 With `AUDIT_URL` set, every payment-run event — `payment_run.created`,
-`payment_run.submitted`, `payment_run.rejected`, `payment_run.executed`,
-`payment_run.discarded`, with the message id, the transfer count and the
+`payment_run.submitted`, `payment_run.outcome_unknown`,
+`payment_run.partly_rejected`, `payment_run.rejected`, `payment_run.executed`,
+`payment_run.discarded`, `payment_run.released`, with the message id, the transfer count and the
 total — is recorded on **PS-07 Audit Log**. Money leaving the company is what
 an audit log is for, and without a bank connection the file itself lives only
 in whoever downloaded it, so the trail has to be in the stack. Unset, nothing
@@ -781,6 +875,13 @@ recipient recomputing quantity × price arrives at them too (see Money).
   those bytes — whatever changes in the renderer later
   (`test/issued-documents.test.ts`). Invoices issued before freezing existed
   read today's master data until their first download (`parties_frozen: false`).
+- **The PDF is a document too.** The plain PDF of an invoice, a credit note or
+  a cancellation is stored at its first delivery like the formats above, and
+  shows the invoice as issued. PAID, BALANCE DUE and CANCELLED are printed only
+  on `?view=account`, a statement of today that is never stored.
+- **A dunning letter keeps its parties.** Seller and customer are frozen into
+  the notice the day it goes out (`test/dunning.test.ts`); one from before that
+  prints the parties of its invoice.
 - **0 % needs a reason.** A draft with 0 % lines names its VAT category —
   `E` exempt (with the legal ground), `AE` reverse charge, `K` intra-EU supply,
   `G` export, `Z` zero-rated, `O` not subject — and the reason is printed on
@@ -849,7 +950,10 @@ on the invoice issues a document of its own (`server/credit-notes.ts`).
   the credit note (§ 16 UStG-AT, § 17 UStG-DE), which is where the DATEV /
   BMD export books it.
 - **Never more than was invoiced, per VAT rate** — base and VAT, across all
-  credit notes. A rate the invoice does not carry cannot be credited.
+  credit notes. A rate the invoice does not carry cannot be credited. The one
+  that takes the rest of a rate's base takes the rest of its VAT: two halves
+  of 1.00 € at 19 % state 0.10 € and 0.09 €, together what was charged.
+  Pinned by `test/credit-notes.test.ts` ("returns exactly the VAT charged").
 - **Derived effect.** Owed = gross − credited − paid, on every read: the open
   amount, the payment cap, *paid*, *overdue*, dunning, the dashboard and the
   ledger all follow. Credited in full and unpaid is *sent* with nothing open.
@@ -903,7 +1007,11 @@ file the tax adviser imports:
   in Soll against the revenue account at the gross amount; a cancellation as
   the reverse booking on its own date; payments optionally against the bank
   account. The suggested accounts are the SKR03 / SKR04 automatic revenue
-  accounts, so no BU key is needed.
+  accounts, so no BU key is needed. Reverse charge is split into at home
+  (§ 13b UStG), EU and third country by the countries on the invoice, and a
+  Kleinunternehmer's revenue has its own group, told by the legal ground
+  (§ 19) — they belong on different lines of the VAT return. The 0 % accounts
+  are suggestions to confirm with the adviser.
 - **BMD NTCS** — the booking import with named columns: debtor, revenue
   account, numeric document number, gross amount with the VAT opposite, the
   BMD tax code per VAT group.
@@ -933,13 +1041,23 @@ dependency, and it is deliberately narrow:
   discount (which invoice lines cannot express) is folded into a single-quantity
   line at its exact net, with the arithmetic spelled out in the description —
   and so is an undiscounted line whose source net this module's decimal
-  rounding would not reproduce (the transfer contract still rounds in floating
-  point), or whose quantity has more than four decimals.
+  rounding would not reproduce, or whose quantity has more than four decimals.
 - **It produces a DRAFT.** The operator still reviews and finalizes; nothing is
   issued behind their back.
 - **It is idempotent on the offer number,** which is recorded on the invoice
-  (`origin_offer_number`, unique). A retry — or a double click — returns the first
-  invoice with `200` instead of creating a second one.
+  (`origin_offer_number`, unique among invoices that stand). A retry — or a double
+  click — returns the first invoice with `200` instead of creating a second one.
+  Once that invoice is cancelled the offer can be billed again; the new invoice
+  names the one it replaces.
+- **An offer is billed as a whole or by delivery, never both**
+  (`test/import-delivery-note.test.ts`). An offer confirmed as an order in MOD-17
+  could arrive here twice, as the offer and as its delivery notes. The delivery
+  names its offer (`origin.offer`), and whichever way comes second is refused
+  with `409`, naming the invoice that already bills it.
+- **MOD-13 and MOD-17 are told what became of it, until they have taken it.**
+  "Billed" and — when the draft is deleted or the invoice cancelled —
+  "withdrawn" are rows of `source_reports`, written with the change itself and
+  sent at once, then every five minutes while the other module is unreachable.
 - **Only accepted offers.** MOD-13 refuses to export a draft, a merely sent, a
   rejected, a withdrawn or a superseded offer, and the reason is passed through.
 - **Never a pipeline deal.** The same transfer shape can carry one — MOD-10
@@ -965,8 +1083,8 @@ offer — the same transfer shape (kind `delivery`), the same self-checking
 money, a DRAFT — for exactly the quantities on that delivery note, at the
 order's prices. Idempotent on the delivery note number (recorded as
 `mod-17-orders-delivery:LS-…`, so it can never meet an offer number); MOD-17
-is then told the delivery was billed (best-effort — the idempotency here is
-what prevents a second invoice). Each route bills only its own kind: an offer
+is then told the delivery was billed, and told again if that invoice goes away
+(see above). Each route bills only its own kind: an offer
 sent to the delivery route, or a delivery to the offer route, is refused.
 With `ORDERS_URL` unset the endpoint answers `501`.
 
@@ -974,7 +1092,7 @@ With `ORDERS_URL` unset the endpoint answers `501`.
 
 The other direction of the module: the bills your suppliers send you, and
 the file that pays them. Record a bill, tick the ones to pay, and download a
-**pain.001.001.03 SEPA credit transfer** — the ISO 20022 file every Austrian
+**pain.001.001.09 SEPA credit transfer** — the ISO 20022 file every Austrian
 and German online banking accepts as a payment upload, and the payload an
 MBS / EBICS channel carries. Upload it, authorise it at your bank, come back
 and mark the run executed.
@@ -1089,24 +1207,23 @@ And in the other direction: PS-12 collects the bank's **payment status
 reports** (`pain.002`) and folds them back, so a run settles itself. A report
 saying the money moved (`ACSC`) marks the run executed and its bills paid; one
 saying the bank refused it releases the bills back to `open` for a corrected
-run. Nobody has to come back and press "mark executed" — though the button
+run; one refusing some of the transfers releases exactly those. Nobody has to come back and press "mark executed" — though the button
 stays, because a bank that sends no status reports is still a bank.
 
 The file stays the standardised part either way. Every bank takes it, nothing
 here has to be certified against any bank's API, and an outage at the bank
 cannot break bookkeeping.
 
-The file is a valid pain.001.001.03 per the ISO 20022 schema (the shipped
-example output is validated against the official XSD).
-
-> **A deadline worth knowing about.** The German BTF mapping table (`ebics.de`,
-> 27 February 2026) says that from **11/2026 only pain.001.001.09** is usable
-> for SEPA credit transfers under GBIC 4/5, and only pain.002.001.10 for status
-> reports. This module still produces **.03**. Moving is not a version bump —
-> .09 is the ISO 2019 schema, with structured creditor addresses among other
-> changes — so it wants its own pass, and this note is here so it does not
-> arrive as a surprise.
- Banks still differ in
+The file is a valid pain.001.001.09, checked against the ISO 20022 schema
+(`test/sepa-schema.test.ts`). German banks take no other version for SEPA
+credit transfers from **11/2026** (BTF mapping table, `ebics.de`, 27 February
+2026). Runs made before this module wrote .09 keep downloading as the .03 file
+the bank already has; one that was never uploaded is discarded and made again.
+The payer's postal address is written, town and country in fields of their
+own, as soon as one of the two banks is outside the EEA (Switzerland, United
+Kingdom …): there the scheme makes it mandatory (EPC131-17 v3.1; EPC132-08
+2025, element 2.23). A run that needs it is refused while the company's town or
+country is unknown. Within the EEA it is optional and left out. Banks still differ in
 what they accept — some insist on a BIC, some cap the number of transfers,
 some want a lead time on the execution date. **Run one file through your
 bank's file check before the first live upload**, the same way MOD-06's ERP
@@ -1146,7 +1263,14 @@ export profiles are examples rather than certifications.
    holds across the boundary: PS-12 deduplicates on the run's own `MsgId`, so
    even a lost idempotency key cannot pay twice. And what the bank later says
    about it wins: a run accepted at upload and refused by a `pain.002` two days
-   later ends up `rejected`, with its bills released, not quietly "sent".
+   later ends up `rejected`, with its bills released, not quietly "sent" — even
+   when somebody had marked it executed in between.
+   The run is marked as handed over **before** the call, so nothing can discard
+   or resend it while the bank answers. When no answer comes back, that is not
+   "not sent": the run stays with the bank as `unknown`, and a refresh asks
+   PS-12 by `MsgId` whether it got the file. Only a person who checked with the
+   bank can release such a run (`POST …/release`, `manage`). Pinned by
+   `test/banking.test.ts` and `test/bank-submission.test.ts`.
 6. **A repointed account is not paid on one person's word.** "We have new
    bank details" is the classic payment redirection, from outside or from
    inside. Only `manage` may change a creditor's IBAN or BIC, on a route of
@@ -1168,8 +1292,9 @@ export profiles are examples rather than certifications.
 A bill may name the MOD-06 purchase order it is for (`po_number`) and its
 **net** amount (`net_cents` — POs are priced net). With `PROCUREMENT_URL`
 set, this module asks MOD-06 whether it may be paid, sending what has been
-invoiced against the PO so far: this bill and the earlier ones, not
-cancelled. MOD-06 compares that with what was ordered and what has arrived
+invoiced against the PO so far: this bill, the earlier ones, and any later
+one that is already paid or in a payment run — never a cancelled one, and a
+later *open* bill does not hold an earlier one. MOD-06 compares that with what was ordered and what has arrived
 (its README has the rule and the tolerance) and this module keeps every
 answer, append-only.
 
@@ -1180,6 +1305,12 @@ answer, append-only.
   answered).
 - An outage of MOD-06 is recorded and decides nothing: the last real answer
   stands, so it neither pays a held bill nor holds a matched one.
+- **The order must be the creditor's.** MOD-06 says whose order it is; a bill
+  of another creditor is held even when the amount fits. The modules compare
+  names (case, umlauts, accents, punctuation and a left-out legal form make
+  no difference; a different one does). Where a supplier is written
+  differently in the two, one release settles it for that creditor and that
+  supplier.
 - A manager may **release** a held bill with a reason (`manage`); the
   release covers the verdict it answered. An edit asks again, and a new
   held verdict needs a new release.
@@ -1197,7 +1328,8 @@ answer, append-only.
   made elsewhere and is not held — it is a fact, not an instruction.
 
 Pinned by `test/bill-match.test.ts` (the net amount, the cumulative
-amount and that a later bill never changes an earlier verdict, unknown POs,
+amount, that a later open bill never changes an earlier verdict while a paid
+one counts, another creditor's bill, unknown POs,
 the run refusing and then paying, asking again before paying, the outage,
 standalone, the release and its scope; line by line: the lines sent so far
 and only with lines, a line issue holding a matched amount, the issue
@@ -1232,7 +1364,13 @@ PS-04 only when a model must read;
 - **Our own identity goes along** (`SELLER_*` / Settings): our name, VAT ID
   and IBAN are on every invoice we receive, as the buyer's, and are never
   taken for the supplier's.
-- **Nothing is saved.** The person checks, corrects and saves; the bill then
+- **The original stays.** The file read is stored with the bill, byte for
+  byte; a bill typed by hand takes its original in the form or later (*Add
+  original*). The database refuses to change or delete it, a download is
+  checked against its SHA-256, and a bill that has one can be cancelled but not
+  deleted ([`server/bill-documents.ts`](./server/bill-documents.ts),
+  `test/bill-documents.test.ts`).
+- **Reading saves nothing.** The person checks, corrects and saves; the bill then
   records how it was read (`read_from`: `e-invoice:cii:pdf`, `text`,
   `model:anthropic` …) and from which document (`document_sha256`). Warnings
   from PS-15 (totals that do not add up, a failing IBAN check, a credit
@@ -1258,6 +1396,52 @@ and both duplicate paths, a part-paid invoice, PS-15's refusals and outage,
 the longer wait on this route only,
 standalone, and the settings with their level).
 
+### From a mailbox (PS-05)
+
+With `INTEGRATION_URL` and `PLATFORM_SERVICE_TOKEN`, and switched on in Settings
+(`manage`, off by default), the server reads the mailbox suppliers write to — through
+PS-05, which holds its password ([its README](../../platform/ps-05-integration-hub/README.md)) —
+and lists what came under *Incoming* on the Bills screen
+([`server/bill-mailbox.ts`](./server/bill-mailbox.ts),
+[`server/incoming-documents.ts`](./server/incoming-documents.ts)):
+
+- **None becomes a bill by itself.** A person opens a document, sees it beside
+  the bill form, checks and saves; the bill then carries the original and the
+  mail it came by. Or they set it aside with a reason (and can put it back).
+  Every decision names the person and the time.
+- **It is read when somebody opens it**, not on arrival: reading may cost a
+  model call, and half of what arrives is no invoice. Without `READING_URL`, or
+  when reading fails, the form is empty and the document stands beside it.
+- **The sender decides nothing.** Anybody can write any sender. It is shown,
+  and goes neither to PS-15 nor into the proposal: the creditor comes from the document's IBAN,
+  else its name, and another IBAN than the one on file is warned about as above.
+- **What is taken**: PDF, XML and scans (PNG, JPEG) up to 10 MB, 20 files a
+  mail. Pictures inside the text (logos), web pages and other files stay in
+  the mailbox, and the list says which and why. A mail without a usable file is
+  listed with the reason, so nobody searches for it. Automated mail counts:
+  billing programs send it.
+- **Each message once** — by its Message-ID, and stored before PS-05 marks it
+  read, so a crash in between takes nothing twice. A second mail under the
+  same Message-ID that brings another file is a mail of its own: some billing
+  programs reuse one, and the second invoice must not vanish. A message that
+  cannot be stored is recorded with the error and holds up no other.
+- **The same document twice** (same SHA-256 as an earlier one, or as the
+  original of a bill) is shown as *already received* and does not wait — unless
+  the first was set aside before it came, or its bill was cancelled.
+- **What became no bill is deleted** after 180 days (30 to 3650, Settings),
+  counted from the last decision, else from the arrival; the list shows the
+  day, the inbox warns two weeks before. Such a file is other people's mail — an
+  application, a delivery note, somebody else's invoice — kept for no purpose
+  any more (Art. 5 (1) (e) GDPR); half a year is time enough to ask for one again.
+  The message itself stays in the mailbox: marked unread, it is taken
+  again. **An invoice the company owes must therefore be entered**, not left or set
+  aside: the bill keeps it, and a bill's original is never deleted here.
+- **Give it a mailbox of its own.** Every unread message is taken and marked read;
+  a mailbox MOD-12 or a person reads too would be split between them.
+
+PS-05 away fails nothing: Settings and the Bills screen show the last error,
+and the next poll asks again. Pinned by `test/bill-mailbox.test.ts`.
+
 ### An employee's expense claim (MOD-11)
 
 With `TIME_TRACKING_URL` set, the bills screen lists the employees' expense
@@ -1281,12 +1465,15 @@ pain.001 file. It keeps the claim's amount, reference and payee, and it is
 paid — not cancelled or deleted, which would leave the claim handed over and
 never paid. When it is paid (the run executed, or "mark paid"), MOD-11
 hears it, with the run's message id as the reference; a report that does
-not get through is kept and sent again the next time the claims are opened.
+not get through is kept and sent again the next time the claims are opened. When
+the bank sends such a transfer back, the bill is owed again and MOD-11 hears
+that too, with the bank's reason: the claim there goes back to approved.
 
 Pinned by `test/import-expense-claim.test.ts` (standalone, one bill per
 claim and creditor by IBAN, the order of handover and bill, refusals before
 anything is told, MOD-11's own refusals passed on, the locked amount and
-payee, the paid report through a run and its retry, and the wire itself).
+payee, the paid report through a run and its retry, a transfer that comes back,
+and the wire itself).
 
 ### Money, and what a bill is not
 
@@ -1311,7 +1498,7 @@ can never be a rounding of a rounding.
 | `GrpHdr/MsgId` | `MOD04-<date>-<8 hex>`, generated once and stored — the bank's duplicate check |
 | `CreDtTm` | when the run was created (stored, so the file is reproducible) |
 | `NbOfTxs` · `CtrlSum` | counted and summed from the run's own transfers |
-| `ReqdExctnDt` | the execution date on the run; today by default, never in the past |
+| `ReqdExctnDt/Dt` | the execution date on the run; today by default, never in the past |
 | `Dbtr` · `DbtrAcct` | `SELLER_NAME` / `SELLER_IBAN` (or the PS-11 `self` party) |
 | `DbtrAgt` | `SELLER_BIC`, or `Othr/Id = NOTPROVIDED` when unset — SEPA is IBAN-only |
 | `BtchBookg` | `false`: one statement line per payment, so each keeps its own trail |
@@ -1342,7 +1529,7 @@ curl -s -b cookie.txt localhost:3004/api/payment-runs/1/sepa.xml
 Validate the result against the schema if you want to see it for yourself:
 
 ```sh
-xmllint --noout --schema pain.001.001.03.xsd sepa-mod04-….xml
+xmllint --noout --schema test/schema/pain.001.001.09.xsd sepa-mod04-….xml
 ```
 
 With `BANKING_URL` pointed at a PS-12 with a live connection, the same run has
@@ -1360,7 +1547,7 @@ its verdict.
 What waits for one person here (`GET /api/inbox`, the shells' badge and
 "Waiting for you") and who is told what through PS-03 — the module's rules in
 [`server/inbox-rules.ts`](./server/inbox-rules.ts), pinned by
-`test/inbox-rules.test.ts`: held incoming invoices and payment runs prepared by someone else wait for `manage`; incoming invoices due within two days and overdue outgoing ones wait for `edit`; held invoices, prepared runs and bills due tomorrow are told in the digest. Counted from the rows on every request,
+`test/inbox-rules.test.ts`: held incoming invoices and payment runs prepared by someone else wait for `manage`; incoming invoices due within two days, overdue outgoing ones and supplier invoices from the mailbox nobody has entered wait for `edit`; held invoices, prepared runs and bills due tomorrow are told in the digest. Counted from the rows on every request,
 told once per occasion (docs/NOTIFICATIONS-PLAN.md). Without `NOTIFICATION_URL`
 nothing is sent.
 
@@ -1376,8 +1563,10 @@ these, that's commissioned work — exactly the kind 0815software does:
 - **A local user table, per-customer permissions** — standalone this is
   one staff admin; several people with their own levels come from PS-01
   (see [Users and access levels](#users-and-access-levels)).
-- **Other currencies and VAT regimes** — EUR only; the Austrian (0/10/13/20 %)
-  and German (0/7/19 %) rates. A 0 % line names its VAT category (exempt,
+- **Other currencies and VAT regimes** — EUR only; the Austrian (0/4.9/10/13/20 %)
+  and German (0/7/19 %) rates (`shared/vat.ts`, the same file in MOD-07, 13
+  and 17). 4.9 % is refused for a supply before 1 July 2026, and its revenue
+  account has no suggestion — the export asks for it (`test/vat.test.ts`). A 0 % line names its VAT category (exempt,
   reverse charge, intra-EU supply, export, zero-rated, not subject); one
   category per invoice.
 - **Subscriptions beyond fixed templates** — usage-based billing, proration,
@@ -1391,17 +1580,19 @@ these, that's commissioned work — exactly the kind 0815software does:
   With PS-12 Banking wired, statements come back in and are matched (see
   [Incoming payments](#incoming-payments--the-other-direction-and-equally-optional)).
   MT940 and PSP settlement files are not read.
+- **Invoices from supplier portals, and by link** — a mail that only says
+  where to download the invoice is listed as one without a document; somebody
+  downloads it and adds it with *Read from document*.
 - **UBL and PEPPOL transport** — the e-invoices are downloaded; nothing is
   sent over PEPPOL, and the UBL syntax is not written. Incoming e-invoices are
   read into a bill only with PS-15 wired (see
-  [Read from the document](#read-from-the-document-ps-15)), and the received
-  file is not kept. See [`docs/E-RECHNUNG.md`](../../docs/E-RECHNUNG.md).
+  [Read from the document](#read-from-the-document-ps-15)); the received file
+  is kept with the bill either way. See [`docs/E-RECHNUNG.md`](../../docs/E-RECHNUNG.md).
 - **Bank transport other than EBICS** — standalone the module produces the
   file and stops there; PS-12 Banking sends it over EBICS. See
   [Bills and the SEPA payment file](#bills-and-the-sepa-payment-file).
-- **Other payment message versions and schemes** — `pain.001.001.03`
-  only. `pain.001.001.09` is a small addition to one renderer
-  (`shared/sepa.ts`) when your bank requires it; SEPA Direct Debit
+- **Other payment message versions and schemes** — `pain.001.001.09`
+  only. SEPA Direct Debit
   (`pain.008`, collecting from customers) needs mandates, which is a
   data model this module does not have.
 - **Approval before payment** — whoever can sign in can produce a file.
@@ -1449,14 +1640,18 @@ person signs in as themselves and gets the level PS-01 grants them here:
 | `module:invoice-billing:manage` or `platform:admin` | `manage` | also what `server/access.ts` reserves |
 
 `module:*:<level>` grants a level in every module. Reads need `view`, any other
-method needs `edit`. Beyond the method default, [`server/access.ts`](./server/access.ts) names: `PUT /api/creditors/:id/bank-account` → `manage`; `POST /api/creditors/:id/bank-account/confirm` → `manage`; `POST /api/payment-runs` → `manage`; `POST /api/payment-runs/:id/submit` → `manage`; `POST /api/payment-runs/:id/mark-executed` → `manage`; `POST /api/payment-runs/:id/discard` → `manage`; `PUT /api/settings/seller` → `manage`; `PUT /api/accounting-settings` → `manage`; `POST /api/bills/:id/release-match` → `manage`. A refused request answers **403**
+method needs `edit`. Beyond the method default, [`server/access.ts`](./server/access.ts) names: `PUT /api/creditors/:id/bank-account` → `manage`; `POST /api/creditors/:id/bank-account/confirm` → `manage`; `POST /api/payment-runs` → `manage`; `POST /api/payment-runs/:id/submit` → `manage`; `POST /api/payment-runs/:id/mark-executed` → `manage`; `POST /api/payment-runs/:id/discard` → `manage`; `PUT /api/settings/seller` → `manage`; `PUT /api/accounting-settings` → `manage`; `POST /api/bills/:id/release-match` → `manage`; `GET /api/bills/incoming`, `/incoming/:id/file` and `/incoming-mails` → `edit` (mail nobody has looked at may hold anything); everything under `/api/settings/bill-mailbox` → `manage`. A refused request answers **403**
 `{ error, required, access }`; `GET /api/me` reports the caller's `access`.
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
+
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
+`GET /api/summary`, for the modules `PEER_CALLERS` lists, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

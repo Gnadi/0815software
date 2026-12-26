@@ -113,12 +113,27 @@ export const MIGRATIONS: Migration[] = [
     `);
     },
   },
+  {
+    id: 3,
+    name: 'erased-at',
+    up: (db) => {
+      const cols = db.prepare('PRAGMA table_info(parties)').all() as { name: string }[];
+      if (cols.some((c) => c.name === 'erased_at')) return;
+      // Erased until now was only what the name said.
+      db.exec(`
+        ALTER TABLE parties ADD COLUMN erased_at TEXT;
+        UPDATE parties SET erased_at = archived_at WHERE name = '[erased party ' || id || ']';
+      `);
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
 
   // Migration 002 rebuilds `parties`, because SQLite cannot widen a CHECK
   // constraint in place. `DROP TABLE` with foreign-key enforcement ON runs an
@@ -130,6 +145,8 @@ export function openDb(path: string): Database.Database {
   db.pragma('foreign_keys = OFF');
   runMigrations(db, MIGRATIONS);
   db.pragma('foreign_keys = ON');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
 
   const violations = db.pragma('foreign_key_check') as unknown[];
   if (violations.length > 0) {

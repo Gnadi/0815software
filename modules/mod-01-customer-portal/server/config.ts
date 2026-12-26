@@ -1,3 +1,4 @@
+import { peerCallersFromEnv, type PeerTokens } from './peer-callers.js';
 import type { SessionConfig } from './auth.js';
 import type { PlatformConfig } from './platform.js';
 
@@ -8,12 +9,14 @@ export interface ServerConfig {
   session: SessionConfig;
   platform: PlatformConfig;
   /**
-   * PEER_TOKEN: the stack-wide credential modules present to EACH OTHER —
+   * PEER_TOKEN: what this module presents to OTHER MODULES, its own —
    * summaries, inboxes, transfers, the shell handoff. Not a Platform Service
    * credential: that is PLATFORM_SERVICE_TOKEN, this module's own, which each
    * service grants only what this module calls.
    */
   peerToken?: string;
+  /** Who may ask THIS module for something, and for what (PEER_CALLERS). */
+  peerCallers?: PeerTokens;
 }
 
 /**
@@ -60,6 +63,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       secureCookie: env.COOKIE_SECURE !== undefined ? env.COOKIE_SECURE === 'true' : env.NODE_ENV === 'production',
     },
     peerToken: env.PEER_TOKEN || undefined,
+    peerCallers: peerCallersFromEnv(env),
     platform: {
       auditUrl: env.AUDIT_URL || undefined,
       serviceToken: env.PLATFORM_SERVICE_TOKEN || undefined,

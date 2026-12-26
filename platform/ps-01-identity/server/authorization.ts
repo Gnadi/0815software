@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type Database from 'better-sqlite3';
+import { egressFetch } from './egress.js';
 import { userPermissions, type OrgRow, type UserRow } from './identity.js';
 import type { Permission } from '../shared/types.js';
 
@@ -99,7 +100,7 @@ export interface OAuthClient {
   redirect_uris: string[];
 }
 
-export type ClientFetch = (url: string, init: { headers: Record<string, string>; redirect: 'error'; signal: AbortSignal }) => Promise<{
+export type ClientFetch = (url: string, init: { headers: Record<string, string>; redirect: 'error'; signal: AbortSignal; maxBytes: number }) => Promise<{
   ok: boolean;
   status: number;
   text(): Promise<string>;
@@ -140,6 +141,23 @@ export function redirectUriProblem(uri: string): string | null {
   return 'must be https (or http to localhost)';
 }
 
+/**
+ * How the real one is fetched. Anyone on the internet can name a URL here
+ * without signing in, so the answer is read as untrusted as it gets: no
+ * redirect, no address of our own network — checked on the connection, not on
+ * the name — and never more than `maxBytes`, as they come. The built-in
+ * `fetch` unpacks gzip before anyone can count: a few kilobytes on the wire
+ * became gigabytes in memory.
+ */
+export function pinnedClientFetch(fetchOut = egressFetch({ mode: 'block', allowHosts: new Set() })): ClientFetch {
+  return async (url, init) => {
+    const res = await fetchOut(url, { method: 'GET', headers: { ...init.headers, 'accept-encoding': 'identity' }, signal: init.signal, maxBytes: init.maxBytes });
+    if (res.status >= 300 && res.status < 400) throw new Error('the address redirects elsewhere');
+    if ((res.headers.get('content-encoding') ?? 'identity') !== 'identity') throw new Error('the answer is compressed');
+    return res;
+  };
+}
+
 export function createClientResolver(fetchImpl: ClientFetch, opts: { allowLoopback?: boolean; now?: () => number } = {}) {
   const cache = new Map<string, { at: number; client: OAuthClient }>();
   const now = opts.now ?? Date.now;
@@ -150,7 +168,7 @@ export function createClientResolver(fetchImpl: ClientFetch, opts: { allowLoopba
     if (hit && now() - hit.at < CLIENT_CACHE_MS) return hit.client;
     let text: string;
     try {
-      const response = await fetchImpl(clientId, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(5_000) });
+      const response = await fetchImpl(clientId, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(5_000), maxBytes: MAX_CLIENT_DOCUMENT });
       if (!response.ok) throw new Error(`answered ${response.status}`);
       text = await response.text();
     } catch (err) {
@@ -382,6 +400,13 @@ export function revokeGrantRow(db: Database.Database, grantId: string, by: strin
     db.prepare('DELETE FROM oauth_tokens WHERE grant_id = ?').run(grantId);
     db.prepare('DELETE FROM oauth_codes WHERE grant_id = ?').run(grantId);
   })();
+}
+
+/** Every AI app of one person: a password change or "sign out everywhere" ends them with the sessions. */
+export function revokeGrantsOf(db: Database.Database, userId: number, by: string, now: number): number {
+  const open = db.prepare('SELECT id FROM oauth_grants WHERE user_id = ? AND revoked_at IS NULL').all(userId) as { id: string }[];
+  for (const { id } of open) revokeGrantRow(db, id, by, now);
+  return open.length;
 }
 
 /** A grant whose person and organization are still active, or null. */

@@ -70,7 +70,7 @@ export function ProductDetail({ id, onBack, onAuthLost }: Props) {
         <button className="backlink mono" onClick={onBack}>
           ← PRODUCTS
         </button>
-        <div className="resource__error mono">{error}</div>
+        <div className="resource__error mono" role="alert">{error}</div>
       </div>
     );
   }
@@ -133,6 +133,7 @@ export function ProductDetail({ id, onBack, onAuthLost }: Props) {
               <th className="mono">QTY</th>
               <th className="mono">REFERENCE</th>
               <th className="mono">NOTE</th>
+              <th className="mono">BY</th>
             </tr>
           </thead>
           <tbody>
@@ -148,6 +149,7 @@ export function ProductDetail({ id, onBack, onAuthLost }: Props) {
                 </td>
                 <td className="mono table__id">{m.reference ?? '—'}</td>
                 <td className="note-cell">{m.note ?? ''}</td>
+                <td className="mono table__id">{m.actor ?? '—'}</td>
               </tr>
             ))}
             {movements.length === 0 && (

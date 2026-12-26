@@ -69,6 +69,12 @@ export interface PlatformHooks {
   audit(info: AuditInfo): Promise<void>;
   /** The offer as a document transfer, or null when no offer source is configured. */
   fetchOffer(offerNumber: string): Promise<unknown | null>;
+  /**
+   * Tell MOD-13 that its offer became an order, for the offer's own history.
+   * Best-effort: nothing is decided on it — an offer is billed once because
+   * the delivery notes name it (transfer-export.ts).
+   */
+  offerOrdered?(info: { offerNumber: string; orderNumber: string; actor: string }): Promise<void>;
   /** PS-11's `self` party: null when PS-11 is unset or has none; THROWS when unreachable. */
   fetchSelf(): Promise<SelfParty | null>;
   /** Whether MOD-03 is wired at all — decided by configuration, not by asking it. */
@@ -77,6 +83,8 @@ export interface PlatformHooks {
   inventoryWarehouses(): Promise<{ code: string; name: string }[]>;
   /** Book a goods issue in MOD-03; throws `PeerError` with MOD-03's own reason when refused. */
   issueGoods(request: GoodsIssueRequest): Promise<void>;
+  /** Take a goods issue back; `booked` says whether MOD-03 had one. Idempotent in MOD-03. */
+  returnGoods(request: { reference: string; actor: string }): Promise<{ booked: boolean }>;
   /** Set what an order reserves in MOD-03; answers what the warehouse cannot cover. */
   reserveStock(request: ReservationRequest): Promise<{ short: { sku: string; missing: number }[] }>;
   /** Release an order's reservation (it was cancelled). Idempotent in MOD-03. */
@@ -114,6 +122,9 @@ export const noopPlatform: PlatformHooks = {
   },
   async issueGoods() {
     NO_INVENTORY();
+  },
+  async returnGoods() {
+    return NO_INVENTORY();
   },
   async reserveStock() {
     return NO_INVENTORY();
@@ -187,6 +198,13 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
         }),
       });
     },
+    async returnGoods(request: { reference: string; actor: string }) {
+      const outcome = (await inventory('/api/goods-issues/cancel', {
+        method: 'POST',
+        body: JSON.stringify({ source: 'mod-17-orders-delivery', reference: request.reference, actor: request.actor }),
+      })) as { booked?: unknown };
+      return { booked: outcome.booked === true };
+    },
     async reserveStock(request: ReservationRequest) {
       const outcome = (await inventory('/api/reservations', {
         method: 'PUT',
@@ -216,8 +234,25 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       }
     },
 
+    async offerOrdered(info: { offerNumber: string; orderNumber: string; actor: string }): Promise<void> {
+      if (!offersUrl) return;
+      try {
+        const res = await fetch(`${offersUrl}/api/offers/${encodeURIComponent(info.offerNumber)}/followups`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ kind: 'ordered', reference: `mod-17-orders-delivery:${info.orderNumber}`, actor: info.actor }),
+          signal: AbortSignal.timeout(OFFER_FETCH_TIMEOUT_MS),
+        });
+        if (!res.ok) console.warn(`[mod-17] telling MOD-13 that ${info.offerNumber} became ${info.orderNumber} failed (${res.status})`);
+      } catch (err) {
+        console.warn('[mod-17] telling MOD-13 that an offer became an order failed:', err);
+      }
+    },
+
     async fetchOffer(offerNumber: string): Promise<unknown | null> {
       if (!offersUrl) return null;
+      // encodeURIComponent leaves `..` alone and `fetch` resolves it: another route of the peer, with our token.
+      if (/^\.{1,2}$/.test(offerNumber)) throw new OfferFetchError(404, `offer ${offerNumber} does not exist`);
       let res: Response;
       try {
         res = await fetch(`${offersUrl}/api/offers/${encodeURIComponent(offerNumber)}/transfer`, {

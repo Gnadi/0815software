@@ -185,7 +185,7 @@ describe('once, and never stuck', () => {
   it('a large message is a ticket that says so', async () => {
     inbox = [mail(1, { body_omitted: true, size: 30 * 1024 * 1024, text: '' })];
     const ref = (await poll().expect(200)).body.taken[0].ticket_ref as string;
-    expect((await ticket(ref)).body).toBe('(This message is 30 MB — too large to take over. It is still in the mailbox.)');
+    expect((await ticket(ref)).body).toBe('(This message of 30 MB is too large, or could not be read. It is still in the mailbox.)');
   });
 });
 
@@ -218,5 +218,12 @@ describe('the reply\'s own text', () => {
     ['> nur zitiert\n> sonst nichts', '> nur zitiert\n> sonst nichts'],
   ])('%j', (text, own) => {
     expect(replyText(text)).toBe(own);
+  });
+
+  it('reads the end of a long thread in one pass', () => {
+    const started = performance.now();
+    expect(replyText(`Danke!\n${'> '.repeat(5)}x\n`.repeat(60_000))).not.toBe('');
+    expect(replyText(`Danke!\n${'> zitiert\n'.repeat(200_000)}`)).toBe('Danke!');
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });

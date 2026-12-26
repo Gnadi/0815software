@@ -63,6 +63,8 @@ export interface MockBankOptions {
   refuseSpr?: boolean;
   /** Refuse at the initialisation phase, before any segment is sent. */
   rejectInitWith?: string;
+  /** Refuse at the initialisation with a technical code, the kind that may pass next time. */
+  technicalFaultWith?: string;
   /** Answer the initialisation without a TransactionID, which is nonsense. */
   omitTransactionId?: boolean;
   /** Make HPB answer before INI/HIA, to test the client's ordering. */
@@ -471,6 +473,10 @@ export class MockBank {
       signatureValue = Buffer.from(textOf(at(orderSignature, ESIG_NS, 'SignatureValue')), 'base64');
     } catch {
       return this.response({ technical: '091104', reportText: 'the signature data could not be decrypted' });
+    }
+
+    if (this.options.technicalFaultWith !== undefined) {
+      return this.response({ technical: this.options.technicalFaultWith, reportText: 'internal error' });
     }
 
     if (this.options.rejectInitWith !== undefined) {
@@ -1251,7 +1257,7 @@ export class MockBank {
               el('e:OrderData', {}, [parts.orderData]),
             ])
           : null,
-        el('e:ReturnCode', {}, [parts.business ?? '000000']),
+        el('e:ReturnCode', { authenticate: 'true' }, [parts.business ?? '000000']),
       ]),
     ]);
 

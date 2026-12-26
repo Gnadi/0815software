@@ -7,7 +7,8 @@
  * For each module: build it, start the production server on a scratch
  * database (the module seeds its demo data), sign in with the local
  * administrator, and visit every entry of its navigation at 360 × 740,
- * 390 × 844 and 1280 × 800. Each view must pass:
+ * 390 × 844 and 1280 × 800, with every editor and dialog its "+ NEW", "ADD …"
+ * buttons open. Each must pass:
  *
  *   M1  no horizontal scrolling of the page,
  *   M2  every visible control at least 44 px tall on a phone (24 px for a
@@ -15,29 +16,17 @@
  *   M3  form fields with a 16 px font or larger on a phone (iOS zooms in
  *       on anything smaller and does not zoom out again),
  *   M4  a table shown as cards keeps every value on the screen,
+ *   M5  the button that saves an editor or a dialog in reach without scrolling,
  *   M7  the navigation reachable without scrolling sideways.
  *
  * Exits non-zero when a view fails, and writes a screenshot of it. Needs
  * Playwright with Chromium (preinstalled in CI images and dev containers;
  * `.github/workflows/mobile.yml` installs it).
  */
-import { spawn, execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { mkdirSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { LOGIN_PATH, playwright, ROOT, signIn, startModule } from './lib/ui.mjs';
 
-const require = createRequire(import.meta.url);
-let playwright;
-try {
-  playwright = require('playwright');
-} catch {
-  playwright = await import('playwright');
-}
-
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const skipBuild = args.includes('--skip-build');
 const shotsAt = args.indexOf('--shots');
@@ -52,68 +41,8 @@ const VIEWPORTS = [
   { name: 'desktop', width: 1280, height: 800, phone: false },
 ];
 
-/** Where a module keeps its staff sign-in, when it is not the front page. */
-const LOGIN_PATH = { 'mod-07-storefront': '/admin', 'mod-01-customer-portal': '/', 'mod-12-support-tickets': '/agent' };
 /** Pages the public sees without signing in — a customer's phone counts too. */
 const PUBLIC_PATHS = { 'mod-07-storefront': ['/'], 'mod-12-support-tickets': ['/'] };
-/** Modules that need a setting to boot at all. */
-const EXTRA_ENV = {};
-
-const freePort = () =>
-  new Promise((ok) => {
-    const s = createServer();
-    s.listen(0, () => {
-      const { port } = s.address();
-      s.close(() => ok(port));
-    });
-  });
-
-async function startModule(id) {
-  const dir = join(ROOT, 'modules', id);
-  if (!skipBuild) execFileSync('npm', ['run', '--silent', 'build'], { cwd: dir, stdio: 'inherit' });
-  const scratch = mkdtempSync(join(tmpdir(), `${id}-`));
-  const port = await freePort();
-  const env = {
-    ...process.env,
-    PORT: String(port),
-    DATABASE_PATH: join(scratch, 'data.db'),
-    ADMIN_USERNAME: 'admin',
-    ADMIN_PASSWORD: 'mobile-check',
-    SESSION_SECRET: 'mobile-check-secret',
-    STORAGE_DIR: join(scratch, 'storage'),
-    EXPORTS_DIR: join(scratch, 'exports'),
-    DOCUMENTS_DIR: join(scratch, 'documents'),
-    NODE_ENV: 'development',
-    ...(EXTRA_ENV[id] ?? {}),
-  };
-  const child = spawn('node', ['dist/server/server/index.js'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
-  let log = '';
-  child.stdout.on('data', (d) => (log += d));
-  child.stderr.on('data', (d) => (log += d));
-  const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 100; i++) {
-    try {
-      if ((await fetch(`${base}/api/health`)).ok) return { base, stop: () => (child.kill(), rmSync(scratch, { recursive: true, force: true })), log: () => log };
-    } catch {
-      /* not yet */
-    }
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  child.kill();
-  throw new Error(`${id} did not start:\n${log}`);
-}
-
-async function signIn(page, base, id) {
-  await page.goto(`${base}${LOGIN_PATH[id] ?? '/'}`, { waitUntil: 'networkidle' });
-  const user = page.locator('input[autocomplete="username"], input[type="email"], input[name="username"]').first();
-  if ((await user.count()) === 0) return;
-  await user.fill(id === 'mod-01-customer-portal' ? 'anna@example.com' : 'admin');
-  await page.locator('input[type="password"]').first().fill(id === 'mod-01-customer-portal' ? 'demo-customer' : 'mobile-check');
-  await page.locator('button[type="submit"]').first().click();
-  await page.waitForLoadState('networkidle');
-  await page.waitForTimeout(300);
-}
-
 /** Everything the checks look at, measured inside the page. */
 function measure([phone, expected]) {
   // A phone browser zooms OUT when something is wider than the screen, and
@@ -138,11 +67,19 @@ function measure([phone, expected]) {
     return false;
   };
   const wide = [];
+  const cut = [];
   if (doc.scrollWidth > vw + 1 || window.innerWidth > vw + 1) {
     for (const el of document.body.querySelectorAll('*')) {
       if (!visible(el) || clipped(el)) continue;
       const r = el.getBoundingClientRect();
       if (r.right > vw + 1) wide.push(`${name(el)} (${Math.round(r.right)}px)`);
+    }
+  }
+  // An open dialog scrolls in itself, so the page does not show that it is too wide.
+  for (const dialog of document.querySelectorAll('dialog[open]')) {
+    for (const box of [dialog, ...dialog.querySelectorAll('form, [class*="__card"]')]) {
+      const over = box.scrollWidth - box.clientWidth;
+      if (over > 1 && visible(box) && getComputedStyle(box).display !== 'inline') cut.push(`${name(box)} by ${over}px`);
     }
   }
   // A table laid out as cards must show every value on the screen — not
@@ -170,7 +107,19 @@ function measure([phone, expected]) {
       if (size < 16) tiny.push(`${name(el)} ${size}px`);
     }
   }
+  // The button that saves, at the foot of an editor or a dialog.
+  const away = [];
+  if (phone) {
+    for (const el of document.querySelectorAll('.editor__actions button[type="submit"], .modal__actions button[type="submit"], .form__actions button[type="submit"]')) {
+      if (!visible(el)) continue;
+      const r = el.getBoundingClientRect();
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (!at || !(el === at || el.contains(at))) away.push(`"${el.textContent.trim()}" at ${Math.round(r.top)}px`);
+    }
+  }
   return {
+    away,
+    cut,
     overflow: Math.max(doc.scrollWidth, window.innerWidth) - vw,
     offCard: [...new Set(offCard)].slice(0, 5),
     offCardCount: offCard.length,
@@ -181,27 +130,63 @@ function measure([phone, expected]) {
   };
 }
 
+/** Measure what is on the screen now; a failure leaves its screenshot. */
+async function judge(page, id, vp, view, failures, editor = false) {
+  const m = await page.evaluate(measure, [vp.phone, vp.width]);
+  const problems = [];
+  if (m.overflow > 1) problems.push(`M1 page scrolls sideways by ${m.overflow}px: ${m.wide.join(', ')}`);
+  if (m.cut.length > 0) problems.push(`M1 a dialog scrolls sideways: ${m.cut.join(', ')}`);
+  if (vp.phone && m.offCardCount > 0) problems.push(`M4 ${m.offCardCount} card value(s) off the screen: ${m.offCard.join(', ')}`);
+  if (vp.phone && m.smallCount > 0) problems.push(`M2 ${m.smallCount} control(s) under 44px: ${m.small.join(', ')}`);
+  if (vp.phone && m.tiny.length > 0) problems.push(`M3 fields under 16px: ${m.tiny.join(', ')}`);
+  if (vp.phone && editor && m.away.length > 0) problems.push(`M5 out of reach without scrolling: ${m.away.join(', ')}`);
+  if (problems.length === 0) return;
+  mkdirSync(SHOTS, { recursive: true });
+  const file = join(SHOTS, `${id}--${vp.name}--${view.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.png`);
+  await page.screenshot({ path: file, fullPage: true });
+  failures.push({ view, viewport: vp.name, problems, screenshot: file });
+}
+
+/** What opens an editor or a dialog: "+ NEW INVOICE", "EDIT", "ADD WIDGET", "NEUER AGENT". Buttons that send a form are not asked. */
+const OPENERS = /^\s*(\+|(new|add|create|record|import|edit|change|book|switch|neue[rs]?|ändern|bearbeiten)(?=\s|$))/i;
+
+/**
+ * Every editor and dialog this view opens, and the first record of its list.
+ * They are where people type, and the navigation alone never shows them: the
+ * invoice editor scrolled sideways while every view was "without a finding".
+ */
+async function judgeOpened(page, id, vp, label, failures, back) {
+  const buttons = page.locator('button:not([type="submit"]):not(nav button)');
+  const named = buttons.filter({ hasText: OPENERS });
+  const names = [...new Set(await named.evaluateAll((els) => els.filter((e) => e.getClientRects().length > 0 && !e.disabled).map((e) => (e.textContent ?? '').trim())))];
+  const targets = names.slice(0, 6).map((name) => [name, named.filter({ hasText: name }).first()]);
+  const row = page.locator('button.linklike:not(nav button)').first();
+  if (await row.isVisible().catch(() => false)) targets.push(['first record', row]);
+  for (const [name, button] of targets) {
+    if (!(await button.isVisible().catch(() => false))) continue;
+    await button.click({ timeout: 5000 });
+    await page.waitForLoadState('networkidle').catch(() => undefined);
+    await page.waitForTimeout(250);
+    opened++;
+    // A record's page may carry several small forms below each other; an editor is one.
+    await judge(page, id, vp, `${label} › ${name}`, failures, button !== row);
+    await back();
+  }
+}
+
+let opened = 0;
+
 async function checkModule(browser, id) {
-  const server = await startModule(id);
+  const server = await startModule(id, { skipBuild });
   const failures = [];
   try {
     for (const vp of VIEWPORTS) {
       const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.phone, isMobile: vp.phone });
       const page = await context.newPage();
+      page.on('dialog', (d) => void d.accept());
       for (const path of PUBLIC_PATHS[id] ?? []) {
         await page.goto(`${server.base}${path}`, { waitUntil: 'networkidle' });
-        const m = await page.evaluate(measure, [vp.phone, vp.width]);
-        const problems = [];
-        if (m.overflow > 1) problems.push(`M1 page scrolls sideways by ${m.overflow}px: ${m.wide.join(', ')}`);
-        if (vp.phone && m.offCardCount > 0) problems.push(`M4 ${m.offCardCount} card value(s) off the screen: ${m.offCard.join(', ')}`);
-        if (vp.phone && m.smallCount > 0) problems.push(`M2 ${m.smallCount} control(s) under 44px: ${m.small.join(', ')}`);
-        if (vp.phone && m.tiny.length > 0) problems.push(`M3 fields under 16px: ${m.tiny.join(', ')}`);
-        if (problems.length > 0) {
-          mkdirSync(SHOTS, { recursive: true });
-          const file = join(SHOTS, `${id}--${vp.name}--public${path.replace(/[^a-z0-9]+/gi, '-')}.png`);
-          await page.screenshot({ path: file, fullPage: true });
-          failures.push({ view: `public ${path}`, viewport: vp.name, problems, screenshot: file });
-        }
+        await judge(page, id, vp, `public ${path}`, failures);
       }
       await signIn(page, server.base, id);
       const navSel = '.sidebar__nav button, .sidebar__nav a, .ws__tabs button, nav button';
@@ -222,18 +207,14 @@ async function checkModule(browser, id) {
           await page.waitForLoadState('networkidle').catch(() => undefined);
           await page.waitForTimeout(250);
         }
-        const m = await page.evaluate(measure, [vp.phone, vp.width]);
-        const problems = [];
-        if (m.overflow > 1) problems.push(`M1 page scrolls sideways by ${m.overflow}px: ${m.wide.join(', ')}`);
-        if (vp.phone && m.offCardCount > 0) problems.push(`M4 ${m.offCardCount} card value(s) off the screen: ${m.offCard.join(', ')}`);
-        if (vp.phone && m.smallCount > 0) problems.push(`M2 ${m.smallCount} control(s) under 44px: ${m.small.join(', ')}`);
-        if (vp.phone && m.tiny.length > 0) problems.push(`M3 fields under 16px: ${m.tiny.join(', ')}`);
-        if (problems.length > 0) {
-          mkdirSync(SHOTS, { recursive: true });
-          const file = join(SHOTS, `${id}--${vp.name}--${label.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.png`);
-          await page.screenshot({ path: file, fullPage: true });
-          failures.push({ view: label, viewport: vp.name, problems, screenshot: file });
-        }
+        await judge(page, id, vp, label, failures);
+        await judgeOpened(page, id, vp, label, failures, async () => {
+          // Every view has an address; asking whether to drop what was typed is not this check's business.
+          await page.goto(server.base + (LOGIN_PATH[id] ?? '/'), { waitUntil: 'networkidle' });
+          if (label !== '(start)') await page.locator(navSel).filter({ hasText: label }).first().click({ timeout: 5000 });
+          await page.waitForLoadState('networkidle').catch(() => undefined);
+          await page.waitForTimeout(250);
+        });
       }
       await context.close();
     }
@@ -247,11 +228,12 @@ const browser = await playwright.chromium.launch();
 let failed = 0;
 const report = {};
 for (const id of MODULES) {
+  opened = 0;
   try {
     const failures = await checkModule(browser, id);
     report[id] = failures;
     failed += failures.length;
-    console.log(`${failures.length === 0 ? '✓' : '✗'} ${id}${failures.length ? ` — ${failures.length} view(s) fail` : ''}`);
+    console.log(`${failures.length === 0 ? '✓' : '✗'} ${id}${failures.length ? ` — ${failures.length} view(s) fail` : ''} (${opened} editors and dialogs opened)`);
     for (const f of failures) console.log(`    ${f.viewport} · ${f.view}\n      ${f.problems.join('\n      ')}`);
   } catch (err) {
     failed++;

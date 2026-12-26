@@ -1,3 +1,4 @@
+import { peerCallersFromEnv, type PeerTokens } from './peer-callers.js';
 import type { AuthConfig } from './auth.js';
 import { shellOriginsFromEnv } from './hardening.js';
 import type { PlatformConfig } from './platform.js';
@@ -24,6 +25,8 @@ export interface ServerConfig {
    */
   sourceViewsOnly: boolean;
   exportsDir: string;
+  /** EXPORT_RETENTION_DAYS: how long a written export file is kept (default 90). */
+  exportRetentionDays: number;
   schedulerTickSeconds: number;
   /**
    * The MOD-15 Workspace origin allowed to embed this module and to sign users
@@ -36,12 +39,14 @@ export interface ServerConfig {
   auth: AuthConfig;
   platform: PlatformConfig;
   /**
-   * PEER_TOKEN: the stack-wide credential modules present to EACH OTHER —
+   * PEER_TOKEN: what this module presents to OTHER MODULES, its own —
    * summaries, inboxes, transfers, the shell handoff. Not a Platform Service
    * credential: that is PLATFORM_SERVICE_TOKEN, this module's own, which each
    * service grants only what this module calls.
    */
   peerToken?: string;
+  /** Who may ask THIS module for something, and for what (PEER_CALLERS). */
+  peerCallers?: PeerTokens;
   sso: SsoConfig;
   /**
    * MCP_ALLOWED: the operator's brake on the MCP server (server/mcp.ts).
@@ -110,6 +115,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     sourceDbExplicit,
     sourceViewsOnly: env.SOURCE_VIEWS_ONLY === 'true',
     exportsDir: env.EXPORTS_DIR ?? './exports',
+    exportRetentionDays: numberFromEnv('EXPORT_RETENTION_DAYS', env.EXPORT_RETENTION_DAYS, 90, 1, 3650),
     schedulerTickSeconds: numberFromEnv('SCHEDULER_TICK_SECONDS', env.SCHEDULER_TICK_SECONDS, 60, 1, 86400),
     shellOrigins: shellOriginsFromEnv(env.SHELL_ORIGIN),
     auth: {
@@ -129,6 +135,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       identityPermission: env.IDENTITY_PERMISSION || undefined,
     },
     peerToken: env.PEER_TOKEN || undefined,
+    peerCallers: peerCallersFromEnv(env),
     mcpAllowed: booleanFromEnv('MCP_ALLOWED', env.MCP_ALLOWED, true),
     platform: {
       auditUrl: env.AUDIT_URL || undefined,

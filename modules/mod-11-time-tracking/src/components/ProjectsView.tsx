@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Project, ProjectProgress } from '../../shared/types';
 import { api, ApiError, planning } from '../api';
+import { useBusy } from '../busy';
 import { fmtEur, fmtHm, parseHours } from '../format';
+import { centsToInput, parseEurToCents } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { Can } from '../access';
 import { ProjectBoard } from './ProjectBoard';
 
@@ -14,11 +17,13 @@ interface Draft {
   client: string;
   billable_default: boolean;
   rate_eur: string;
+  /** The day a changed rate starts to hold; empty: today. */
+  rate_from: string;
   budget_hours: string;
   active: boolean;
 }
 
-const EMPTY: Draft = { name: '', client: '', billable_default: true, rate_eur: '0', budget_hours: '', active: true };
+const EMPTY: Draft = { name: '', client: '', billable_default: true, rate_eur: '0', rate_from: '', budget_hours: '', active: true };
 
 export function ProjectsView({ onAuthLost }: Props) {
   const [projects, setProjects] = useState<Project[] | null>(null);
@@ -28,6 +33,8 @@ export function ProjectsView({ onAuthLost }: Props) {
   const [taskName, setTaskName] = useState<Record<number, string>>({});
   const [progress, setProgress] = useState<Map<number, ProjectProgress>>(new Map());
   const [boardFor, setBoardFor] = useState<number | null>(null);
+
+  const { busy, once } = useBusy();
 
   const load = useCallback(async () => {
     try {
@@ -44,15 +51,16 @@ export function ProjectsView({ onAuthLost }: Props) {
     void load();
   }, [load]);
 
-  function rateCents(): number {
-    return Math.round(parseFloat(draft.rate_eur.replace(',', '.') || '0') * 100);
-  }
-
   async function save() {
     setError('');
     const budget = draft.budget_hours.trim() === '' ? null : parseHours(draft.budget_hours);
     if (draft.budget_hours.trim() !== '' && (budget === null || budget <= 0)) {
       setError('Budget in hours, e.g. 80 or 37:30 — or empty for none');
+      return;
+    }
+    const rate = draft.rate_eur.trim() === '' ? 0 : parseEurToCents(draft.rate_eur);
+    if (rate === null) {
+      setError('The hourly rate is an amount, e.g. 95 or 95,50');
       return;
     }
     try {
@@ -61,7 +69,8 @@ export function ProjectsView({ onAuthLost }: Props) {
         name: draft.name,
         client: draft.client || null,
         billable_default: draft.billable_default,
-        rate_cents: rateCents(),
+        rate_cents: rate,
+        rate_valid_from: editing && draft.rate_from ? draft.rate_from : undefined,
         active: draft.active,
       };
       if (editing) await api.updateProject(editing, values);
@@ -92,7 +101,6 @@ export function ProjectsView({ onAuthLost }: Props) {
         name: p.name,
         client: p.client,
         billable_default: p.billable_default,
-        rate_cents: p.rate_cents,
         active: !p.active,
       });
       await load();
@@ -114,7 +122,8 @@ export function ProjectsView({ onAuthLost }: Props) {
     }
   }
 
-  async function removeTask(id: number) {
+  async function removeTask(id: number, name: string) {
+    if (!confirm(`Delete the task "${name}"?`)) return;
     setError('');
     try {
       await api.deleteTask(id);
@@ -151,17 +160,17 @@ export function ProjectsView({ onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <Can level="manage">
         <div className="editbar editbar--wrap">
-          <input
+          <input aria-label="Project name"
             className="field__input"
             placeholder="Project name"
             value={draft.name}
             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
           />
-          <input
+          <input aria-label="Client (optional)"
             className="field__input"
             placeholder="Client (optional)"
             value={draft.client}
@@ -175,19 +184,20 @@ export function ProjectsView({ onAuthLost }: Props) {
             />
             BILLABLE
           </label>
-          <input
-            className="field__input field__input--narrow"
-            placeholder="Rate €/h"
-            value={draft.rate_eur}
-            onChange={(e) => setDraft({ ...draft, rate_eur: e.target.value })}
-          />
-          <input
+          <DecimalInput aria-label="Rate in euro per hour" money className="field__input field__input--narrow" placeholder="Rate €/h" value={draft.rate_eur} onText={(rate_eur) => setDraft({ ...draft, rate_eur })} />
+          {editing && (
+            <label className="inline-check mono" title="Hours before this day keep the rate they had. Empty: from today.">
+              RATE FROM
+              <input className="field__input" type="date" value={draft.rate_from} onChange={(e) => setDraft({ ...draft, rate_from: e.target.value })} />
+            </label>
+          )}
+          <input aria-label="Budget in hours (optional)"
             className="field__input field__input--narrow"
             placeholder="Budget h (optional)"
             value={draft.budget_hours}
             onChange={(e) => setDraft({ ...draft, budget_hours: e.target.value })}
           />
-          <button className="btn btn--primary" onClick={() => void save()} disabled={!draft.name.trim()}>
+          <button className="btn btn--primary" onClick={() => void once(save)} disabled={!draft.name.trim() || busy}>
             {editing ? 'SAVE' : 'ADD'}
           </button>
           {editing && (
@@ -216,6 +226,11 @@ export function ProjectsView({ onAuthLost }: Props) {
                   {p.client ?? 'no client'} · {p.billable_default ? 'BILLABLE' : 'NON-BILLABLE'} ·{' '}
                   {fmtEur(p.rate_cents)}/h · {p.entry_count} entries
                 </div>
+                {p.rates.length > 1 && (
+                  <div className="pcard__meta mono">
+                    RATES: {p.rates.map((r) => `${fmtEur(r.rate_cents)}${r.valid_from ? ` from ${r.valid_from} (${r.actor})` : ' at first'}`).join(' · ')}
+                  </div>
+                )}
                 <ProgressLine progress={progress.get(p.id)} />
               </div>
               <div className="table__rowactions">
@@ -231,7 +246,8 @@ export function ProjectsView({ onAuthLost }: Props) {
                         name: p.name,
                         client: p.client ?? '',
                         billable_default: p.billable_default,
-                        rate_eur: (p.rate_cents / 100).toFixed(2),
+                        rate_eur: centsToInput(p.rate_cents),
+                        rate_from: '',
                         budget_hours: p.budget_minutes === null ? '' : fmtHm(p.budget_minutes),
                         active: p.active,
                       });
@@ -264,7 +280,7 @@ export function ProjectsView({ onAuthLost }: Props) {
                   <Can level="manage">
                     <button
                       className="taskchip__x"
-                      onClick={() => void removeTask(t.id)}
+                      onClick={() => void removeTask(t.id, t.name)}
                       disabled={t.entry_count > 0}
                       title={t.entry_count > 0 ? 'Has entries' : 'Remove task'}
                     >
@@ -275,13 +291,13 @@ export function ProjectsView({ onAuthLost }: Props) {
               ))}
               <Can level="manage">
                 <span className="taskchip taskchip--add">
-                  <input
+                  <input aria-label={`New task for ${p.name}`}
                     className="taskchip__input mono"
                     placeholder="+ task"
                     value={taskName[p.id] ?? ''}
                     onChange={(e) => setTaskName((m) => ({ ...m, [p.id]: e.target.value }))}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') void addTask(p.id);
+                      if (e.key === 'Enter') void once(() => addTask(p.id));
                     }}
                   />
                 </span>

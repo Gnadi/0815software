@@ -30,7 +30,7 @@ export function Dashboard({ onOpen, onAuthLost }: Props) {
     void load();
   }, [load]);
 
-  if (error) return <div className="resource__error mono">{error}</div>;
+  if (error) return <div className="resource__error mono" role="alert">{error}</div>;
   if (!stats) return <div className="boot mono">LOADING…</div>;
 
   return (
@@ -92,7 +92,7 @@ export function Dashboard({ onOpen, onAuthLost }: Props) {
                 onClick={() => onOpen(o.id)}
                 style={{ cursor: 'pointer' }}
               >
-                <td className="mono">{o.number ?? `DRAFT #${o.id}`}</td>
+                <td className="mono"><button type="button" className="linklike">{o.number ?? `DRAFT #${o.id}`}</button></td>
                 <td>{o.title}</td>
                 <td>{o.customer_name}</td>
                 <td>

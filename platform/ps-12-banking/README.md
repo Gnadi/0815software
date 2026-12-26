@@ -26,7 +26,7 @@ over an API — not copied into every module that ever needs a bank.
 
 | Layer   | Choice                                      |
 | ------- | ------------------------------------------- |
-| API     | Node 20+ · Express 5 · TypeScript (strict)  |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict)  |
 | Storage | better-sqlite3 (single file, zero services) |
 | Crypto  | **Node built-ins only** — `node:crypto`, `node:zlib` |
 | Tests   | Vitest (offline, deterministic)             |
@@ -147,7 +147,10 @@ takes days.
 checks the algorithms (an attacker who picks the algorithm picks a weak one),
 insists on exactly one `Reference` whose URI is the EBICS xpointer (a valid
 signature over a *different* fragment is the signature-wrapping attack), and
-only then verifies the RSA signature. The test suite includes each of those as
+only then verifies the RSA signature. `parseResponse` also holds the signed
+elements to the places the response schema gives them (`misplacedIn`): a signed
+refusal moved into a child, with an unsigned "OK" where it stood, keeps every
+signed byte and is refused all the same. The test suite includes each of those as
 a failing case.
 
 ## The lifecycle, and the one step that is a human
@@ -281,6 +284,7 @@ POST /api/orders            {connection, btf?, payload_base64, idempotency_key, 
                             stored on the order and its events instead of
                             `service` (a session is always its own user)
 GET  /api/orders[/:public_id]                      folded status + events
+GET  /api/export?subject=<IBAN|name|sign-in>       one person's entries (GDPR Art. 15); scope export
 POST /api/connections/:key/fetch                   fetch one BTF now
 GET  /api/downloads[/:public_id][/content]         what the bank sent
 POST /api/tick                                     fetch + reconcile
@@ -604,7 +608,7 @@ EBICS delivers both of those inside a **ZIP** — one download can carry several
 days or several accounts, and the BTF's `Container` element says so. Node has
 `zlib`, which does the compression a ZIP entry uses, but nothing that reads the
 archive format around it, so `server/zip.ts` is ~100 lines rather than a
-dependency: the `express` + `better-sqlite3` invariant that all twelve services
+dependency: the `express` + `better-sqlite3` invariant that the services
 hold is worth more than the lines.
 
 It reads sizes from the **central directory**, never from the local headers.
@@ -629,10 +633,15 @@ instead of an unrecoverable loss — the file is offered once.
 | **CIM** customer information | **Read** far enough to show its text — a notice meant for a person. |
 
 Status codes are passed through, not translated — the same reasoning as the
-three EBICS codes in `codes.ts`. The one judgement made is conservative: **any**
-rejection makes the whole order rejected, even alongside acceptances. A file
-where three transfers went through and one bounced is not "accepted" to the
-person who has to go and pay that fourth supplier.
+three EBICS codes in `codes.ts`. The one judgement made is how far a rejection
+reaches: an order is `rejected` only when the bank refused **all** of it. When
+it refused some transfers, the order is `partial`, and `GET /api/orders/:id`
+names each transfer the bank answered for (`transfers`, by `EndToEndId`) and
+says whether the rest is settled (`other_transfers`). Banks may answer transfer
+by transfer, over days, so every report about a file counts, not only the last
+(`outcomeOf` in `server/reports.ts`, pinned by `test/downloads.test.ts`).
+Calling a file with one bounced transfer `rejected` made the module release,
+and pay again, every other one.
 
 ### `accepted` is not final
 
@@ -648,7 +657,7 @@ on the bank's own word, with nobody coming back to press "mark executed".
 ## When the bank says both yes and no
 
 `settled` says the money moved; `rejected` says it did not. Both can arrive
-for one order, in either sequence, and both sequences are ordinary bank
+for one order — or for one transfer in it — in either sequence, and both sequences are ordinary bank
 behaviour — a SEPA return lands days after a settlement, and a bank that
 refused an order in its customer protocol can still send a status report for
 the same MsgId.
@@ -665,6 +674,11 @@ money, in opposite directions.
 stream, which holds both answers and names the download each was read out of.
 A consumer must release nothing and re-pay nothing on it; MOD-04 stores the
 status and touches neither the run nor its bills.
+
+An upload cut off by a crash or a restart is closed as `failed` when the
+service starts (`closeInterruptedOrders`), and a caller retrying with its key
+gets that word, not `queued`. A caller whose own request timed out finds its
+order with `GET /api/orders?msg_id=…`.
 
 `accepted` is deliberately not part of this — it means the bank took the
 *file*, not that the payment succeeded, so `accepted` → `rejected` is the
@@ -726,8 +740,9 @@ pruned**: what expires is the evidence, not the record of what happened.
 the keys, who confirmed the bank's digests, who suspended it.
 
 **The chain — would we know if somebody changed it.** The three tables above
-plus `downloads` are append-only by convention, and a convention is not
-evidence. So every appended record is linked into one hash chain, in the same
+plus `downloads` are append-only — triggers refuse an UPDATE (the first two and
+the chain itself, `server/append-only.ts`), which stops our own mistakes — but
+whoever holds the file can drop a trigger, and then it is no evidence. So every appended record is linked into one hash chain, in the same
 transaction as the insert. PS-07 Audit Log does this for the catalogue and
 PS-12 deliberately does not call it: a platform service that needs a second
 service running to answer for its own records is not independent, and "the

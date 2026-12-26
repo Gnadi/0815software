@@ -120,7 +120,7 @@ describe('ending sessions', () => {
     const laptop = cookieFor('view', 'everywhere@example');
     const colleague = cookieFor('view', 'colleague@example');
     const res = await send(app, 'POST', '/api/sessions/sign-out-everywhere', phone).expect(200);
-    expect(res.body).toEqual({ revoked: 2 });
+    expect(res.body).toMatchObject({ revoked: 2 });
     await send(app, 'GET', '/api/anything', laptop).expect(401);
     await send(app, 'GET', '/api/anything', colleague).expect(204);
   });
@@ -194,6 +194,18 @@ describe('a session PS-01 is asked about again', () => {
     // For good: PS-01 changing its mind does not bring a revoked row back.
     w.set({ status: 'valid', access: 'edit' });
     w.tick(120);
+    expect(await w.store.read(w.token)).toBeNull();
+  });
+
+  it('ends a session started before the person’s sessions were ended in PS-01, not one started since', async () => {
+    const w = world();
+    w.tick(60);
+    // A password changed one second before this session began…
+    w.set({ status: 'valid', access: 'edit', signedOutAt: 5_000_000 - 1_000 });
+    expect(await w.store.read(w.token)).not.toBeNull();
+    // …and one changed after.
+    w.tick(60);
+    w.set({ status: 'valid', access: 'edit', signedOutAt: 5_000_001 });
     expect(await w.store.read(w.token)).toBeNull();
   });
 
@@ -276,9 +288,13 @@ describe('buildSessionCheck, against PS-01', () => {
   it('asks the directory for a shell’s session, by email', async () => {
     const check = identity((path, q) => {
       expect(path).toBe('/api/directory/holders');
-      return json({ holders: q.get('permission')!.endsWith(':manage') ? [] : ['ada@example'] });
+      return json({
+        holders: q.get('permission')!.endsWith(':manage') ? [] : ['ada@example', 'eve@example'],
+        signed_out: { 'eve@example': '2026-12-24T08:00:00.000Z' },
+      });
     });
-    expect(await check({ kind: 'directory', email: 'Ada@Example' })).toEqual({ status: 'valid', access: 'edit' });
+    expect(await check({ kind: 'directory', email: 'Ada@Example' })).toEqual({ status: 'valid', access: 'edit', signedOutAt: null });
+    expect(await check({ kind: 'directory', email: 'eve@example' })).toEqual({ status: 'valid', access: 'edit', signedOutAt: Date.parse('2026-12-24T08:00:00Z') });
     expect(await check({ kind: 'directory', email: 'gone@example' })).toEqual({ status: 'ended' });
   });
 
@@ -390,7 +406,9 @@ describe('server/access.ts', () => {
     const app = readdirSync(serverDir)
       .filter((f) => f.endsWith('.ts'))
       .map((f) => readFileSync(new URL(f, serverDir), 'utf8'))
-      .join('\n');
+      .join('\n')
+      // server/change-log.ts serves other prefixes too; here it is /api.
+      .replaceAll('`${base}/change-log`', "'/api/change-log'");
     // A shell mounts its account routes from server/account.ts, under /api.
     const accountFile = new URL('../server/account.ts', import.meta.url);
     // The session routes every module shares are mounted from server/auth.ts.

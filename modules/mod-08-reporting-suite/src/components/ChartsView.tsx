@@ -62,7 +62,7 @@ export function ChartsView({ onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {charts.length === 0 ? (
         <div className="table-wrap">

@@ -101,9 +101,9 @@ describe('identity seam', () => {
   it('accepts a PS-01-verified token when IDENTITY_URL is set', async () => {
     const identityFetch = async (_url: string, init?: { body?: string }) => {
       const tok = init?.body ? (JSON.parse(init.body).token as string) : '';
-      return { ok: true, status: 200, json: async () => ({ valid: tok === 'ps01-good', permissions: ['platform:admin'] }) };
+      return { ok: true, status: 200, json: async () => ({ valid: tok === 'ps01-good', org_slug: 'acme', permissions: ['platform:admin'] }) };
     };
-    const seamApp = make({ auth: { ...auth, identityUrl: 'http://identity.test' }, identityFetch });
+    const seamApp = make({ auth: { ...auth, identityUrl: 'http://identity.test', identityOrg: 'acme' }, identityFetch });
     expect((await request(seamApp).get('/api/search?collection=x&q=y').set(as('ps01-good'))).status).toBe(200);
     expect((await request(seamApp).get('/api/search?collection=x&q=y').set(as('ps01-bad'))).status).toBe(401);
   });

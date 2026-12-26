@@ -1,3 +1,5 @@
+import { longFetch } from './long-fetch.js';
+
 /**
  * Shared HTTP plumbing for every Platform Service client.
  *
@@ -75,6 +77,9 @@ export class ServiceError extends Error {
   }
 }
 
+/** Node's fetch ends here without a response header; a client allowed to wait longer uses node:http. */
+const NODE_FETCH_LIMIT_MS = 290_000;
+
 /**
  * Base class shared by every service client: builds headers, issues the
  * request through the injected fetch, and normalizes error handling.
@@ -98,6 +103,8 @@ export abstract class BaseClient {
     const injected = opts.fetch;
     if (injected) {
       this.doFetch = injected;
+    } else if (this.timeoutMs > NODE_FETCH_LIMIT_MS) {
+      this.doFetch = longFetch as unknown as FetchLike;
     } else if (typeof fetch === 'function') {
       this.doFetch = fetch as unknown as FetchLike;
     } else {
@@ -125,6 +132,10 @@ export abstract class BaseClient {
     body?: unknown,
     extraHeaders?: Record<string, string>,
   ): Promise<T> {
+    // An id of `..` passes through encodeURIComponent unchanged, and `fetch`
+    // then resolves it: the call would reach another route of the service,
+    // with this caller's token. No record has such an id.
+    if (/\/\.{1,2}(\/|\?|$)/.test(path)) throw new ServiceError(404, 'Not found: "." and ".." are no ids', null);
     // A GET may be replayed; anything that writes may not — see `retries`.
     const attempts = method.toUpperCase() === 'GET' ? this.retries + 1 : 1;
     let res: Awaited<ReturnType<FetchLike>> | undefined;

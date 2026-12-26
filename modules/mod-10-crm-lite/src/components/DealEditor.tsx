@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { AppConfig, ContactRow, DealDetail } from '../../shared/types';
 import { api, ApiError, type CompanyOption } from '../api';
 import { centsToInput, parseEurToCents } from '../format';
+import { DecimalInput } from './DecimalInput';
 import { Field, Modal, activeStages } from './ui';
 
 export function DealEditor({
@@ -46,20 +47,26 @@ export function DealEditor({
       setContacts([]);
       return;
     }
+    // Another company chosen meanwhile: its contacts, not the slower answer's.
+    let current = true;
     void (async () => {
       try {
         // The company's own contacts, whole — not one page of everyone's.
-        setContacts((await api.company(Number(companyId))).contacts);
+        const { contacts: found } = await api.company(Number(companyId));
+        if (current) setContacts(found);
       } catch {
-        setContacts([]);
+        if (current) setContacts([]);
       }
     })();
+    return () => {
+      current = false;
+    };
   }, [companyId]);
 
   async function save() {
     const cents = value.trim() === '' ? 0 : parseEurToCents(value);
     if (cents === null) {
-      setError('Value must be a plain amount like 12000 or 12000.00');
+      setError('Value must be an amount like 12.000 or 12.000,00');
       return;
     }
     setBusy(true);
@@ -104,7 +111,7 @@ export function DealEditor({
           <input className="field__input" value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
         </Field>
         <Field label="VALUE (EUR)">
-          <input className="field__input" value={value} onChange={(e) => setValue(e.target.value)} placeholder="0.00" />
+          <DecimalInput money value={value} onText={setValue} placeholder="0,00" />
         </Field>
         <Field label="COMPANY" required>
           <select className="field__input" value={companyId} onChange={(e) => { setCompanyId(e.target.value); setContactId(''); }}>

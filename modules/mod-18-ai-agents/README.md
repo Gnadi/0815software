@@ -15,7 +15,7 @@ without any AI — so it can be tried, never mistaken for the real thing.
 
 | Layer   | Choice |
 | ------- | ------ |
-| API     | Node 20+ · Express 5 · TypeScript (strict) |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict) |
 | Storage | better-sqlite3 (single file) |
 | UI      | React 19 · Vite |
 | Tests   | Vitest + Supertest |
@@ -78,6 +78,8 @@ Local dev login: `admin` / `admin`.
   retention unless the report is kept.
 - `proposals` (what was proposed never changes; the approved arguments are
   set once) and `proposal_events` (append-only; the status is the newest).
+  What a decision says in words — changed arguments, the action's answer, a
+  reason — is in `proposal_contents`, which retention can delete.
 
 ## Invariants the tests pin
 
@@ -111,7 +113,9 @@ phase 2).
    asked before each run; someone who left has their executions paused. A run
    and its steps are its person's alone — `manage` does not read them.
    Others' executions stop when the owner makes the agent private or the
-   admin withdraws it. *(api: "runs with the person's rights now…", "a run is
+   admin withdraws it. An admin's change to
+   somebody's agent waits for its owner to adopt it, like everyone else.
+   *(api: "runs with the person's rights now…", "a run is
    its person's alone…", "the admin withdraws a published agent…";
    connectors: "runs an action as the run's person, through a delegation
    naming only that module")*
@@ -123,8 +127,12 @@ phase 2).
    is sent, so a second click gets 409 and it is carried out once; it is
    resolved anew for the person at that moment (still approved, their
    account), and PS-05 refuses a writing call unless `approved_by` is the
-   person it runs for. A failed one may be corrected and approved again.
-   Undecided ones expire after `RUN_RETENTION_DAYS`. *(proposals: all four;
+   person it runs for. A failed one may be corrected and approved again,
+   starting from what was sent last. **No answer is not a failure:** a write
+   sent without an answer — or cut off by a restart — is `unknown`; approving
+   it again needs `repeat` (its person looked), and each proposal's own key
+   lets PS-05 carry it out once even when only the answer was lost.
+   Undecided ones expire after `RUN_RETENTION_DAYS`. *(proposals: all;
    external: "a writing action becomes a proposal…", "PS-05 refuses a
    write…")*
 8. **An agent holds no credentials.** A run's delegation belongs to its
@@ -149,10 +157,19 @@ phase 2).
    trigger; a report never changes. The one exception is retention
    (`RUN_RETENTION_DAYS`): it blanks the content of old steps and proposals
    and removes reports nobody kept, and keeps who, when, tokens and cost. *(api: "a run is its events and its steps…", "retention
-   blanks…")*
+   blanks…"; proposals: "…lose every word, keeping the record")* PS-04 keeps no second copy: every call says
+   `keep_content: false`, and its text is gone there after an hour.
+   Every run also says whether it handles data about people — all but reading
+   public websites does — so that PS-04 passes over a model the admin did not
+   approve for that, also when the usual one is down. *(api: "says of every
+   call whether…")*
 11. **A missing or failing model fails the run with its reason, never a
    demo answer** — with PS-04 configured the demo model does not exist.
-   *(api: "a failing model fails the run with its reason…")*
+   A model that declines fails the run too, and a report cut off at the
+   model's limit is continued up to three times, then handed over marked as
+   incomplete — neither passes for a finished one.
+   *(api: "a failing model fails the run with its reason…", "fails, with the
+   reason, when the model declines…", "continues a report cut off…")*
    An agent names a **model** or a **class** (`tier`: small, medium, large —
    PS-04 `/api/tiers`), never both; a new agent gets the class “small”, which
    is the admin's order with the models on this server first
@@ -267,11 +284,12 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `admin` | local admin login |
 | `SESSION_SECRET` | dev default | session HMAC key — **required** in production |
 | `SESSION_TTL_HOURS` | `12` | session lifetime |
+| `SESSION_REVALIDATE_SECONDS` / `SESSION_REVALIDATE_GRACE_SECONDS` | `60` / `900` | with PS-01: how often a session is checked again there, and how long it outlives a PS-01 that does not answer |
 | `IDENTITY_URL` / `IDENTITY_ORG` | — | sign in through PS-01 Identity |
 | `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on |
 | `IDENTITY_PERMISSION` | — | legacy: one permission that admits as `manage` |
 | `AUDIT_URL` / `PLATFORM_SERVICE_TOKEN` | — | record changes on PS-07 Audit Log, with this module's own token |
-| `PEER_TOKEN` | — | the stack's module-to-module token: guards the shell summary, inbox and handoff |
+| `PEER_TOKEN` | — | what this module presents to other modules; who may ask it is `PEER_CALLERS` (server/peer-callers.ts) |
 | `SHELL_ORIGIN` | — | MOD-15/16 shells allowed to embed this module |
 | `AI_URL` | — | PS-04: the models the admin approved. Unset → demo model only |
 | `AI_TIMEOUT_SECONDS` | `180` | how long one model call through PS-04 may take (10–7200); above PS-04's `PROVIDER_TIMEOUT_SECONDS` — a local model on CPU cores needs minutes (provision sets 660 with `--local-model`) |
@@ -307,7 +325,8 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `POST /api/executions/:id/run` | view | run now (`{ trial: true }` for a trial) — 202, runs in the background |
 | `GET /api/runs` · `GET /api/runs/:id` · `POST /api/runs/:id/cancel` · `POST /api/runs/:id/resume` | view | your runs; one with steps and events; cancel (a paused one too); let a paused one go on |
 | `GET /api/proposals?status=&run_id=` · `GET /api/proposals/:id` | view | your proposals, newest first; one with its history |
-| `POST /api/proposals/:id/approve` | edit | `{arguments?}` — approve, corrected if need be, and carry out at once (yours only) |
+| `POST /api/proposals/:id/approve` | edit | `{arguments?, repeat?}` — approve, corrected if need be, and carry out at once (yours only) |
+| `POST /api/proposals/:id/confirm` | view | `unknown` only: its person checked, it was carried out (yours only) |
 | `POST /api/proposals/:id/reject` | view | `{reason?}` — say no (yours only) |
 | `GET /api/reports?q=&agent=&mine=` · `GET /api/reports/latest` · `GET /api/reports/:id` | view | search the archive; the newest; one with what changed since the previous |
 | `POST /api/reports/:id/share` · `/keep` | view | `private` \| `people` (+ `shared_with`) \| `all`; keep past retention (owner) |
@@ -414,6 +433,10 @@ PS-04 ist eine Fähigkeit ohne Personen und Oberfläche; PS-05 hält Verbindunge
 
 ## Out of scope
 
+- **A "written with AI" line in what a proposal sends** — a person reads,
+  changes and approves every mail, and it goes out as theirs. Who wants the line
+  puts it into the agent's goal, or into the text when approving
+  ([why](../../docs/AI-AGENTS-PLAN.md#datenschutz-und-transparenz)).
 - **No decisions about people at work.** Agents do not screen applicants,
   rate staff or propose dismissals — high-risk AI under the AI Act, refused
   at validation.
@@ -449,6 +472,10 @@ and the check before each run; PS-04 AI Platform for the approved models
 (`chat`); PS-05 Integration Hub for connectors (`connectors`); PS-03 Notifications for failed runs and new reports; PS-07 Audit Log
 for agents created, changed, published, withdrawn and reports shared or
 deleted.
+
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
 
 ## The shell contract — appearing on a dashboard
 

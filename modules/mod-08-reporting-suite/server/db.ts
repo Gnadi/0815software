@@ -1,4 +1,6 @@
 import Database from 'better-sqlite3';
+import { bringUp } from './schema.js';
+import { SCHEMA_VERSION } from './schema-version.js';
 
 /**
  * Open (or create) the module's OWN metadata database and ensure the
@@ -20,8 +22,15 @@ import Database from 'better-sqlite3';
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
+  bringUp(db, SCHEMA_VERSION, schema);
+  return db;
+}
 
+function schema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS reports (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -95,8 +104,7 @@ export function openDb(path: string): Database.Database {
       created_at TEXT    NOT NULL
     );
   `);
-
-  return db;
+  if (!columns('report_alerts').includes('last_value')) db.exec('ALTER TABLE report_alerts ADD COLUMN last_value REAL');
 }
 
 function CHARTS_TABLE(name: string): string {
@@ -131,24 +139,19 @@ function SCHEDULES_TABLE(name: string): string {
 /**
  * Rebuild a table created by an older build — recognised by its old CHECK —
  * under the current definition, keeping every row and id. Foreign keys are
- * off for the swap so `runs.schedule_id` and the charts keep pointing at the
+ * off meanwhile (server/schema.ts), so `runs.schedule_id` and the charts keep pointing at the
  * same ids; the check afterwards proves nothing was left dangling.
  */
 function rebuildIfOld(db: Database.Database, table: string, oldMarker: string, create: (name: string) => string, columns: string, ...after: string[]): void {
   const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as { sql: string } | undefined;
   if (!row || !row.sql.includes(oldMarker)) return;
-  db.pragma('foreign_keys = OFF');
-  try {
-    db.transaction(() => {
-      db.exec(create(`${table}_new`));
-      db.exec(`INSERT INTO ${table}_new (${columns}) SELECT ${columns} FROM ${table}`);
-      db.exec(`DROP TABLE ${table}`);
-      db.exec(`ALTER TABLE ${table}_new RENAME TO ${table}`);
-      for (const sql of after) db.exec(sql);
-      const dangling = db.pragma('foreign_key_check') as unknown[];
-      if (dangling.length > 0) throw new Error(`rebuilding ${table} left ${dangling.length} broken references`);
-    })();
-  } finally {
-    db.pragma('foreign_keys = ON');
-  }
+  db.transaction(() => {
+    db.exec(create(`${table}_new`));
+    db.exec(`INSERT INTO ${table}_new (${columns}) SELECT ${columns} FROM ${table}`);
+    db.exec(`DROP TABLE ${table}`);
+    db.exec(`ALTER TABLE ${table}_new RENAME TO ${table}`);
+    for (const sql of after) db.exec(sql);
+    const dangling = db.pragma('foreign_key_check') as unknown[];
+    if (dangling.length > 0) throw new Error(`rebuilding ${table} left ${dangling.length} broken references`);
+  })();
 }

@@ -1,17 +1,24 @@
 import { useEffect, useState } from 'react';
-import type { Cart, ShopProduct } from '../../shared/types';
+import { computeTotals } from '../../shared/money';
+import type { Cart, ShopProduct, ShopSettings } from '../../shared/types';
 import { ApiError, shop } from '../api';
-import { fmtEur } from '../format';
+import { fmtEur, shippingHint } from '../format';
 import { ProductMark } from './ProductMark';
+import { fmtRate } from '../../shared/vat';
 
 export function ProductView({
+  settings,
   id,
+  onName,
   cart,
   onCartChange,
   onBack,
   onGoToCart,
 }: {
+  settings: ShopSettings;
   id: number;
+  /** Its name, once known — for the title of the page. */
+  onName: (name: string) => void;
   cart: Cart;
   onCartChange: (cart: Cart) => void;
   onBack: () => void;
@@ -26,15 +33,18 @@ export function ProductView({
   useEffect(() => {
     shop
       .product(id)
-      .then(setProduct)
+      .then((found) => {
+        setProduct(found);
+        onName(found.name);
+      })
       .catch(() => setError('Product not found'));
-  }, [id]);
+  }, [id, onName]);
 
   if (!product) {
     return (
       <section>
         <button className="backlink mono" onClick={onBack}>← BACK TO CATALOGUE</button>
-        {error && <div className="resource__error mono">{error}</div>}
+        {error && <div className="resource__error mono" role="alert">{error}</div>}
       </section>
     );
   }
@@ -74,8 +84,12 @@ export function ProductView({
           <p className="product__desc">{product.description}</p>
           <div className="product__price mono">
             {fmtEur(product.unit_price_cents)}
-            <span className="product__vat"> incl. {product.vat_rate}% VAT</span>
+            <span className="product__vat">
+              {' '}incl. {fmtRate(product.vat_rate)}% VAT
+              {product.vat_rate > 0 && ` · ${fmtEur(computeTotals([{ ...product, quantity: 1 }]).net_cents)} net`}
+            </span>
           </div>
+          {shippingHint(settings) !== '' && <p className="product__shipping mono">{shippingHint(settings)}</p>}
           <div className="product__stock mono">
             {product.stock === 0
               ? 'OUT OF STOCK'
@@ -83,7 +97,7 @@ export function ProductView({
           </div>
           {product.stock > 0 && (
             <div className="product__buy">
-              <input
+              <input aria-label="Quantity"
                 className="field__input product__qty"
                 type="number"
                 min={1}
@@ -96,7 +110,7 @@ export function ProductView({
               </button>
             </div>
           )}
-          {error && <div className="resource__error mono">{error}</div>}
+          {error && <div className="resource__error mono" role="alert">{error}</div>}
           {added && !error && (
             <div className="product__added mono">
               ADDED.{' '}

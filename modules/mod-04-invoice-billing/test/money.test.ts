@@ -39,19 +39,24 @@ const line = (quantity: number, unit_price_cents: number) => ({ quantity, unit_p
 describe('decimal line rounding', () => {
   it('rounds half up on the stated quantity, for every quantity from 0.001 to 10 at sixteen prices', () => {
     let floatOff = 0;
+    // Collected, not asserted one by one: 160 000 expect() calls take seconds.
+    const wrong: string[] = [];
     for (let k = 1; k <= 10_000; k++) {
       const quantity = k / 1000;
       for (const price of PRICES) {
         const expected = exact(String(quantity), price);
-        expect(lineNetCents(line(quantity, price), 'decimal')).toBe(expected);
+        const got = lineNetCents(line(quantity, price), 'decimal');
+        if (got !== expected) wrong.push(`${quantity} × ${price}: ${got}, not ${expected}`);
         if (lineNetCents(line(quantity, price), 'float') !== expected) floatOff++;
       }
     }
+    expect(wrong).toEqual([]);
     // The defect it replaces, and why issued invoices keep their own rule.
     expect(floatOff).toBeGreaterThan(0);
     expect(lineNetCents(line(0.29, 50), 'float')).toBe(14);
     expect(lineNetCents(line(0.29, 50), 'decimal')).toBe(15);
-  });
+    // 160 000 sums outlast the default 5 s on a loaded machine.
+  }, 60_000);
 
   it('stays exact at the limits the API allows', () => {
     expect(lineNetCents(line(1_000_000, 100_000_000), 'decimal')).toBe(100_000_000_000_000);

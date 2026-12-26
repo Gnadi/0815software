@@ -392,10 +392,16 @@ function partyName(party: XmlElement, ns: string): string | null {
   return blank(textOf(at(party, ns, 'Nm'))) ?? blank(textOf(at(party, ns, 'Pty', 'Nm')));
 }
 
-/** `BookgDt`/`ValDt`/`Dt` are all a `Dt`-or-`DtTm` choice. */
+/**
+ * `BookgDt`/`ValDt`/`Dt` are all a `Dt`-or-`DtTm` choice. Always a plain date:
+ * the one the bank wrote, in its own time zone. Every consumer compares and
+ * stores these as dates, and `2026-12-31T00:00:00+01:00` is a day earlier in UTC.
+ */
 function dateOf(node: XmlElement | null, ns: string): string | null {
   if (node === null) return null;
-  return blank(textOf(at(node, ns, 'Dt'))) ?? blank(textOf(at(node, ns, 'DtTm')));
+  const date = blank(textOf(at(node, ns, 'Dt'))) ?? blank(textOf(at(node, ns, 'DtTm')));
+  // xs:date may carry a zone as well (2026-12-31+01:00).
+  return date === null ? null : (/^\d{4}-\d{2}-\d{2}/.exec(date)?.[0] ?? date);
 }
 
 /** The ISO domain code as `Domn/Fmly/SubFmly`. */

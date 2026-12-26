@@ -5,6 +5,7 @@ import { eurosToCents, fmtDate, fmtEur } from '../format';
 import { ProgramStatusBadge } from './Badges';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 import { Can } from '../access';
+import { Draft } from '../unsaved';
 
 interface Props {
   config: AppConfig;
@@ -102,57 +103,59 @@ export function ProgramsView({ config, onOpen, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {showForm && (
-        <form className="form" onSubmit={(e) => void create(e)}>
-          <div className="form__grid">
+        <Draft>
+          <form className="form" onSubmit={(e) => void create(e)}>
+            <div className="form__grid">
+              <label className="field">
+                <span className="field__label mono">NAME</span>
+                <input className="field__input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+              </label>
+              <label className="field">
+                <span className="field__label mono">FUNDING BODY</span>
+                <input className="field__input" value={form.funding_body} onChange={(e) => setForm({ ...form, funding_body: e.target.value })} required />
+              </label>
+              <label className="field">
+                <span className="field__label mono">CATEGORY</span>
+                <select className="field__input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                  {config.categories.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field__label mono">FUNDING RATE %</span>
+                <input className="field__input" type="number" min={0} max={100} value={form.funding_rate} onChange={(e) => setForm({ ...form, funding_rate: e.target.value })} />
+              </label>
+              <label className="field">
+                <span className="field__label mono">MAX GRANT (EUR)</span>
+                <input className="field__input" value={form.max_grant} onChange={(e) => setForm({ ...form, max_grant: e.target.value })} placeholder="50000.00" required />
+              </label>
+              <label className="field">
+                <span className="field__label mono">DEADLINE (BLANK = ROLLING)</span>
+                <input className="field__input" type="date" value={form.application_deadline} onChange={(e) => setForm({ ...form, application_deadline: e.target.value })} />
+              </label>
+            </div>
             <label className="field">
-              <span className="field__label mono">NAME</span>
-              <input className="field__input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+              <span className="field__label mono">DESCRIPTION</span>
+              <textarea className="field__input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
             </label>
-            <label className="field">
-              <span className="field__label mono">FUNDING BODY</span>
-              <input className="field__input" value={form.funding_body} onChange={(e) => setForm({ ...form, funding_body: e.target.value })} required />
-            </label>
-            <label className="field">
-              <span className="field__label mono">CATEGORY</span>
-              <select className="field__input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-                {config.categories.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              <span className="field__label mono">FUNDING RATE %</span>
-              <input className="field__input" type="number" min={0} max={100} value={form.funding_rate} onChange={(e) => setForm({ ...form, funding_rate: e.target.value })} />
-            </label>
-            <label className="field">
-              <span className="field__label mono">MAX GRANT (EUR)</span>
-              <input className="field__input" value={form.max_grant} onChange={(e) => setForm({ ...form, max_grant: e.target.value })} placeholder="50000.00" required />
-            </label>
-            <label className="field">
-              <span className="field__label mono">DEADLINE (BLANK = ROLLING)</span>
-              <input className="field__input" type="date" value={form.application_deadline} onChange={(e) => setForm({ ...form, application_deadline: e.target.value })} />
-            </label>
-          </div>
-          <label className="field">
-            <span className="field__label mono">DESCRIPTION</span>
-            <textarea className="field__input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-          </label>
-          <div className="form__actions">
-            <button className="btn btn--primary" type="submit" disabled={busy}>
-              {busy ? 'SAVING…' : 'CREATE PROGRAM →'}
-            </button>
-          </div>
-        </form>
+            <div className="form__actions">
+              <button className="btn btn--primary" type="submit" disabled={busy}>
+                {busy ? 'SAVING…' : 'CREATE PROGRAM →'}
+              </button>
+            </div>
+          </form>
+        </Draft>
       )}
 
       <div className="toolbar">
-        <input className="field__input toolbar__search" placeholder="Search name or funding body…" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <select className="field__input toolbar__filter" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <input aria-label="Search name or funding body" className="field__input toolbar__search" placeholder="Search name or funding body…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select aria-label="Status" className="field__input toolbar__filter" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">ALL STATUS</option>
           {config.program_statuses.map((s) => (
             <option key={s} value={s}>
@@ -160,7 +163,7 @@ export function ProgramsView({ config, onOpen, onAuthLost }: Props) {
             </option>
           ))}
         </select>
-        <select className="field__input toolbar__filter" value={category} onChange={(e) => setCategory(e.target.value)}>
+        <select aria-label="Category" className="field__input toolbar__filter" value={category} onChange={(e) => setCategory(e.target.value)}>
           <option value="">ALL CATEGORIES</option>
           {config.categories.map((c) => (
             <option key={c.value} value={c.value}>

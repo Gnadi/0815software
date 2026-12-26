@@ -4,6 +4,7 @@ import type { Express } from 'express';
 import Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { withTheFile } from './with-the-file.js';
 import { pruneForRetention, verifyChain } from '../server/audit.js';
 import type { AuthConfig } from '../server/auth.js';
 import { serviceCaller } from '../server/callers.js';
@@ -39,6 +40,22 @@ beforeEach(() => {
 });
 
 describe('retention with chain integrity', () => {
+  it('keeps fresh events when one was stamped by a clock that was years behind', async () => {
+    await record('a');
+    clock += 10 * DAY;
+    await record('b');
+    // The server rebooted without a network: 2020 until NTP answered.
+    const right = clock;
+    clock = Date.parse('2020-01-01T00:00:00Z');
+    await record('stamped 2020');
+    clock = right + DAY;
+    await record('c');
+    expect(pruneForRetention(db, 365, clock)).toMatchObject({ pruned: 0 });
+    expect(pruneForRetention(db, 5, clock)).toMatchObject({ pruned: 1 });
+    expect(verifyChain(db, { full: true }).valid).toBe(true);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action IN ('b', 'c')").get()).toEqual({ n: 2 });
+  });
+
   it('prunes old events, advances the anchor, and still verifies', async () => {
     // Three events, ten days apart: a@day0, b@day10, c@day20.
     await record('a');
@@ -147,11 +164,11 @@ describe('retention with chain integrity', () => {
           status: 200,
           json: async () =>
             tok === 'psk_machine'
-              ? { valid: true, permissions: ['platform:admin'] }
-              : { valid: true, claims: { userId: 7, orgId: 1, tokenVersion: 0 }, permissions: ['platform:admin'] },
+              ? { valid: true, org_slug: 'acme', permissions: ['platform:admin'] }
+              : { valid: true, org_slug: 'acme', claims: { userId: 7, orgId: 1, tokenVersion: 0 }, permissions: ['platform:admin'] },
         };
       };
-      app = createApp({ db, auth: { ...auth, identityUrl: 'http://identity.test' }, now: () => clock, retentionDays: 1, identityFetch });
+      app = createApp({ db, auth: { ...auth, identityUrl: 'http://identity.test', identityOrg: 'acme' }, now: () => clock, retentionDays: 1, identityFetch });
       expect((await request(app).post('/api/rotate').set(as('ps01-person')).send({})).body.pruned).toBe(1);
       expect(pruneEvent().actor).toBe('ps-01:user:7');
 
@@ -177,7 +194,7 @@ describe('retention with chain integrity', () => {
 
     // Tamper with a surviving event.
     const survivor = db.prepare('SELECT id FROM audit_events ORDER BY id DESC LIMIT 1').get() as { id: number };
-    db.prepare("UPDATE audit_events SET action = 'tampered' WHERE id = ?").run(survivor.id);
+    withTheFile(db).prepare("UPDATE audit_events SET action = 'tampered' WHERE id = ?").run(survivor.id);
     expect(verifyChain(db).valid).toBe(false);
   });
 });

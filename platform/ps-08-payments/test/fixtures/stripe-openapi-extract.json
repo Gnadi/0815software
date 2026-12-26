@@ -1,0 +1,181 @@
+{
+ "_source": "github.com/stripe/openapi openapi/spec3.json, version 2026-09-30.endive — an extract: the request fields the adapter may use, the enums and event names it reads",
+ "version": "2026-09-30.endive",
+ "requests": {
+  "/v1/checkout/sessions": {
+   "fields": {
+    "mode": {
+     "enum": [
+      "payment",
+      "setup",
+      "subscription"
+     ]
+    },
+    "success_url": "string",
+    "cancel_url": "string",
+    "client_reference_id": "string",
+    "metadata": {
+     "map": "string"
+    },
+    "adaptive_pricing": {
+     "fields": {
+      "enabled": "boolean"
+     }
+    },
+    "customer_email": "string",
+    "expires_at": "integer",
+    "locale": "string",
+    "line_items": {
+     "list": {
+      "fields": {
+       "price_data": {
+        "fields": {
+         "currency": "string",
+         "product": "string",
+         "product_data": {
+          "fields": {
+           "description": "string",
+           "images": {
+            "list": "string"
+           },
+           "metadata": {
+            "map": "string"
+           },
+           "name": "string",
+           "tax_code": "string",
+           "tax_details": {
+            "fields": {
+             "performance_location": "string",
+             "tax_code": "string"
+            }
+           },
+           "unit_label": "string"
+          },
+          "required": [
+           "name"
+          ]
+         },
+         "recurring": {
+          "fields": {
+           "interval": {
+            "enum": [
+             "day",
+             "month",
+             "week",
+             "year"
+            ]
+           },
+           "interval_count": "integer"
+          },
+          "required": [
+           "interval"
+          ]
+         },
+         "tax_behavior": {
+          "enum": [
+           "exclusive",
+           "inclusive",
+           "unspecified"
+          ]
+         },
+         "unit_amount": "integer",
+         "unit_amount_decimal": "string"
+        },
+        "required": [
+         "currency"
+        ]
+       },
+       "quantity": "integer",
+       "price": "string",
+       "tax_rates": {
+        "list": "string"
+       },
+       "metadata": {
+        "map": "string"
+       }
+      }
+     }
+    },
+    "payment_intent_data": {
+     "fields": {
+      "metadata": {
+       "map": "string"
+      },
+      "description": "string",
+      "receipt_email": "string",
+      "capture_method": {
+       "enum": [
+        "automatic",
+        "automatic_async",
+        "manual"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "/v1/refunds": {
+   "fields": {
+    "amount": "integer",
+    "charge": "string",
+    "currency": "string",
+    "customer": "string",
+    "expand": {
+     "list": "string"
+    },
+    "instructions_email": "string",
+    "metadata": {
+     "map": "string"
+    },
+    "origin": {
+     "enum": [
+      "customer_balance"
+     ]
+    },
+    "payment_intent": "string",
+    "reason": {
+     "enum": [
+      "duplicate",
+      "fraudulent",
+      "requested_by_customer"
+     ]
+    },
+    "refund_application_fee": "boolean",
+    "reverse_transfer": "boolean"
+   }
+  }
+ },
+ "enums": {
+  "session_status": [
+   "complete",
+   "expired",
+   "open"
+  ],
+  "session_payment_status": [
+   "no_payment_required",
+   "paid",
+   "unpaid"
+  ],
+  "payment_intent_status": [
+   "canceled",
+   "processing",
+   "requires_action",
+   "requires_capture",
+   "requires_confirmation",
+   "requires_payment_method",
+   "succeeded"
+  ]
+ },
+ "events": [
+  "charge.refund.updated",
+  "charge.refunded",
+  "checkout.session.async_payment_failed",
+  "checkout.session.async_payment_succeeded",
+  "checkout.session.completed",
+  "checkout.session.expired",
+  "payment_intent.succeeded",
+  "refund.created",
+  "refund.failed",
+  "refund.updated"
+ ]
+}

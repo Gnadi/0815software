@@ -3,7 +3,9 @@ import type Database from 'better-sqlite3';
 import { admitService, checkCredentials, clearedCookie, createToken, SERVICE_HEADER, sessionCookie, type AuthConfig, type SeamFetch } from './auth.js';
 import { DomainError, fail, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { MIGRATIONS } from './db.js';
+import { exportSubject } from './export.js';
 import { pendingCount } from './migrations.js';
 import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
 import { Sessions } from './sessions.js';
@@ -121,6 +123,17 @@ export function createApp(opts: AppOptions): express.Express {
     if (typeof raw !== 'string' || !/^[^\s@]+@[^\s@]+$/.test(raw)) fail(422, 'Validation failed', [{ field: 'person', message: 'is the e-mail of the run’s person' }]);
     return raw as string;
   };
+
+  /**
+   * Subject access / portability: everything this service holds about one
+   * person (server/export.ts). A caller granted `export` — the operator's own
+   * token (deploy/export-subject.mjs).
+   */
+  app.get('/api/export', machine('export'), (req, res) => {
+    const subject = typeof req.query.subject === 'string' ? req.query.subject.trim() : '';
+    if (!subject) fail(422, 'subject query parameter is required');
+    res.json(exportSubject(db, subject, new Date(now()).toISOString()));
+  });
 
   // ── The agent's side ─────────────────────────────────────────────────
   app.post('/api/sessions', machine('sessions'), async (req, res) => {
@@ -266,6 +279,11 @@ export function createApp(opts: AppOptions): express.Express {
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

@@ -218,9 +218,11 @@ export function createAgent(db: Database.Database, def: AgentDefinition, actor: 
 }
 
 /**
- * A change is a new version. The owner's own execution moves to it at once —
- * they made the change; everyone else's stays where it is and sees "a newer
- * version is available", so an edit never slips into someone else's runs.
+ * A change is a new version. The execution of whoever made it moves to it at
+ * once if they own the agent; every other stays where it is and sees "a newer
+ * version is available", so an edit never slips into someone else's runs. That
+ * goes for the owner too when an admin made the change: it would run with the
+ * owner's rights, mailbox and sign-ins, on instructions they never read.
  */
 export function updateAgent(db: Database.Database, id: number, def: AgentDefinition, actor: string, level: AccessLevel): Agent {
   const agent = getAgent(db, id, actor, level);
@@ -230,7 +232,7 @@ export function updateAgent(db: Database.Database, id: number, def: AgentDefinit
     const at = nowIso();
     db.prepare('UPDATE agents SET definition = ?, version = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(def), version, at, id);
     db.prepare('INSERT INTO agent_versions (agent_id, version, definition, created_at, created_by) VALUES (?, ?, ?, ?, ?)').run(id, version, JSON.stringify(def), at, actor);
-    db.prepare('UPDATE executions SET version = ? WHERE agent_id = ? AND person = ?').run(version, id, agent.owner);
+    if (actor === agent.owner) db.prepare('UPDATE executions SET version = ? WHERE agent_id = ? AND person = ?').run(version, id, actor);
     event(db, id, 'changed', actor, { version });
     return agentRow(db, id);
   })();
@@ -242,8 +244,10 @@ export function setVisibility(db: Database.Database, id: number, visibility: Vis
   // admin's tool is withdrawing, below.
   if (agent.owner !== actor) throw new DomainError(403, 'Only the owner publishes an agent');
   if (agent.withdrawn && visibility === 'published') throw new DomainError(409, 'This agent was withdrawn from the catalogue by an admin');
-  db.prepare('UPDATE agents SET visibility = ?, updated_at = ? WHERE id = ?').run(visibility, nowIso(), id);
-  event(db, id, visibility === 'published' ? 'published' : 'unpublished', actor);
+  db.transaction(() => {
+    db.prepare('UPDATE agents SET visibility = ?, updated_at = ? WHERE id = ?').run(visibility, nowIso(), id);
+    event(db, id, visibility === 'published' ? 'published' : 'unpublished', actor);
+  })();
   return agentRow(db, id);
 }
 
@@ -253,8 +257,10 @@ export function withdrawAgent(db: Database.Database, id: number, actor: string, 
   if (agent.visibility !== 'published') throw new DomainError(409, 'Only a published agent can be withdrawn');
   if (agent.withdrawn) return agent;
   const at = nowIso();
-  db.prepare('UPDATE agents SET withdrawn_at = ?, withdrawn_by = ?, updated_at = ? WHERE id = ?').run(at, actor, at, id);
-  event(db, id, 'withdrawn', actor, { reason });
+  db.transaction(() => {
+    db.prepare('UPDATE agents SET withdrawn_at = ?, withdrawn_by = ?, updated_at = ? WHERE id = ?').run(at, actor, at, id);
+    event(db, id, 'withdrawn', actor, { reason });
+  })();
   return agentRow(db, id);
 }
 

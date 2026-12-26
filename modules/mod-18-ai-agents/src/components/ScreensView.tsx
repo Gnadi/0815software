@@ -25,6 +25,8 @@ const EVENT: Record<string, string> = {
   needs_person: 'Wartet auf Sie',
   confirm_asked: 'Fragt nach Ihrem Ja',
   confirmed: 'Ja gesagt',
+  not_sent: 'Nicht gesendet, die Seite hatte sich geändert',
+  signed_in: 'Anmeldung',
   declined: 'Nein gesagt',
   taken_over: 'Übernommen',
   given_back: 'Zurückgegeben',
@@ -58,7 +60,7 @@ export function ScreensView({ open, onAuthLost }: { open: (id: number) => void; 
       <p className="field__hint">
         Wo ein Agent im Browser arbeitet, sehen nur Sie zu. Anmelden, Codes und Captchas erledigen Sie selbst; senden, herunterladen und bezahlen tut er erst nach Ihrem Ja.
       </p>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {data && !data.available && <div className="notice">Kein Browser-Dienst eingerichtet (BROWSER_URL fehlt).</div>}
       <div className="table-wrap">
         <table className="table">
@@ -80,7 +82,7 @@ export function ScreensView({ open, onAuthLost }: { open: (id: number) => void; 
             )}
             {data?.screens.map((s) => (
               <tr key={s.id} onClick={() => open(s.id)} className="is-clickable">
-                <td className="table__id mono">{s.id}</td>
+                <td className="table__id mono"><button type="button" className="linklike">#{s.id}</button></td>
                 <td className="mono">{s.run_id ? `#${s.run_id}` : '—'}</td>
                 <td>
                   <Badge state={s.state} />
@@ -162,7 +164,7 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
           </button>
         )}
       </Head>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {screen && (
         <>
           <div className="stat-row">
@@ -187,6 +189,21 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
               <p>
                 Der Agent möchte: <strong>{w.what}</strong>
               </p>
+              {w.sending?.to && (
+                <p>
+                  Geht an: <span className="mono screen__address">{w.sending.to}</span>
+                </p>
+              )}
+              {w.sending && w.sending.fields.length > 0 && (
+                <dl className="screen__sending">
+                  {w.sending.fields.map((f, i) => (
+                    <div key={i}>
+                      <dt>{f.name}</dt>
+                      <dd>{f.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
               <div className="form__actions">
                 <button className="btn btn--primary" onClick={() => void guard(() => api.confirmScreen(id, true))}>
                   Ja, ausführen
@@ -251,6 +268,20 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
               <div className="field__hint">{closed ? 'Der Browser ist geschlossen.' : 'Bild wird geladen…'}</div>
             )}
           </div>
+          {mine &&
+            screen.sign_in_pages
+              ?.filter((p) => !p.allowed)
+              .map((p) => (
+                <div className="notice" key={p.host}>
+                  <p>
+                    <strong className="mono">{p.host}</strong> verlangt eine Anmeldung und steht nicht auf der Liste der Anmelde-Websites. Tippen ist hier gesperrt: Eine nachgemachte Seite kann Ihr Passwort abgreifen. Prüfen Sie die Adresse oben genau. Ob Sie sie
+                    selbst bestätigen dürfen, hat der Admin festgelegt.
+                  </p>
+                  <button className="btn btn--ghost" onClick={() => void guard(() => api.takeOver(id, true))}>
+                    Die Adresse ist die echte
+                  </button>
+                </div>
+              ))}
           {mine && <p className="field__hint">Sie bedienen den Browser: Klicken und Tippen gehen direkt an die Seite. Der Agent sieht nichts, bis Sie zurückgeben.</p>}
 
           {!closed && (

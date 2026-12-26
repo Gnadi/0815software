@@ -24,6 +24,10 @@ export class McpError extends Error {
     readonly status: number,
     /** The server's `WWW-Authenticate`, when it wants a token. */
     readonly authenticate: string | null = null,
+    /** The OAuth error code a token endpoint answered with. */
+    readonly code: string | null = null,
+    /** It answered 2xx, but nothing that says how the request ended. */
+    readonly unreadable = false,
   ) {
     super(message);
   }
@@ -128,7 +132,7 @@ export async function request(fetch: FetchLike, session: McpSession, method: str
   if (answer.status < 200 || answer.status >= 300) throw new McpError(`The server answered ${answer.status}`, answer.status);
   if (answer.sessionId) session.sessionId = answer.sessionId;
   const message = messageFrom(answer.text, answer.type, id);
-  if (!message) throw new McpError('The server did not answer in JSON-RPC', answer.status);
+  if (!message) throw new McpError('The server did not answer in JSON-RPC', answer.status, null, null, true);
   if (message.error) throw new McpError(`The server: ${message.error.message}`, answer.status);
   return (message.result ?? {}) as Record<string, unknown>;
 }
@@ -280,7 +284,7 @@ export async function tokenRequest(fetch: FetchLike, tokenEndpoint: string, para
   }
   if (!res.ok || typeof body.access_token !== 'string') {
     const reason = typeof body.error_description === 'string' ? body.error_description : typeof body.error === 'string' ? body.error : `answered ${res.status}`;
-    throw new McpError(`The sign-in server refused: ${reason}`, res.status);
+    throw new McpError(`The sign-in server refused: ${reason}`, res.status, null, typeof body.error === 'string' ? body.error : null);
   }
   return {
     access_token: body.access_token,

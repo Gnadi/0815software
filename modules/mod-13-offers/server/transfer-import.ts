@@ -1,19 +1,10 @@
 import type Database from 'better-sqlite3';
 import { addDays, createDraft, DomainError, getCustomer, nowIso, todayIso } from './offers.js';
+import { isAnotherCompany } from './party-links.js';
 import { validateTransfer, type DocumentTransfer, type TransferLine } from '../shared/transfer.js';
+import { VAT_RATES } from '../shared/vat.js';
 
 export const MODULE_ID = 'mod-13-offers';
-
-/**
- * The VAT rate a line gets when the source expressed no opinion.
- *
- * This is the rate this module's own editor puts on a new line
- * (`src/components/OfferEditor.tsx`, `EMPTY_LINE`), and using the same one is
- * the point: an imported draft starts where a hand-typed one starts, so
- * whoever finishes it is looking at the module's normal default rather than at
- * something a CRM chose. It is a DRAFT — nobody sends it without reading it.
- */
-const DEFAULT_VAT_RATE = 20;
 
 /** How long an imported quote is valid, unless someone changes it. */
 const DEFAULT_VALID_DAYS = 30;
@@ -26,6 +17,12 @@ export interface ImportContext {
   today?: string;
   /** The person importing (rule 4) — named on the draft's "created" event. */
   actor: string;
+  /**
+   * The VAT rate a line gets when the source expressed no opinion: the standard
+   * rate of the seller's country, which is also what this module's own editor
+   * puts on a new line. It is a DRAFT — nobody sends it without reading it.
+   */
+  defaultVatRate: number;
 }
 
 export interface ImportResult {
@@ -54,7 +51,7 @@ interface CustomerRow {
  * alternative, an import that silently quoted everything at 0 %, is the one
  * mistake here that reaches a customer as a wrong number.
  */
-function toOfferLine(line: TransferLine): {
+function toOfferLine(line: TransferLine, defaultVatRate: number): {
   description: string;
   quantity: number;
   unitPriceCents: number;
@@ -65,7 +62,7 @@ function toOfferLine(line: TransferLine): {
     description: line.description,
     quantity: line.quantity,
     unitPriceCents: line.unit_price_cents,
-    vatRate: line.vat_rate > 0 ? line.vat_rate : DEFAULT_VAT_RATE,
+    vatRate: line.vat_rate > 0 ? line.vat_rate : defaultVatRate,
     discountPercent: line.discount_percent,
   };
 }
@@ -88,18 +85,33 @@ export function resolveLocalCustomer(
     db.prepare(`SELECT * FROM customers WHERE ${sql}`).get(...params) as CustomerRow | undefined;
 
   let existing: CustomerRow | undefined;
-  if (partyId !== null) existing = find('party_id = ?', partyId);
-  if (!existing && party.vat_id) {
-    existing = find('vat_id IS NOT NULL AND vat_id <> \'\' AND UPPER(REPLACE(vat_id, \' \', \'\')) = ?',
-      party.vat_id.replace(/\s+/g, '').toUpperCase());
+  const vat = (value: string | null) => (value ?? '').replace(/\s+/g, '').toUpperCase();
+  const vatId = vat(party.vat_id);
+  if (partyId !== null) {
+    // Several rows can carry one party, and one of them wrongly: a row with
+    // another name and another VAT id is another company (party-links.ts).
+    existing = (db.prepare('SELECT * FROM customers WHERE party_id = ? ORDER BY id').all(partyId) as CustomerRow[]).find(
+      (row) => !isAnotherCompany(row, party),
+    );
   }
-  if (!existing && party.email) existing = find('LOWER(email) = ?', party.email.toLowerCase());
-  if (!existing) existing = find('name = ?', party.name);
+  if (!existing && vatId !== '') {
+    existing = find("vat_id IS NOT NULL AND vat_id <> '' AND UPPER(REPLACE(vat_id, ' ', '')) = ?", vatId);
+  }
+  // An email or a name is a hint, not an identity: two companies share a
+  // bookkeeper's address. A row that is known to be another company — another
+  // party, another VAT id — would put this document in the wrong hands.
+  const another = (row: CustomerRow) =>
+    (partyId !== null && row.party_id !== null && row.party_id !== partyId) || (vatId !== '' && vat(row.vat_id) !== '' && vat(row.vat_id) !== vatId);
+  const hint = (sql: string, value: string): CustomerRow | undefined =>
+    (db.prepare(`SELECT * FROM customers WHERE ${sql} ORDER BY id`).all(value) as CustomerRow[]).find((row) => !another(row));
+  if (!existing && party.email) existing = hint('LOWER(email) = ?', party.email.toLowerCase());
+  if (!existing) existing = hint('name = ?', party.name);
 
   const address = party.address_lines.length > 0 ? party.address_lines.join('\n') : null;
 
   if (existing) {
     // Enrich, never clobber — the same rule PS-11 applies (see its README).
+    // Except the party: PS-11 decides who a company is.
     // It matters more in this direction than in MOD-04's: a CRM knows a
     // contact and an email and nothing about VAT ids or invoicing addresses,
     // so an import from one must not blank the fields it has no answer for.
@@ -109,7 +121,7 @@ export function resolveLocalCustomer(
          email          = COALESCE(NULLIF(email, ''), ?),
          vat_id         = COALESCE(NULLIF(vat_id, ''), ?),
          address        = COALESCE(NULLIF(address, ''), ?),
-         party_id       = COALESCE(party_id, ?)
+         party_id       = COALESCE(?, party_id)
        WHERE id = ?`,
     ).run(party.contact_person, party.email, party.vat_id, address, partyId, existing.id);
     return existing.id;
@@ -157,6 +169,13 @@ export function importTransfer(
   }
   const transfer = value as DocumentTransfer;
 
+  // The contract carries any percentage; a line here takes only the rates that
+  // exist in Austria and Germany. Said as a refusal, not as a failed CHECK.
+  const unknownRates = transfer.lines.flatMap((l, i) =>
+    (VAT_RATES as readonly number[]).includes(l.vat_rate) ? [] : [{ field: `lines[${i}].vat_rate`, message: `${l.vat_rate} % is not one of: ${VAT_RATES.join(', ')}` }],
+  );
+  if (unknownRates.length > 0) throw new DomainError(422, 'The transferred document has a VAT rate this module cannot take', unknownRates);
+
   if (transfer.origin.kind !== 'deal') {
     throw new DomainError(
       422,
@@ -194,7 +213,7 @@ export function importTransfer(
       validUntil: addDays(today, DEFAULT_VALID_DAYS),
       intro: transfer.note,
       terms: null,
-      lines: transfer.lines.map(toOfferLine),
+      lines: transfer.lines.map((line) => toOfferLine(line, ctx.defaultVatRate)),
       createdAt: ctx.createdAt,
     }, ctx.actor);
     db.prepare('UPDATE offers SET origin_reference = ? WHERE id = ?').run(reference, offerId);

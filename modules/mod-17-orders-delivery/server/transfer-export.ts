@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { TRANSFER_VERSION, transferLineNet, transferTotals, type DocumentTransfer, type TransferLine } from '../shared/transfer.js';
-import { customerIdentity, deliveryNoteByNumber, orderDetail } from './orders.js';
+import { DomainError, customerIdentity, deliveryNoteByNumber, offerOf, orderDetail } from './orders.js';
 
 export const MODULE_ID = 'mod-17-orders-delivery';
 
@@ -17,6 +17,7 @@ export const MODULE_ID = 'mod-17-orders-delivery';
  */
 export function deliveryTransfer(db: Database.Database, number: string): DocumentTransfer {
   const note = deliveryNoteByNumber(db, number);
+  if (note.cancelled_at !== null) throw new DomainError(409, `${note.number} is cancelled — there is nothing to bill on it`);
   const order = orderDetail(db, note.order_id);
   const identity = customerIdentity(db, note.order_id);
   const lines: TransferLine[] = note.lines.map((delivered) => {
@@ -39,6 +40,8 @@ export function deliveryTransfer(db: Database.Database, number: string): Documen
       reference: note.number,
       issued_at: note.delivered_on,
       accepted_at: identity.accepted_at ?? order.order_date,
+      // So the billing module sees it when the offer was already billed as a whole.
+      offer: offerOf(db, note.order_id),
     },
     currency: 'EUR',
     customer: {

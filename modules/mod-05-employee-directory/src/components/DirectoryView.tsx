@@ -86,16 +86,16 @@ export function DirectoryView({ onOpen, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search name, email, or title"
           className="field__input toolbar__search"
           placeholder="Search name, email, or title…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select className="field__input toolbar__filter" value={department} onChange={(e) => setDepartment(e.target.value)}>
+        <select aria-label="Department" className="field__input toolbar__filter" value={department} onChange={(e) => setDepartment(e.target.value)}>
           <option value="">ALL DEPTS</option>
           {departments.map((d) => (
             <option key={d.id} value={d.id}>
@@ -103,7 +103,7 @@ export function DirectoryView({ onOpen, onAuthLost }: Props) {
             </option>
           ))}
         </select>
-        <select className="field__input toolbar__filter" value={location} onChange={(e) => setLocation(e.target.value)}>
+        <select aria-label="Location" className="field__input toolbar__filter" value={location} onChange={(e) => setLocation(e.target.value)}>
           <option value="">ALL LOCATIONS</option>
           {locations.map((l) => (
             <option key={l} value={l}>
@@ -111,7 +111,7 @@ export function DirectoryView({ onOpen, onAuthLost }: Props) {
             </option>
           ))}
         </select>
-        <select className="field__input toolbar__filter" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <select aria-label="Status" className="field__input toolbar__filter" value={status} onChange={(e) => setStatus(e.target.value)}>
           {STATUS_FILTERS.map((f) => (
             <option key={f.value} value={f.value}>
               {f.label}
@@ -147,12 +147,16 @@ export function DirectoryView({ onOpen, onAuthLost }: Props) {
                 <td>
                   <span className="badge badge--dept mono">{emp.department_code}</span>
                 </td>
-                <td>{emp.manager_name ?? '—'}</td>
+                <td>
+                  {emp.manager_name ?? '—'}
+                  {emp.status === 'active' && emp.manager_status === 'offboarded' && <span className="table__id mono"> · LEFT</span>}
+                </td>
                 <td>{emp.location ?? '—'}</td>
                 <td className="mono table__id">{fmtDate(emp.start_date)}</td>
                 <td className="mono table__id">{emp.direct_reports > 0 ? emp.direct_reports : '—'}</td>
                 <td>
                   <span className={`badge badge--${emp.status} mono`}>{emp.status.toUpperCase()}</span>
+                  {emp.status === 'active' && emp.last_day && <span className="table__until mono">until <span>{fmtDate(emp.last_day)}</span></span>}
                 </td>
               </tr>
             ))}

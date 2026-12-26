@@ -5,20 +5,25 @@
  * secret is ever a default or reused, the mod-08 source-database rules, and
  * the refusal to clobber — is tested directly.
  */
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildContextFor,
+  carryOver,
   envPrefix,
+  flagsOf,
   generateSecrets,
   newSecret,
   parseArgs,
   PLACEHOLDER,
   planStack,
   renderAll,
+  RETENTION_SETTINGS,
   renderCaddyfile,
   renderCompose,
   renderEnv,
@@ -33,6 +38,8 @@ import { services as registryServices } from '../../modules/registry.mjs';
 const KNOWN_DEFAULTS = [
   'dev-secret-change-me',
   'change-me',
+  'CHANGE-ME',
+  'FILL-ME-IN',
   'admin',
   'agent',
   'dev-service-token',
@@ -109,6 +116,8 @@ describe('service resolution', () => {
       'ps-01-identity',
       'ps-03-notification-hub',
       'ps-04-ai-platform',
+      // …and may collect supplier invoices from a mailbox.
+      'ps-05-integration-hub',
       'ps-06-file-storage',
       'ps-07-audit-log',
       'ps-08-payments',
@@ -202,8 +211,8 @@ describe('ticker inclusion', () => {
   it('runs a ticker when the stack contains a tick-driven service', () => {
     const plan = planStack(twoModules());
     expect(plan.needsTicker).toBe(true);
-    // PS-03, PS-08 and PS-12 tick; PS-01/06/07/10/11 do not.
-    expect(plan.tickTargets.map((s: any) => s.n)).toEqual(['PS-03', 'PS-08', 'PS-12']);
+    // PS-03, PS-05, PS-08 and PS-12 tick; PS-01/06/07/10/11 do not.
+    expect(plan.tickTargets.map((s: any) => s.n)).toEqual(['PS-03', 'PS-05', 'PS-08', 'PS-12']);
     expect(renderCompose(plan, '..')).toContain('ticker:');
   });
 
@@ -212,6 +221,28 @@ describe('ticker inclusion', () => {
     expect(plan.needsTicker).toBe(false);
     expect(plan.tickTargets).toEqual([]);
     expect(renderCompose(plan, '..')).not.toContain('ticker:');
+  });
+
+  it('one service that never answers does not stop the others’ clocks', async () => {
+    const compose = renderCompose(planStack(twoModules()), '..');
+    const ticker = compose.slice(compose.indexOf('\n  ticker:'));
+    const script = (JSON.parse(/command:\n\s+- (".*")\n/.exec(ticker)![1]!) as string).replaceAll('$$', '$');
+    const dir = mkdtempSync(join(tmpdir(), 'ticker-'));
+    try {
+      // PS-03 takes the connection and never answers.
+      writeFileSync(join(dir, 'curl'), `#!/bin/sh\necho "$*" >> ${dir}/calls\ncase "$*" in *ps03*) exec sleep 20;; esac\n`, { mode: 0o755 });
+      const child = spawn('sh', ['-c', script.replace('sleep 60', 'sleep 0.1')], { env: { PATH: `${dir}:${process.env.PATH}`, SERVICE_TOKEN: 't' }, stdio: 'ignore', detached: true });
+      const ended = new Promise((done) => child.on('exit', done));
+      const calls = () => (existsSync(join(dir, 'calls')) ? readFileSync(join(dir, 'calls'), 'utf8').split('\n') : []);
+      await vi.waitFor(() => expect(calls().filter((c) => c.includes('ps08')).length).toBeGreaterThan(2), 8_000);
+      expect(calls().filter((c) => c.includes('ps03'))).toHaveLength(1);
+      expect(calls()[0]).toMatch(/ -m \d+ /);
+      child.kill('SIGTERM');
+      expect(await ended).toBe(0);
+      process.kill(-child.pid!, 'SIGKILL');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('ticks every tick-driven service and nothing else', () => {
@@ -354,21 +385,67 @@ describe('service callers', () => {
     expect(callersOf(plan, 'ps-07-audit-log')).toContain('mod-01-customer-portal:${MOD01_PLATFORM_SERVICE_TOKEN}:events');
   });
 
-  it('lets the shop pay but not bank: MOD-07 is on PS-08 with intents only, absent from PS-12', () => {
+  it('lets the shop pay but not bank: MOD-07 is on PS-08 without its ledger, absent from PS-12', () => {
     const plan = planStack(args('--modules', 'mod-07-storefront,mod-04-invoice-billing', '--all-services'));
-    expect(callersOf(plan, 'ps-08-payments')).toContain('mod-07-storefront:${MOD07_PLATFORM_SERVICE_TOKEN}:intents ');
+    expect(callersOf(plan, 'ps-08-payments')).toContain('mod-07-storefront:${MOD07_PLATFORM_SERVICE_TOKEN}:intents,intents:confirm,refunds ');
     expect(callersOf(plan, 'ps-12-banking')).not.toContain('mod-07-storefront');
     expect(callersOf(plan, 'ps-12-banking')).toContain('mod-04-invoice-billing:${MOD04_PLATFORM_SERVICE_TOKEN}:orders,statements');
   });
 
-  it('hands each module its own token and the peer token only when it has a peer here', () => {
+  // The operator asks every module for a person's data; the hash is all a module holds of that token.
+  const OPERATOR = 'operator:${STACK_OPERATOR_TOKEN_SHA256}:export';
+
+  it('lets the operator, and no module, ask for a person’s data — in every module, and for nothing else', () => {
+    const { modules } = JSON.parse(readFileSync(new URL('../../modules/registry.json', import.meta.url), 'utf8')) as { modules: { id: string }[] };
+    const plan = planStack(args('--modules', modules.map((m) => m.id).join(',')));
+    expect(plan.modules).toHaveLength(modules.length);
+    for (const { mod, env } of plan.modules) {
+      expect(env.PEER_CALLERS.split(' ').filter((c: string) => /(^operator:|\bexport\b)/.test(c)), mod.id).toEqual([OPERATOR]);
+      expect(JSON.stringify(env), mod.id).not.toContain('STACK_OPERATOR_TOKEN}');
+    }
+    const value = (text: string, name: string) => [...text.matchAll(new RegExp(`^${name}=(.*)$`, 'gm'))].map((m) => m[1]!);
+    const dotEnv = renderEnv(plan);
+    const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
+    expect(value(dotEnv, 'STACK_OPERATOR_TOKEN_SHA256')).toEqual([hashOf(value(dotEnv, 'STACK_OPERATOR_TOKEN')[0]!)]);
+    // A token somebody replaced without its hash: the next run writes the one that fits, once.
+    const rotated = renderEnv(carryOver(plan, dotEnv.replace(/^STACK_OPERATOR_TOKEN=.*$/m, 'STACK_OPERATOR_TOKEN=rotated')).plan);
+    expect(value(rotated, 'STACK_OPERATOR_TOKEN_SHA256')).toEqual([hashOf('rotated')]);
+  });
+
+  it('hands each module its own token, and a peer token only when it calls a peer here', () => {
     const plan = planStack(args('--modules', 'mod-01-customer-portal,mod-04-invoice-billing,mod-13-offers'));
     const env = (id: string) => plan.modules.find((m: any) => m.mod.id === id).env;
     expect(env('mod-04-invoice-billing').PLATFORM_SERVICE_TOKEN).toBe('${MOD04_PLATFORM_SERVICE_TOKEN}');
     expect(env('mod-13-offers').PLATFORM_SERVICE_TOKEN).toBe('${MOD13_PLATFORM_SERVICE_TOKEN}');
-    expect(env('mod-04-invoice-billing').PEER_TOKEN).toBe('${PEER_TOKEN}');
-    expect(env('mod-13-offers').PEER_TOKEN).toBe('${PEER_TOKEN}');
+    expect(env('mod-04-invoice-billing')).toMatchObject({ PEER_TOKEN: '${MOD04_PEER_TOKEN}', PEER_CALLERS: OPERATOR });
+    // Asked, but asking nobody: the hash of its caller's token, and none of its own.
+    expect(env('mod-13-offers').PEER_TOKEN).toBeUndefined();
+    expect(env('mod-13-offers').PEER_CALLERS).toBe(`mod-04-invoice-billing:\${MOD04_PEER_TOKEN_SHA256}:transfer ${OPERATOR}`);
     expect(env('mod-01-customer-portal').PEER_TOKEN).toBeUndefined();
+    expect(env('mod-01-customer-portal').PEER_CALLERS).toBe(OPERATOR);
+  });
+
+  it('lets the directory tell time tracking a last day, and only that', () => {
+    const plan = planStack(args('--modules', 'mod-05-employee-directory,mod-11-time-tracking'));
+    const env = (id: string) => plan.modules.find((m: any) => m.mod.id === id).env;
+    expect(env('mod-05-employee-directory')).toMatchObject({ TIME_TRACKING_URL: 'http://time:3011', PEER_TOKEN: '${MOD05_PEER_TOKEN}' });
+    expect(env('mod-11-time-tracking').PEER_CALLERS.split(' ').filter((c: string) => c.startsWith('mod-05-'))).toEqual(['mod-05-employee-directory:${MOD05_PEER_TOKEN_SHA256}:employment']);
+    expect(planStack(args('--modules', 'mod-05-employee-directory')).modules[0].env.TIME_TRACKING_URL).toBeUndefined();
+  });
+
+  it('leaves a module that is broken into with nothing that opens another', () => {
+    const plan = planStack(args('--modules', 'mod-07-storefront,mod-04-invoice-billing,mod-13-offers,mod-15-workspace,mod-18-ai-agents'));
+    const env = (id: string) => plan.modules.find((m: any) => m.mod.id === id).env;
+    // The public shop is asked by the shell and asks nobody.
+    expect(env('mod-07-storefront').PEER_TOKEN).toBeUndefined();
+    expect(env('mod-07-storefront').PEER_CALLERS).toBe(`mod-15-workspace:\${MOD15_PEER_TOKEN_SHA256}:read ${OPERATOR}`);
+    expect(env('mod-04-invoice-billing').PEER_CALLERS).toBe(`mod-15-workspace:\${MOD15_PEER_TOKEN_SHA256}:read,session mod-18-ai-agents:\${MOD18_PEER_TOKEN_SHA256}:read ${OPERATOR}`);
+    for (const m of plan.modules) {
+      if (m.mod.id !== 'mod-15-workspace') expect(JSON.stringify(m.env)).not.toMatch(/MOD15_PEER_TOKEN\}/);
+    }
+    const dotEnv = renderEnv(plan);
+    const value = (name: string) => dotEnv.match(new RegExp(`^${name}=(.*)$`, 'm'))![1]!;
+    expect(value('MOD15_PEER_TOKEN_SHA256')).toBe(createHash('sha256').update(value('MOD15_PEER_TOKEN')).digest('hex'));
   });
 
   it('drives the ticker and alerting on tokens of their own', () => {
@@ -554,6 +631,36 @@ describe('rendered artifacts', () => {
     }
   });
 
+  /** One container's block of the compose file. */
+  const blockOf = (compose: string, name: string) => new RegExp(`^  ${name}:\n((?: {4}.*\n)+)`, 'm').exec(compose)![1]!;
+
+  it('fences in every service and module: not root, nothing writable but the volume, bounded memory', () => {
+    const compose = files['docker-compose.yml'];
+    for (const name of [...plan.services.map((s: any) => s.name), ...plan.modules.map((m: any) => m.subdomain)]) {
+      const block = blockOf(compose, name);
+      expect(block, name).toContain('read_only: true');
+      expect(block, name).toContain('mem_limit: "1g"');
+      expect(block, name).toMatch(/cap_drop:\n\s+- "ALL"\n/);
+      // What run-as-node.mjs needs to hand the volume over and change the user; nothing more.
+      expect(block.match(/cap_add:\n((?:\s+- .*\n)+)/)![1]!.match(/"\w+"/g), name).toEqual(['"CHOWN"', '"SETUID"', '"SETGID"']);
+    }
+  });
+
+  it('bounds the log of every container, and lets none gain rights', () => {
+    const everything = renderCompose(planStack(args('--modules', 'mod-18-ai-agents,mod-04-invoice-billing', '--all-services', '--local-model', 'qwen3.5-4b')), '..');
+    const names = [...everything.slice(everything.indexOf('services:'), everything.indexOf('\nnetworks:')).matchAll(/^  ([\w-]+):$/gm)].map((m) => m[1]!);
+    expect(names).toEqual(expect.arrayContaining(['caddy', 'ticker', 'prometheus', 'node-exporter', 'ps14-engine', 'ps13']));
+    for (const name of names) {
+      const block = blockOf(everything, name);
+      expect(block, name).toMatch(/logging:\n\s+driver: "json-file"\n\s+options:\n\s+max-size: "10m"\n\s+max-file: "5"/);
+      expect(block, name).toContain('no-new-privileges:true');
+      expect(block, name).toMatch(/mem_limit: "/);
+      expect(block, name).toMatch(/cap_drop:\n\s+- "ALL"/);
+    }
+    // Chromium cannot open its own sandbox in there.
+    expect(blockOf(everything, 'ps13')).toContain('BROWSER_SANDBOX: "container"');
+  });
+
   it('health-checks every service and module on /api/ready', () => {
     for (const { service } of plan.services) {
       expect(files['docker-compose.yml']).toContain(`http://localhost:${service.defaultPort}/api/ready`);
@@ -574,6 +681,31 @@ describe('rendered artifacts', () => {
     // A service that is not in the stack gets no route.
     expect(caddy).not.toContain('/workflow/*');
     expect(caddy).toContain('email {$ACME_EMAIL}');
+  });
+
+  it('keeps metrics and ticks inside, and compresses what the modules answer', () => {
+    const caddy = files.Caddyfile;
+    const services = caddy.slice(caddy.indexOf('\n{$PLATFORM_DOMAIN} {'));
+    expect(services.match(/respond @inside 404/g)).toHaveLength(plan.services.length);
+    expect(caddy.match(/@inside path \/api\/metrics \/api\/metrics\/\* \/api\/tick \/api\/tick\/\*/g)).toHaveLength(plan.services.length);
+    expect(caddy.match(/\tencode zstd gzip/g)).toHaveLength(plan.modules.length);
+    // Not the sign-in pages (BREACH), and nothing is closed to anybody unasked.
+    expect(services).not.toContain('encode');
+    expect(caddy).not.toContain('remote_ip');
+  });
+
+  it('--admin-from closes the services’ own addresses, and leaves sign-in and callbacks open', () => {
+    const closed = planStack(args('--modules', 'mod-13-offers', '--all-services', '--admin-from', '10.1.0.0/16,2001:db8::/32'));
+    const block = (prefix: string) => new RegExp(`handle_path ${prefix}/\\* \\{[\\s\\S]*?\\n\\t\\}`).exec(renderCaddyfile(closed))![0];
+    expect(block('/audit')).toContain('not remote_ip 10.1.0.0/16 2001:db8::/32');
+    expect(block('/audit')).not.toContain('not path');
+    expect(block('/identity')).not.toContain('remote_ip');
+    expect(block('/payments')).toContain('not path /api/webhooks/*');
+    expect(block('/integrations')).toContain('not path /oauth/* /api/webhooks/*');
+    // A re-provision that does not repeat it must not open them again.
+    const manifest = JSON.parse(renderManifest(closed));
+    expect(flagsOf(manifest)).toContainEqual(['--admin-from', '10.1.0.0/16,2001:db8::/32']);
+    for (const bad of ['10.1.0.0/33', '10.1.0', '0.0.0.0/0', 'private_ranges', '10.0.0.1 }', '']) expect(() => args('--modules', 'mod-13-offers', '--admin-from', bad), bad).toThrow(/--admin-from/);
   });
 
   it('lists the values only the customer can supply, once each', () => {
@@ -608,7 +740,7 @@ describe('rendered artifacts', () => {
       supportsSso: true,
       sourceDb: null,
     });
-    expect(manifest.services).toHaveLength(10);
+    expect(manifest.services).toHaveLength(11);
     expect(manifest.services[0]).toMatchObject({ id: 'ps-01-identity', internalUrl: 'http://ps01:4001' });
     expect(manifest.placeholders).toEqual(plan.placeholders);
     expect(Date.parse(manifest.generatedAt)).not.toBeNaN();
@@ -670,6 +802,7 @@ describe('writeStack', () => {
       '.env',
       'Caddyfile',
       'README.md',
+      'VERFAHRENSDOKUMENTATION.md',
       'backup.env',
       'docker-compose.yml',
       'manifest.json',
@@ -681,6 +814,25 @@ describe('writeStack', () => {
     expect(readFileSync(join(dir, 'manifest.json'), 'utf8')).toContain('mod-13-offers');
     // The nested directory has to be created, not assumed.
     expect(readFileSync(join(dir, 'monitoring', 'prometheus.yml'), 'utf8')).toContain('job_name: platform-services');
+  });
+
+  it('names every retention setting in German for the tax audit', () => {
+    const all = Object.fromEntries(Object.entries(renderAll(planStack({ ...twoModules(), allServices: true }), '../..')));
+    for (const r of RETENTION_SETTINGS) expect(all['VERFAHRENSDOKUMENTATION.md'], r.name).toContain(`\`${r.name}\``);
+    expect(all['VERFAHRENSDOKUMENTATION.md']).not.toContain('undefined');
+  });
+
+  it('describes this stack, not the catalogue, for a tax audit', () => {
+    const doc = renderAll(planStack(twoModules()), '../..')['VERFAHRENSDOKUMENTATION.md'];
+    expect(doc).toContain('MOD-04');
+    expect(doc).toContain('MOD-13');
+    expect(doc).not.toContain('MOD-11');
+    expect(doc).toContain('`MESSAGE_RETENTION_DAYS`');
+    expect(doc).not.toMatch(/undefined|\[object/);
+    // No secret of the stack belongs into a file handed to the tax office.
+    const secrets = Object.values(planStack(twoModules()).secrets) as string[];
+    expect(secrets.length).toBeGreaterThan(0);
+    for (const secret of secrets) expect(doc).not.toContain(secret);
   });
 
   it('creates the output directory private to the operator', () => {
@@ -847,6 +999,23 @@ describe('the visible browser (PS-13)', () => {
     expect(compose).toMatch(/mem_limit: "2048m"/);
     expect(compose).toMatch(/shm_size: "1gb"/);
     expect(compose).toMatch(/cap_drop:\n\s+- "ALL"/);
+  });
+
+  it('keeps the browser off the network the other services are on', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents,mod-04-invoice-billing', '--all-services'));
+    const compose = renderCompose(plan, '..');
+    const networksOf = (name: string) => {
+      const block = new RegExp(`\\n  ${name}:\\n((?:    .*\\n|\\s*\\n)*)`).exec(compose)![1]!;
+      return [...(/\n    networks:\n((?:      - .*\n)*)/.exec(`\n${block}`)?.[1] ?? '').matchAll(/- "(.*)"/g)].map((m) => m[1]);
+    };
+    expect(networksOf('ps13')).toEqual(['browser']);
+    const agents = plan.modules.find((m: any) => m.mod.id === 'mod-18-ai-agents')!.subdomain;
+    const others = plan.modules.find((m: any) => m.mod.id === 'mod-04-invoice-billing')!.subdomain;
+    // Those who drive it, sign its admin in, front it and measure it — both networks.
+    for (const name of ['ps05', 'ps01', agents, 'caddy', 'prometheus']) expect([name, networksOf(name)]).toEqual([name, ['platform', 'browser']]);
+    for (const name of ['ps06', 'ps11', others]) expect([name, networksOf(name)]).toEqual([name, ['platform']]);
+    expect(compose).toMatch(/\n  browser: \{\}/);
+    expect(renderCompose(planStack(args('--modules', 'mod-04-invoice-billing')), '..')).not.toMatch(/\n  browser:/);
   });
 
   it('grows the memory ceiling with the browsers it may run, so Chromium is not killed mid-run', () => {

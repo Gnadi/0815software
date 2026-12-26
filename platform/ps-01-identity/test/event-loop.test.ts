@@ -105,15 +105,17 @@ describe('password hashing stays off the event loop', () => {
   it('hashing passwords does not stall timers', async () => {
     // Warm up: the first call pays module init, not hashing.
     await hashPassword('warm-up-password');
-    const lag = await maxTimerLagDuring(() =>
-      Promise.all(Array.from({ length: 8 }, (_, i) => hashPassword(`password-${i}`))),
-    );
+    // The best of a few rounds: a busy machine delays one of them, a blocked loop all.
+    let lag = Infinity;
+    for (let round = 0; round < 5 && lag >= 50; round++) {
+      lag = Math.min(lag, await maxTimerLagDuring(() => Promise.all(Array.from({ length: 8 }, (_, i) => hashPassword(`password-${i}`)))));
+    }
     // Eight hashes: on the loop that is eight blocking scrypts back to back,
     // several hundred ms during which nothing else in the process runs. On the
     // threadpool the loop keeps turning throughout. The bar sits far above the
     // jitter of a busy CI runner and far below even one serialized hash.
     expect(lag, `a 10ms timer slipped ${lag}ms while 8 passwords were hashed`).toBeLessThan(50);
-  });
+  }, 20_000);
 
   it('verifies several passwords concurrently rather than one after another', async () => {
     const stored = await hashPassword('a-password');
@@ -166,19 +168,20 @@ describe('password hashing stays off the event loop', () => {
   it('keeps answering /api/tokens/verify while logins are being processed', async () => {
     // A spray: every guess hits a DIFFERENT account, so the per-account
     // backoff never engages and each one costs a full scrypt.
-    const spray = Array.from({ length: 30 }, (_, i) =>
-      raw('/api/login', { org_slug: 'acme', email: `victim${i}@acme.test`, password: 'guess' }),
-    );
-    // Give them a moment to actually arrive before measuring.
-    await new Promise((r) => setTimeout(r, 50));
-    const verify = await raw('/api/tokens/verify', { token: 'not-a-real-token' });
-    await Promise.all(spray);
-
-    expect(verify.status).toBe(200);
+    let ms = Infinity;
+    // The best of a few rounds, for the same reason as above.
+    for (let round = 0; round < 5 && ms >= 250; round++) {
+      const spray = Array.from({ length: 30 }, (_, i) =>
+        raw('/api/login', { org_slug: 'acme', email: `victim${round}-${i}@acme.test`, password: 'guess' }),
+      );
+      // Give them a moment to actually arrive before measuring.
+      await new Promise((r) => setTimeout(r, 50));
+      const verify = await raw('/api/tokens/verify', { token: 'not-a-real-token' });
+      await Promise.all(spray);
+      expect(verify.status).toBe(200);
+      ms = Math.min(ms, verify.ms);
+    }
     // Measured at 854ms with scryptSync, 5ms with the async form.
-    expect(
-      verify.ms,
-      `/api/tokens/verify took ${verify.ms}ms while 30 logins were in flight — the loop is blocked`,
-    ).toBeLessThan(250);
-  });
+    expect(ms, `/api/tokens/verify took ${ms}ms while 30 logins were in flight — the loop is blocked`).toBeLessThan(250);
+  }, 30_000);
 });

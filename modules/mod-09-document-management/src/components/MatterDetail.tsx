@@ -32,18 +32,23 @@ export function MatterDetail({ id, user, onBack, onOpenDocument, onAuthLost }: P
   const [error, setError] = useState('');
   const [notFound, setNotFound] = useState(false);
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
       const [{ matter: m }, docs, { members: mem }] = await Promise.all([
         api.matter(id),
         api.documents({ matter: id }, { limit: PAGE_SIZE, offset: docOffset }),
         api.members(id),
       ]);
+      if (asked !== latest.current) return;
       setMatter(m);
       setDocuments(docs.documents);
       setDocTotal(docs.total);
       setMembers(mem);
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else if (err instanceof ApiError && err.status === 404) setNotFound(true);
       else setError(err instanceof Error ? err.message : 'Failed to load');
@@ -80,7 +85,7 @@ export function MatterDetail({ id, user, onBack, onOpenDocument, onAuthLost }: P
         {matter.description && <p className="page__desc">{matter.description}</p>}
       </div>
 
-      {error && <div className="page__error mono">{error}</div>}
+      {error && <div className="page__error mono" role="alert">{error}</div>}
 
       {canEdit && <UploadForm matterId={id} onDone={() => void load()} />}
 
@@ -106,7 +111,7 @@ export function MatterDetail({ id, user, onBack, onOpenDocument, onAuthLost }: P
             )}
             {documents.map((d) => (
               <tr key={d.id} className="table__row-link" onClick={() => onOpenDocument(d.id)}>
-                <td>{d.title}</td>
+                <td><button type="button" className="linklike">{d.title}</button></td>
                 <td>
                   {d.tags.map((t) => (
                     <span key={t} className="tag mono">
@@ -178,7 +183,7 @@ function UploadForm({ matterId, onDone }: { matterId: number; onDone: () => void
           <input className="field__input field__input--file" type="file" ref={fileRef} />
         </label>
       </div>
-      {error && <div className="login__error mono">{error}</div>}
+      {error && <div className="login__error mono" role="alert">{error}</div>}
       <button className="btn btn--primary" type="submit" disabled={busy}>
         {busy ? 'UPLOADING…' : 'UPLOAD DOCUMENT'}
       </button>
@@ -221,7 +226,8 @@ function MembersPanel({
     }
   }
 
-  async function remove(userId: number) {
+  async function remove(userId: number, name: string) {
+    if (!window.confirm(`Take ${name} off this matter? They lose access to its documents at once.`)) return;
     setError('');
     try {
       await api.removeMember(matterId, userId);
@@ -232,7 +238,7 @@ function MembersPanel({
   }
 
   const memberIds = new Set(members.map((m) => m.user_id));
-  const candidates = users.filter((u) => !memberIds.has(u.id));
+  const candidates = users.filter((u) => !memberIds.has(u.id) && u.disabled_at === null);
 
   return (
     <div className="table-wrap">
@@ -256,7 +262,7 @@ function MembersPanel({
               {canManage && (
                 <td>
                   {m.user_id !== currentUserId && (
-                    <button className="rowbtn" onClick={() => void remove(m.user_id)}>
+                    <button className="rowbtn" onClick={() => void remove(m.user_id, m.name)}>
                       REMOVE
                     </button>
                   )}
@@ -268,7 +274,7 @@ function MembersPanel({
       </table>
       {canManage && (
         <form className="memberadd" onSubmit={(e) => void add(e)}>
-          <select className="field__input toolbar__select" value={pickUser} onChange={(e) => setPickUser(e.target.value)}>
+          <select aria-label="Add member" className="field__input toolbar__select" value={pickUser} onChange={(e) => setPickUser(e.target.value)}>
             <option value="">Add member…</option>
             {candidates.map((u) => (
               <option key={u.id} value={u.id}>
@@ -276,7 +282,7 @@ function MembersPanel({
               </option>
             ))}
           </select>
-          <select className="field__input toolbar__select" value={pickRole} onChange={(e) => setPickRole(e.target.value as MatterRole)}>
+          <select aria-label="Role" className="field__input toolbar__select" value={pickRole} onChange={(e) => setPickRole(e.target.value as MatterRole)}>
             <option value="viewer">viewer</option>
             <option value="editor">editor</option>
             <option value="owner">owner</option>
@@ -284,7 +290,7 @@ function MembersPanel({
           <button className="btn btn--primary" type="submit" disabled={!pickUser}>
             ADD
           </button>
-          {error && <span className="login__error mono">{error}</span>}
+          {error && <span className="login__error mono" role="alert">{error}</span>}
         </form>
       )}
     </div>
@@ -329,7 +335,7 @@ function MatterRetention({ matter, canOwn, onChange }: { matter: MatterSummary; 
         <p className="detail__hint">New documents get: {current ? `${current.name} (${current.years} years)` : 'no retention class'}.</p>
       )}
       {current?.basis && <p className="detail__hint">{current.basis}</p>}
-      {error && <div className="login__error mono">{error}</div>}
+      {error && <div className="login__error mono" role="alert">{error}</div>}
     </div>
   );
 }

@@ -29,12 +29,6 @@ async function poDetail(id: number): Promise<PoDetail> {
   return res.body as PoDetail;
 }
 
-async function rfqDetail(id: number): Promise<RfqDetail> {
-  const res = await request(app).get(`/api/rfqs/${id}`).set('Cookie', cookie);
-  expect(res.status).toBe(200);
-  return res.body as RfqDetail;
-}
-
 /** Create a draft PO for supplier 1 with the given lines. */
 async function createPo(
   lines: Record<string, unknown>[],

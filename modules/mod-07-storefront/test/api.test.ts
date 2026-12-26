@@ -64,6 +64,8 @@ async function placeOrder(
     name: 'Test Buyer',
     email: 'buyer@example.at',
     address: 'Teststraße 1\n1010 Wien',
+    buyer: 'business',
+    company: 'Test GmbH',
     ...customer,
   });
   expect(res.status).toBe(201);
@@ -251,7 +253,7 @@ describe('checkout', () => {
   it('rejects an empty cart with 422', async () => {
     const res = await request(app)
       .post('/api/shop/checkout')
-      .send({ name: 'A B', email: 'a@b.co', address: 'Somewhere 1' });
+      .send({ name: 'A B', email: 'a@b.co', address: 'Somewhere 1', buyer: 'business', company: 'A B KG' });
     expect(res.status).toBe(422);
     expect(res.body.details[0].field).toBe('cart');
   });
@@ -282,7 +284,7 @@ describe('checkout', () => {
     const reprice = await request(app)
       .put(`/api/admin/products/${product.id}`)
       .set('Cookie', cookie)
-      .send({ ...product, unit_price_cents: 99_900 });
+      .send({ ...product, stock: undefined, unit_price_cents: 99_900 });
     expect(reprice.status).toBe(200);
 
     // The catalogue changed; the order did not.
@@ -313,6 +315,8 @@ describe('checkout', () => {
       name: 'Race Condition',
       email: 'race@example.at',
       address: 'Somewhere 2',
+      buyer: 'business',
+      company: 'Race OG',
     });
     expect(res.status).toBe(422);
     // Only the offending line is reported…
@@ -490,17 +494,29 @@ describe('admin management', () => {
     expect(res.headers['content-type']).toContain('text/csv');
     const lines = (res.text as string).trim().split('\r\n');
     expect(lines[0]).toBe(
-      'ref,created_at,status,payment_status,customer_name,email,item_count,net_cents,vat_cents,gross_cents',
+      'ref,created_at,status,payment_status,customer_name,email,item_count,net_cents,vat_cents,gross_cents,company,vat_id,shipping_cents,refunded_cents',
     );
     expect(lines.length).toBeGreaterThanOrEqual(7); // header + at least the 6 seeded orders
     expect(lines.some((l) => l.startsWith('ORD-2026-0001,'))).toBe(true);
+  });
+
+  it('offers the VAT rates of the country in the shop settings, 4.9 % on staple foods included', async () => {
+    const rates = await request(app).get('/api/admin/vat-rates').set('Cookie', cookie);
+    expect(rates.body).toEqual({ rates: [0, 4.9, 7, 10, 13, 19, 20], standard: 20 });
+    const flour = await request(app)
+      .post('/api/admin/products')
+      .set('Cookie', cookie)
+      .send({ sku: 'MEHL-1', name: 'Mehl', unit_price_cents: 1049, vat_rate: 4.9, stock: 5, category_id: 1 });
+    expect(flour.status).toBe(201);
+    expect(flour.body.vat_rate).toBe(4.9);
+    expect(computeTotals([{ quantity: 1, unit_price_cents: 1049, vat_rate: 4.9 }])).toMatchObject({ net_cents: 1000, vat_cents: 49 });
   });
 
   it('validates products and rejects unknown VAT rates and bad accents', async () => {
     const res = await request(app)
       .post('/api/admin/products')
       .set('Cookie', cookie)
-      .send({ sku: '', name: '', unit_price_cents: -5, vat_rate: 7, stock: -1, category_id: 1, accent: 'red' });
+      .send({ sku: '', name: '', unit_price_cents: -5, vat_rate: 8, stock: -1, category_id: 1, accent: 'red' });
     expect(res.status).toBe(422);
     const fields = (res.body.details as { field: string }[]).map((d) => d.field);
     for (const f of ['sku', 'name', 'unit_price_cents', 'vat_rate', 'stock', 'accent']) {
@@ -528,6 +544,17 @@ describe('admin management', () => {
       .send({ delta: -11 });
     expect(down.status).toBe(422);
     expect(stockOf(product.id)).toBe(10);
+  });
+
+  it('editing a product leaves the stock alone, however long the form was open', async () => {
+    const { id } = db.prepare("INSERT INTO products (sku, name, description, unit_price_cents, vat_rate, stock, category_id, archived, created_at) SELECT 'EDIT-1', 'Edited', '', 1000, vat_rate, 5, category_id, 0, 'x' FROM products LIMIT 1 RETURNING id").get() as { id: number };
+    const put = (values: Record<string, unknown>) => request(app).put(`/api/admin/products/${id}`).set('Cookie', cookie).send(values);
+    const { stock, ...form } = (await request(app).get(`/api/admin/products/${id}`).set('Cookie', cookie)).body;
+    db.prepare('UPDATE products SET stock = stock - 4 WHERE id = ?').run(id); // sold meanwhile
+    expect((await put({ ...form, name: 'Renamed' }).expect(200)).body).toMatchObject({ name: 'Renamed', stock: 1 });
+    expect((await put({ ...form, stock }).expect(409)).body.error).toContain('Stock is 1 now');
+    await put({ ...form, stock: 1 }).expect(200);
+    db.prepare('DELETE FROM products WHERE id = ?').run(id);
   });
 
   it('refuses to delete a product that appears on an order (archive instead)', async () => {

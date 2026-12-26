@@ -159,7 +159,7 @@ export function seed(db: Database.Database, base: number = Date.now()): void {
         reference: spec.reference,
         notes: spec.notes,
         createdAt: ago(spec.created),
-      });
+      }, 'admin');
       for (const step of spec.steps) {
         transitionApplication(db, appId, {
           to: step.to,

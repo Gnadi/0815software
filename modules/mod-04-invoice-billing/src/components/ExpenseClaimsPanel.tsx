@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, type ExpenseClaimsState } from '../api';
 import { fmtEur } from '../format';
 import { Can } from '../access';
+import { fmtDate } from '../when';
 
 /**
  * Employees' approved expense claims from MOD-11, to pay by transfer: each
@@ -51,7 +52,7 @@ export function ExpenseClaimsPanel({ onImported, onAuthLost }: { onImported: () 
       {state.unreported.length > 0 && (
         <div className="readbox__warn mono">Paid here, not yet confirmed by time tracking: {state.unreported.join(', ')} — sent again on the next visit.</div>
       )}
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {waiting.length === 0 ? (
         <p className="resource__desc">No approved claim is waiting to be paid by transfer.</p>
       ) : (
@@ -74,7 +75,7 @@ export function ExpenseClaimsPanel({ onImported, onAuthLost }: { onImported: () 
                     <div>{c.title}</div>
                   </td>
                   <td>{c.employee_name}</td>
-                  <td className="mono">{c.approved_at.slice(0, 10)}</td>
+                  <td className="mono">{fmtDate(c.approved_at)}</td>
                   <td className="mono table__num">{fmtEur(c.total_cents)}</td>
                   <td>
                     {c.has_bank_account ? (

@@ -33,7 +33,9 @@ function toDeliver(db: Database.Database): Open[] {
               SUM(CASE WHEN l.quantity > COALESCE(d.delivered, 0) THEN 1 ELSE 0 END) AS open_lines
          FROM orders o
          JOIN order_lines l ON l.order_id = o.id
-         LEFT JOIN (SELECT order_line_id, SUM(quantity) AS delivered FROM delivery_note_lines GROUP BY order_line_id) d
+         LEFT JOIN (SELECT dl.order_line_id, SUM(dl.quantity) AS delivered
+                      FROM delivery_note_lines dl JOIN delivery_notes dn ON dn.id = dl.delivery_note_id AND dn.cancelled_at IS NULL
+                     GROUP BY dl.order_line_id) d
                 ON d.order_line_id = l.id
         WHERE o.status = 'open'
         GROUP BY o.id
@@ -52,7 +54,7 @@ export function collectInbox(db: Database.Database, _person: string, level: Acce
     detail: `${o.number} · ${o.customer_name} · ${o.open_lines} line${o.open_lines === 1 ? '' : 's'} open`,
     tone: 'neutral',
     at: o.order_date,
-    href: `/orders/${o.id}`,
+    href: `/#order?id=${o.id}`,
   }));
   return { count: items.length, items };
 }
@@ -69,7 +71,7 @@ export function watchOrders(db: Database.Database, people: People): void {
       actor: ev.actor,
       title: 'A new order waits for dispatch',
       detail: `${o.number} · ${o.customer_name}${ev.detail ? ` · ${ev.detail}` : ''}`,
-      href: `/orders/${ev.order_id}`,
+      href: `/#order?id=${ev.order_id}`,
       key: `order:${ev.id}`,
     });
   });

@@ -14,6 +14,7 @@
 import { fmtEur } from '../shared/money.js';
 import type { DeliveryNote, OrderDetail } from '../shared/types.js';
 import type { SellerConfig } from './config.js';
+import { fmtRate } from '../shared/vat.js';
 
 export const A4 = { width: 595.28, height: 841.89 };
 
@@ -133,12 +134,22 @@ function deDate(iso: string): string {
   return `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
 }
 
+/**
+ * The top of a page: whose document it is, and which. The seller's name alone —
+ * their customer has no business with who wrote the software. A long name is set
+ * smaller rather than running into the title; 0.72 em a letter is what capitals
+ * take in Helvetica Bold, whose widths this file does not carry.
+ */
+function letterhead(page: Page, sellerName: string, title: string): void {
+  const room = R - M - title.length * COURIER_EM * 13 - 16;
+  page.text('F2', Math.min(18, room / (0.72 * Math.max(1, sellerName.length))), M, 88, sellerName);
+  page.textRight('F4', 13, R, 88, title);
+  page.line(M, 106, R, 0.8, 0.2);
+}
+
 /** Letterhead, recipient block and the meta column; returns where the body starts. */
 function head(page: Page, seller: SellerConfig, title: string, order: OrderDetail, meta: [string, string][]): number {
-  page.text('F2', 26, M, 78, '0815');
-  page.text('F3', 6.5, M, 92, `${seller.name.toUpperCase()} · STANDARD BUSINESS SOFTWARE`, 0.45);
-  page.textRight('F4', 13, R, 78, title);
-  page.line(M, 106, R, 0.8, 0.2);
+  letterhead(page, seller.name, title);
   page.text('F1', 7, M, 122, [seller.name, ...seller.addressLines].join(' · '), 0.45);
 
   const y = 150;
@@ -205,7 +216,7 @@ export function renderOrderPdf(order: OrderDetail, seller: SellerConfig): Buffer
     page.textRight('F3', 9, COL.qty, y, fmtQty(line.quantity));
     page.textRight('F3', 9, COL.price, y, fmtEur(line.unit_price_cents));
     page.textRight('F3', 9, COL.disc, y, line.discount_percent > 0 ? `${line.discount_percent}%` : '');
-    page.textRight('F3', 9, COL.vat, y, `${line.vat_rate}%`);
+    page.textRight('F3', 9, COL.vat, y, `${fmtRate(line.vat_rate)}%`);
     page.textRight('F3', 9, COL.net, y, fmtEur(line.net_cents));
     y += 16;
   }
@@ -243,7 +254,7 @@ export function renderDeliveryNotePdf(note: DeliveryNote, order: OrderDetail, se
     ['ORDER NO', order.number],
   ];
   if (order.customer_reference) meta.push(['YOUR ORDER', truncate(order.customer_reference, 24)]);
-  let y = head(page, seller, 'DELIVERY NOTE', order, meta);
+  let y = head(page, seller, note.cancelled_at ? 'DELIVERY NOTE - CANCELLED' : 'DELIVERY NOTE', order, meta);
 
   const COL = { ordered: 420, qty: R };
   const tableHead = (p: Page, at: number): number => {
@@ -270,6 +281,10 @@ export function renderDeliveryNotePdf(note: DeliveryNote, order: OrderDetail, se
   }
   page.line(M, y - 6, R, 0.5, 0.6);
   y += 18;
+  if (note.cancelled_at) {
+    page.text('F1', 8.5, M, y, truncate(`Cancelled on ${deDate(note.cancelled_at.slice(0, 10))}: ${note.cancel_reason ?? ''}`, 100));
+    y += 18;
+  }
   if (note.note) {
     page.text('F1', 8.5, M, y, truncate(note.note, 100), 0.3);
     y += 18;

@@ -34,7 +34,10 @@ AGPL-licensed, self-contained (Express 5 + SQLite, Node built-ins only).
   it.
 - **`resolve` — find-or-create, and the only call most modules make.** It
   matches in a fixed order and tells you which rule fired:
-  1. the caller's own reference (`source` + `external_id`),
+  1. the caller's own reference (`source` + `external_id`) — unless the record
+     has another VAT id **and** another name: then the reference was put on the
+     wrong company (a shared email once could), and it moves to the right one.
+     Records merged on purpose stay merged,
   2. VAT id,
   3. email,
   4. otherwise it creates the party.
@@ -57,10 +60,15 @@ AGPL-licensed, self-contained (Express 5 + SQLite, Node built-ins only).
   foreign key breaks.
 - **GDPR erasure** anonymizes in place and archives, keeping the row, its id and
   its references so every module's foreign reference stays valid — the same
-  stance PS-01 takes for users.
+  stance PS-01 takes for users. It covers every record of the person: the
+  duplicates merged into it as well as the survivor, whichever id is named.
+  An erased record stays empty (`erased_at`): a later `resolve` by a module's
+  own reference still answers with its id, but fills in nothing, and `PATCH`
+  or a merge is refused with 409.
 
-Archived parties are excluded from lists and are never matched by `resolve`, so
-retiring a customer cannot silently resurrect them on the next import.
+Archived parties are excluded from lists and are never matched by VAT id or
+email; a module's own reference still finds them, but adds nothing. Retiring a
+customer cannot silently resurrect them on the next import.
 
 ## Tenancy
 
@@ -72,7 +80,7 @@ there is no cross-customer party table. See
 
 | Layer   | Choice                                     |
 | ------- | ------------------------------------------ |
-| API     | Node 20+ · Express 5 · TypeScript (strict) |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict) |
 | Storage | better-sqlite3, migrations in `server/db.ts` |
 | Tests   | Vitest + Supertest (offline, injected clock) |
 
@@ -80,12 +88,13 @@ Runtime dependencies: `express`, `better-sqlite3`. Nothing else.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd platform/ps-11-customers
 npm install
-npm run seed        # optional — the server also seeds an empty DB on boot
+npm run seed        # optional — in development the server also seeds an empty DB on boot;
+                    # production loads example data only with DEMO_DATA=true
 npm run dev:api     # API on http://localhost:4011
 ```
 
@@ -173,6 +182,7 @@ Same posture as every other Platform Service: a machine caller presents
 `IDENTITY_URL` is set a PS-01 session holding `platform:admin` is accepted
 through the identity seam. Health, readiness and metrics are public; everything
 else requires a caller.
+Only administrators of the organization named in `IDENTITY_ORG` are admitted, and the service refuses to start with `IDENTITY_URL` alone: every organization's owner holds `platform:admin` — of their own.
 
 Under `NODE_ENV=production` the boot guard refuses to start while
 `SESSION_SECRET` or `ADMIN_PASSWORD` still carries a known dev default, and

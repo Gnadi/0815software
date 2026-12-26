@@ -14,6 +14,8 @@
  * is reassembled before it is decoded.
  */
 
+import { dropElements, replaceTags } from './markup.js';
+
 export interface MailAddress {
   name: string | null;
   address: string;
@@ -306,7 +308,7 @@ export function parseAddress(value: string): MailAddress | null {
     return { name: name === '' ? null : name, address: address.toLowerCase() };
   }
   // addr-spec, perhaps with an old-style comment: "jdoe@example.org (John Doe)"
-  const m = /^\s*([^\s()<>]+@[^\s()<>]+)\s*(?:\((.*)\))?\s*$/.exec(value);
+  const m = /^\s*([^\s()<>@]+@[^\s()<>@]+)(?:\s*\((.*)\))?\s*$/.exec(value);
   if (!m) return null;
   return { name: m[2] ? decodeEncodedWords(m[2]).trim() || null : null, address: m[1]!.toLowerCase() };
 }
@@ -326,15 +328,28 @@ export function parseMessageIds(value: string | null): string[] {
 
 function parseDate(value: string | null): string | null {
   if (!value) return null;
-  const ms = Date.parse(value.replace(/\s*\([^)]*\)\s*$/, ''));
+  const ms = Date.parse(value.slice(0, 200).replace(/\s*\([^)]*\)\s*$/, ''));
   return Number.isFinite(ms) ? new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z') : null;
 }
 
 // ── Bodies ───────────────────────────────────────────────────────────
 
+/** Spaces and tabs before a line break dropped, reading each line from its end. */
+function trimLineEnds(text: string): string {
+  return text
+    .split('\n')
+    .map((line) => {
+      const cr = line.endsWith('\r');
+      let end = line.length - (cr ? 1 : 0);
+      while (end > 0 && (line[end - 1] === ' ' || line[end - 1] === '\t')) end--;
+      return line.slice(0, end) + (cr ? '\r' : '');
+    })
+    .join('\n');
+}
+
 /** Quoted-printable (RFC 2045 §6.7): trailing whitespace dropped, soft breaks joined, =XX decoded. */
 export function decodeQuotedPrintable(latin1: string): Buffer {
-  const text = latin1.replace(/[ \t]+(?=\r?\n|$)/g, '').replace(/=\r?\n/g, '');
+  const text = trimLineEnds(latin1).replace(/=\r?\n/g, '');
   const bytes: number[] = [];
   for (let i = 0; i < text.length; i++) {
     if (text[i] === '=' && /^[0-9A-Fa-f]{2}$/.test(text.slice(i + 1, i + 3))) {
@@ -358,22 +373,25 @@ const ENTITIES: Record<string, string> = {
   laquo: '«', raquo: '»', bdquo: '„', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', copy: '©', reg: '®',
 };
 
+const BLOCK_END = /^\/(p|div|tr|li|h[1-6]|blockquote|table|ul|ol)$/;
+
 /** Readable text from an HTML body — used only when a message has no text/plain alternative. */
 export function htmlToText(html: string): string {
-  return html
-    .replace(/<(script|style|head)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<li\b[^>]*>/gi, '\n- ')
-    .replace(/<\/(p|div|tr|li|h[1-6]|blockquote|table|ul|ol)\s*>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
+  const plain = replaceTags(dropElements(html, ['script', 'style', 'head']), (inner) => {
+    const name = /^\/?[a-z][a-z0-9]{0,15}/i.exec(inner)?.[0].toLowerCase() ?? '';
+    if (name === 'br') return '\n';
+    if (name === 'li') return '\n- ';
+    return BLOCK_END.test(name) ? '\n' : '';
+  });
+  const text = plain
     .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, name: string) => {
       if (name[0] === '#') {
         const code = name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
         return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
       }
       return ENTITIES[name] ?? whole;
-    })
-    .replace(/[ \t]+\n/g, '\n')
+    });
+  return trimLineEnds(text)
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
@@ -511,7 +529,7 @@ export function parseMessage(raw: Buffer): ParsedMessage {
   const from = parseAddressList(header(root.headers, 'from'))[0] ?? null;
   const text =
     collected.texts.length > 0
-      ? collected.texts.map((t) => t.replace(/\r\n/g, '\n').replace(/\s+$/, '')).join('\n\n')
+      ? collected.texts.map((t) => t.replace(/\r\n/g, '\n').trimEnd()).join('\n\n')
       : htmlToText(collected.htmls.join('\n'));
   return {
     message_id: parseMessageIds(header(root.headers, 'message-id'))[0] ?? null,
@@ -528,7 +546,7 @@ export function parseMessage(raw: Buffer): ParsedMessage {
   };
 }
 
-/** Headers only — for a message too large to fetch whole. */
+/** Headers only — for a message too large to fetch whole, or one whose body cannot be read. */
 export function parseHeadersOnly(raw: Buffer): ParsedMessage {
   const parsed = parseMessage(Buffer.concat([raw, Buffer.from('\r\n\r\n')]));
   return { ...parsed, text: '', attachments: [] };

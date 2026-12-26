@@ -1,6 +1,7 @@
 ---
 // §13 — Contact
 // Grid: 120px | 1fr | 1fr
+import { LEGAL } from '../i18n/legal';
 
 const contactMeta: [string, string, string?][] = [
   ['EMAIL',    'hello@0815software.com'],
@@ -132,6 +133,7 @@ const contactMeta: [string, string, string?][] = [
              underneath instead of being squeezed into the button. -->
         <button type="submit" class="contact-form__submit" id="cf-submit" data-i18n="contact.submit">Send →</button>
         <p class="contact-form__hint" data-i18n="contact.hint">Reply within one business day</p>
+        <p class="contact-form__hint contact-form__privacy" data-i18n-html="contact.privacy" set:html={LEGAL.en['contact.privacy']} />
 
         <!-- Form-level status -->
         <p class="contact-form__status" id="cf-status" aria-live="polite"></p>
@@ -263,7 +265,6 @@ const contactMeta: [string, string, string?][] = [
   font-family: 'Inter Tight', sans-serif;
   font-size: 14px;
   color: var(--fg);
-  outline: none;
   resize: none;
   transition: border-color 100ms ease-out;
 }
@@ -316,6 +317,8 @@ const contactMeta: [string, string, string?][] = [
   text-align: center;
   margin-top: -8px;
 }
+.contact-form__privacy { margin-top: 0; }
+.contact-form__privacy :global(a) { color: var(--fg-dim); text-decoration: underline; text-underline-offset: 3px; }
 .contact-form__submit:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .contact-form__status {
@@ -402,7 +405,7 @@ form?.addEventListener('submit', async (e) => {
   if (!data.email) {
     setError('cf-email-error', await t('contact.err.email'));
     hasError = true;
-  } else if (data.email.length > MAX.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) {
+  } else if (data.email.length > MAX.email || !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(data.email)) {
     setError('cf-email-error', await t('contact.err.emailInvalid'));
     hasError = true;
   }

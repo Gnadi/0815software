@@ -6,7 +6,8 @@
  * script (or let the server create empty tables on first start).
  */
 
-export type FieldType = 'text' | 'number' | 'boolean' | 'date' | 'select';
+/** `money` is an amount in euros, kept and sent as integer cents. */
+export type FieldType = 'text' | 'number' | 'money' | 'boolean' | 'date' | 'select';
 
 export interface FieldDef {
   /** Column name in SQLite and key in API payloads. [a-z_] only. */
@@ -18,7 +19,7 @@ export interface FieldDef {
   required?: boolean;
   /** Allowed values — only for type "select". */
   options?: readonly string[];
-  /** Numeric bounds — only for type "number". */
+  /** Numeric bounds — for type "number", and in cents for "money". */
   min?: number;
   max?: number;
   /** Maximum string length — only for "text". */
@@ -95,7 +96,7 @@ export const resources: readonly ResourceDef[] = [
         type: 'select',
         options: ['hardware', 'software', 'service', 'accessory'],
       },
-      { name: 'price', label: 'Price (EUR)', type: 'number', required: true, min: 0 },
+      { name: 'price', label: 'Price (EUR)', type: 'money', required: true, min: 0 },
       { name: 'stock', label: 'Stock', type: 'number', required: true, min: 0 },
       { name: 'active', label: 'Active', type: 'boolean' },
     ],
@@ -117,7 +118,7 @@ export const resources: readonly ResourceDef[] = [
       { name: 'customer', label: 'Customer', type: 'text', required: true, maxLength: 120 },
       { name: 'product', label: 'Product', type: 'text', required: true, maxLength: 160 },
       { name: 'quantity', label: 'Qty', type: 'number', required: true, min: 1 },
-      { name: 'total', label: 'Total (EUR)', type: 'number', required: true, min: 0 },
+      { name: 'total', label: 'Total (EUR)', type: 'money', required: true, min: 0 },
       {
         name: 'status',
         label: 'Status',

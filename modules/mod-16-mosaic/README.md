@@ -41,7 +41,7 @@ work, use Mosaic.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-16-mosaic
@@ -65,7 +65,7 @@ A pane needs **three** things, and all three are the operator's to set:
 | `SHELL_ORIGIN` | on **that module** | its `frame-ancestors` must name this origin, or the browser refuses the frame |
 
 ```sh
-PEER_TOKEN=…   # the stack's module-to-module token; each pane's module must hold it too
+PEER_TOKEN=…   # this shell's token; each pane's module lists its SHA-256 in PEER_CALLERS with `read,session`
 OFFERS_URL=http://offers:3013
 OFFERS_PUBLIC_URL=https://offers.acme.example
 ```
@@ -90,6 +90,10 @@ delegated, and only because the operator named this origin in `SHELL_ORIGIN`.
 Because the ticket redeems once, a pane fetches its URL **once** and holds it.
 Reloading a pane asks for a fresh ticket; there is a button for it.
 
+An inbox entry or a tapped notification opens its record over the board, in a
+frame of its own: the module's pane may hold unfinished work, and it stays as it
+is. Closing it, or Back, leads to the board again.
+
 ## What cannot be tiled
 
 **MOD-01 Customer Portal, MOD-07 Storefront and MOD-09 Document Management.**
@@ -110,7 +114,9 @@ else answers `404`, the same as one that never existed. Without an identity
 provider everyone shares one account, and the board says so above the grid
 rather than letting you find out.
 
-Drag a pane by its header, resize from the corner, add with **ADD PANE**. Panes
+Drag a pane by its header, resize from the corner — or, by keyboard, focus its
+title: arrow keys move it, Shift and arrow keys resize it. ✕ removes it at once,
+and UNDO puts it back where it was for twelve seconds. Then add with **ADD PANE**. Panes
 may overlap: the grid never moves something you did not touch. The minimum size
 is a quarter of the width — narrower than that, a real application is unusable
 rather than merely small.
@@ -187,7 +193,7 @@ POST   /api/boards/:id/active          remember it as the board to open
 POST   /api/boards/:id/panes           {module_id, x?, y?, w?, h?} → 201; placed beside the others if no x/y
 DELETE /api/boards/:id/panes/:paneId
 PUT    /api/boards/:id/layout          {panes: [{id, x, y, w, h}]}
-GET    /api/embed/:moduleId            → {url} a single-use signed-in URL; 409 if no level there
+GET    /api/embed/:moduleId            ?path= → {url} a single-use signed-in URL; 409 if no level there
 ```
 
 The person's own corner (`server/account.ts`, the same file in MOD-15 and
@@ -218,6 +224,10 @@ GET    /api/notifications              ?limit=&offset= — one PS-03 page
 GET    /api/inbox                      what waits for me, across every module
 GET    /api/inbox/count                the badge's number
 ```
+
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
 
 ## Out of scope
 

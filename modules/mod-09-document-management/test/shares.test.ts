@@ -122,6 +122,13 @@ describe('using a link', () => {
     expect(detail.body.shares[0]).toMatchObject({ status: 'used_up', downloads: 2 });
   });
 
+  it('ten wrong passwords lock the link however many arrive at once', async () => {
+    const { token } = (await share(theo, { password: 'geheim-123' })).body;
+    const tries = await Promise.all(Array.from({ length: 40 }, (_, i) => request(m.app).post(`/api/shared/${token}/unlock`).send({ password: `falsch-${i}` })));
+    expect(tries.filter((r) => r.status === 401)).toHaveLength(10);
+    expect(tries.filter((r) => r.status === 429)).toHaveLength(30);
+  });
+
   it('a password: no grant, no file; a wrong one is logged; ten in a row lock the link', async () => {
     const { token } = (await share(theo, { password: 'geheim-123' })).body;
     expect((await open(token)).body.password_required).toBe(true);

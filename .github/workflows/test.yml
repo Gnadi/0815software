@@ -8,6 +8,8 @@ name: Tests
 # installs nothing at the root, so neither can come back.
 #
 # Everything here is offline: no network in any test, no Docker, no vendor keys.
+# (Installing is not: npm, xmllint where a schema test uses it, and Chromium for
+# the one suite that drives a real browser, PS-13's.)
 
 on:
   push:
@@ -28,7 +30,7 @@ jobs:
       services: ${{ steps.list.outputs.services }}
       modules: ${{ steps.list.outputs.modules }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: list
         run: |
           node -e '
@@ -49,8 +51,8 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -74,7 +76,7 @@ jobs:
           '
       - name: Type-check
         working-directory: deploy
-        run: npx tsc -p tsconfig.json --noEmit
+        run: npm run typecheck
       - name: Test (registry drift guard + provisioner)
         working-directory: deploy
         run: npx vitest run
@@ -85,8 +87,8 @@ jobs:
   site:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -98,8 +100,8 @@ jobs:
   clients:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -108,6 +110,10 @@ jobs:
         run: npm ci
       - working-directory: platform/clients
         run: npm run build
+      # The build checks src only; this checks the tests against it too.
+      - name: Type-check
+        working-directory: platform/clients
+        run: npm run typecheck
       - working-directory: platform/clients
         run: npm test
 
@@ -123,8 +129,8 @@ jobs:
         service: ${{ fromJSON(needs.discover.outputs.services) }}
     name: platform / ${{ matrix.service }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -141,11 +147,27 @@ jobs:
           else
             echo "no schema test in this package"
           fi
+      # PS-13's address filter is proven against a real browser engine, and its
+      # suite fails here without one. The package's own Playwright fetches it, so
+      # the browser is the version the service drives.
+      - name: Install Chromium where the package drives a browser
+        working-directory: platform/${{ matrix.service }}
+        run: |
+          if [ -x node_modules/.bin/playwright ]; then
+            npx playwright install --with-deps chromium
+            # The runner's AppArmor forbids the user namespaces Chromium's own
+            # sandbox is made of. Allowed here, rather than testing without it.
+            if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            fi
+          else
+            echo "no browser in this package"
+          fi
       # Tests run TypeScript through a transpiler that does not type-check, so a
       # wrong type passes every suite; tsc is what catches it.
       - name: Type-check
         working-directory: platform/${{ matrix.service }}
-        run: npx tsc -p tsconfig.json --noEmit
+        run: npm run typecheck
       - working-directory: platform/${{ matrix.service }}
         run: npm test
 
@@ -159,8 +181,8 @@ jobs:
         module: ${{ fromJSON(needs.discover.outputs.modules) }}
     name: modules / ${{ matrix.module }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -216,14 +238,44 @@ jobs:
       - name: Verify the clients copy carries its build output
         working-directory: modules/${{ matrix.module }}
         run: test -f node_modules/@0815software/platform-clients/dist/index.js
-      # The client and the server have a config each; the tests type-check
-      # neither (see the services job). A client type that drifted from what a
-      # platform service returns failed here silently before this step.
+      # The client, the server and the tests have a config each; running the
+      # tests checks no types (see the services job). A client type that drifted
+      # from what a platform service returns failed here silently before this step.
       - name: Type-check
         working-directory: modules/${{ matrix.module }}
-        run: |
-          npx tsc -p tsconfig.json --noEmit
-          npx tsc -p tsconfig.server.json --noEmit
+        run: npm run typecheck
       - name: Test
         working-directory: modules/${{ matrix.module }}
         run: npm test
+
+  # ── A small customer stack, started together ────────────────────────────
+  # Each suite above tests one package. What only shows when several run at once
+  # — the production boot guard, single sign-on, who may call whom with which
+  # token — is proven here on every change: real processes, no Docker (that is
+  # stack.yml, which runs when deploy/ or a lockfile changes).
+  smoke:
+    runs-on: ubuntu-latest
+    env:
+      STACK: mod-15-workspace,mod-04-invoice-billing,mod-05-employee-directory,mod-11-time-tracking,mod-13-offers,mod-18-ai-agents
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Build platform/clients (before any module install)
+        working-directory: platform/clients
+        run: |
+          npm ci
+          npm run build
+      - name: Install what this stack consists of
+        run: |
+          node --input-type=module -e '
+            import { resolveSelection } from "./modules/registry.mjs";
+            const { modules, services } = resolveSelection(process.env.STACK.split(","));
+            for (const m of modules) console.log(`modules/${m.id}`);
+            for (const s of services) console.log(`platform/${s.id}`);
+          ' > "$RUNNER_TEMP/packages"
+          test -s "$RUNNER_TEMP/packages"
+          while read -r package; do (cd "$package" && npm ci); done < "$RUNNER_TEMP/packages"
+      - name: Start it and check what an operator relies on
+        run: node deploy/smoke-stack.mjs --modules "$STACK"

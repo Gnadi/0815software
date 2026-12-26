@@ -25,6 +25,9 @@ import { EAS_CODES, ICD_CODES } from '../shared/schemes.js';
 import { PLACEHOLDER_BIC, PLACEHOLDER_IBAN } from '../shared/sepa.js';
 import { BASE, CASES } from './einvoice-cases.js';
 import { MATRIX, REFUSED } from './einvoice-matrix.js';
+import { itIs } from './clock.js';
+
+itIs('2026-12-15');
 
 /**
  * The rules the module checks before it renders, held to the artefacts —

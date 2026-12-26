@@ -38,16 +38,23 @@ export function pdfStreams(pdf: Buffer, limits: InflateLimits = DEFAULT_INFLATE_
   const out: PdfStream[] = [];
   let inflateLeft = limits.totalBytes;
   const keyword = /stream\r?\n/g;
+  // Where the current object can start: nothing before it is looked at again.
+  let floor = 0;
   let m: RegExpExecArray | null;
   while ((m = keyword.exec(latin))) {
     // `endstream` also ends in "stream" — skip it.
     if (latin.slice(Math.max(0, m.index - 3), m.index) === 'end') continue;
-    const objStart = latin.lastIndexOf(' obj', m.index);
-    if (objStart === -1) continue;
-    const dict = latin.slice(objStart + 4, m.index);
+    const before = latin.slice(floor, m.index);
+    const objStart = before.lastIndexOf(' obj');
+    if (objStart === -1) {
+      floor = m.index;
+      continue;
+    }
+    const dict = before.slice(objStart + 4);
     const start = m.index + m[0].length;
     const end = latin.indexOf('endstream', start);
     if (end === -1) break;
+    floor = end;
     let raw = pdf.subarray(start, end);
     // The EOL before `endstream` is not part of the data.
     if (raw.at(-1) === 0x0a) raw = raw.subarray(0, -1);
@@ -205,14 +212,15 @@ function streamFragments(content: string): Fragment[] {
 
 /** Fragments sharing a baseline become one line, left to right, top to bottom. */
 function linesOf(fragments: Fragment[]): string {
-  const rows = new Map<number, Fragment[]>();
-  for (const f of fragments) {
-    const key = [...rows.keys()].find((y) => Math.abs(y - f.y) < 2) ?? f.y;
-    rows.set(key, [...(rows.get(key) ?? []), f]);
+  // Sorted first, so a fragment is compared with the row above it only.
+  const rows: { y: number; row: Fragment[] }[] = [];
+  for (const f of [...fragments].sort((a, b) => b.y - a.y)) {
+    const last = rows.at(-1);
+    if (last !== undefined && last.y - f.y < 2) last.row.push(f);
+    else rows.push({ y: f.y, row: [f] });
   }
-  return [...rows.entries()]
-    .sort(([a], [b]) => b - a)
-    .map(([, row]) =>
+  return rows
+    .map(({ row }) =>
       row
         .sort((p, q) => p.x - q.x)
         .map((f) => f.text.trim())
@@ -221,11 +229,19 @@ function linesOf(fragments: Fragment[]): string {
     .join('\n');
 }
 
+/** Drawing instructions read for text, over all pages. An invoice has some hundred KB. */
+const MAX_CONTENT_BYTES = 16 * 1024 * 1024;
+
 /** The PDF's text layer, best effort; empty when it has none we can read. */
 export function pdfText(streams: PdfStream[]): string {
+  let left = MAX_CONTENT_BYTES;
   return streams
     .filter((s) => !/\/Type\s*\/(EmbeddedFile|XObject|Metadata|XRef|ObjStm|FontFile)/.test(s.dict) && !/\/(Length1|Subtype\s*\/Image)/.test(s.dict))
-    .map((s) => s.data.toString('latin1'))
+    .map((s) => {
+      const content = s.data.subarray(0, left);
+      left -= content.length;
+      return content.toString('latin1');
+    })
     .filter((c) => /\bBT\b/.test(c))
     .map((c) => linesOf(streamFragments(c)))
     .filter((t) => t !== '')

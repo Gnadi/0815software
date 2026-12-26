@@ -14,7 +14,10 @@ interface ObjectRow {
   content: Buffer;
   created_at: string;
   updated_at: string;
+  retain_until: string | null;
 }
+
+const INFO_COLUMNS = 'bucket, key, content_type, size, sha256, metadata, created_at, updated_at, retain_until';
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 
@@ -44,13 +47,36 @@ function mapInfo(row: Omit<ObjectRow, 'content'>): ObjectInfo {
     metadata: JSON.parse(row.metadata) as Record<string, string>,
     created_at: row.created_at,
     updated_at: row.updated_at,
+    retain_until: row.retain_until,
   };
 }
 
-/** Store (create or overwrite) an object. `content` is the raw bytes. */
+/**
+ * The first day whose objects are still held: a retention day counts until it
+ * is over everywhere (UTC-12), never a few hours less because of where the
+ * server stands. The triggers in db.ts reckon the same.
+ */
+export function heldSince(now: number): string {
+  return new Date(now - 12 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/** How many objects can be neither replaced nor deleted today. */
+export function retainedCount(db: Database.Database, now = Date.now()): number {
+  return db.prepare('SELECT COUNT(*) FROM objects WHERE retain_until >= ?').pluck().get(heldSince(now)) as number;
+}
+
+/**
+ * Store an object: create it, overwrite one that is free, or — under
+ * retention — take the same bytes once more. `content` is the raw bytes.
+ *
+ * Until `retain_until` is over, other bytes are refused, whoever sends them;
+ * a corrected document goes under a key of its own, beside the one it corrects.
+ * The same bytes are a retry and succeed. They may carry a later day, never an
+ * earlier one: that is not an error, the answer says which day stands.
+ */
 export function putObject(
   db: Database.Database,
-  opts: { bucket: string; key: string; content: Buffer; contentType?: string; metadata?: Record<string, string> },
+  opts: { bucket: string; key: string; content: Buffer; contentType?: string; metadata?: Record<string, string>; retainUntil?: string },
   now = Date.now(),
 ): ObjectInfo {
   requireBucket(db, opts.bucket);
@@ -59,16 +85,25 @@ export function putObject(
   const contentType = opts.contentType ?? 'application/octet-stream';
   const metadata = JSON.stringify(opts.metadata ?? {});
   const at = nowIso(now);
-  const existing = db.prepare('SELECT created_at FROM objects WHERE bucket = ? AND key = ?').get(opts.bucket, opts.key) as
-    | { created_at: string }
+  const existing = db.prepare('SELECT created_at, sha256, retain_until FROM objects WHERE bucket = ? AND key = ?').get(opts.bucket, opts.key) as
+    | { created_at: string; sha256: string; retain_until: string | null }
     | undefined;
+  if (existing?.retain_until && existing.retain_until >= heldSince(now)) {
+    if (existing.sha256 !== sha256) {
+      throw new DomainError(409, `Object is retained until ${existing.retain_until} and holds other bytes; store the new version under a new key`);
+    }
+    if (opts.retainUntil && opts.retainUntil > existing.retain_until) {
+      db.prepare('UPDATE objects SET retain_until = ?, updated_at = ? WHERE bucket = ? AND key = ?').run(opts.retainUntil, at, opts.bucket, opts.key);
+    }
+    return statObject(db, opts.bucket, opts.key);
+  }
   const createdAt = existing?.created_at ?? at;
   db.prepare(
-    `INSERT INTO objects (bucket, key, content_type, size, sha256, metadata, content, created_at, updated_at)
-       VALUES (@bucket, @key, @content_type, @size, @sha256, @metadata, @content, @created_at, @updated_at)
+    `INSERT INTO objects (bucket, key, content_type, size, sha256, metadata, content, created_at, updated_at, retain_until)
+       VALUES (@bucket, @key, @content_type, @size, @sha256, @metadata, @content, @created_at, @updated_at, @retain_until)
      ON CONFLICT(bucket, key) DO UPDATE SET
        content_type = @content_type, size = @size, sha256 = @sha256, metadata = @metadata,
-       content = @content, updated_at = @updated_at`,
+       content = @content, updated_at = @updated_at, retain_until = @retain_until`,
   ).run({
     bucket: opts.bucket,
     key: opts.key,
@@ -79,13 +114,14 @@ export function putObject(
     content: opts.content,
     created_at: createdAt,
     updated_at: at,
+    retain_until: opts.retainUntil ?? null,
   });
   return statObject(db, opts.bucket, opts.key);
 }
 
 export function statObject(db: Database.Database, bucket: string, key: string): ObjectInfo {
   const row = db
-    .prepare('SELECT bucket, key, content_type, size, sha256, metadata, created_at, updated_at FROM objects WHERE bucket = ? AND key = ?')
+    .prepare(`SELECT ${INFO_COLUMNS} FROM objects WHERE bucket = ? AND key = ?`)
     .get(bucket, key) as Omit<ObjectRow, 'content'> | undefined;
   if (!row) throw new DomainError(404, 'Object not found');
   return mapInfo(row);
@@ -110,7 +146,7 @@ export function listObjects(
   requireBucket(db, bucket);
   const rows = db
     .prepare(
-      `SELECT bucket, key, content_type, size, sha256, metadata, created_at, updated_at
+      `SELECT ${INFO_COLUMNS}
          FROM objects WHERE bucket = ? ORDER BY key LIMIT ? OFFSET ?`,
     )
     .all(bucket, page.limit, page.offset) as Omit<ObjectRow, 'content'>[];
@@ -118,7 +154,11 @@ export function listObjects(
   return { objects: rows.map(mapInfo), total: n };
 }
 
-export function deleteObject(db: Database.Database, bucket: string, key: string): boolean {
+export function deleteObject(db: Database.Database, bucket: string, key: string, now = Date.now()): boolean {
+  const held = db.prepare('SELECT retain_until FROM objects WHERE bucket = ? AND key = ? AND retain_until >= ?').pluck().get(bucket, key, heldSince(now)) as
+    | string
+    | undefined;
+  if (held) throw new DomainError(409, `Object is retained until ${held} and cannot be deleted before that day is over`);
   const info = db.prepare('DELETE FROM objects WHERE bucket = ? AND key = ?').run(bucket, key);
   return info.changes > 0;
 }
@@ -170,7 +210,7 @@ export function downloadHeaders(info: Pick<ObjectInfo, 'content_type' | 'key' | 
   return {
     'Content-Type': info.content_type,
     'Content-Length': String(info.size),
-    'Content-Disposition': `attachment; filename="${attachmentFilename(info.key)}"`,
+    'Content-Disposition': contentDisposition(attachmentFilename(info.key)),
     'Content-Security-Policy': "default-src 'none'; sandbox",
     'X-Content-Type-Options': 'nosniff',
   };
@@ -185,6 +225,20 @@ export function attachmentFilename(key: string): string {
   const base = key.split('/').filter(Boolean).pop() ?? '';
   const safe = base.replace(/[\u0000-\u001f\u007f"\\]/g, '').trim();
   return safe === '' ? 'download' : safe;
+}
+
+/**
+ * The name twice, as RFC 6266 has it: Node refuses a header with a character
+ * outside Latin-1, so "Angebot – Müller.pdf" answered 500 for good. Browsers
+ * take the encoded one, anything older the ASCII stand-in.
+ */
+function contentDisposition(name: string): string {
+  const ascii = name.replace(/[^\x20-\x7e]/g, '_');
+  if (ascii === name) return `attachment; filename="${name}"`;
+  // encodeURIComponent throws on half a surrogate pair, which a key may hold;
+  // a trip through UTF-8 replaces it.
+  const encoded = encodeURIComponent(Buffer.from(name, 'utf8').toString('utf8')).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
 /** Verify a signed download request. Returns true only if fresh and valid. */

@@ -40,6 +40,8 @@ export interface PayloadFacts {
   amountMinor: number | null;
   /** Number of transactions actually in the file. */
   txCount: number | null;
+  /** Number of payment blocks (`PmtInf`) — what one block's status speaks for depends on it. */
+  blocks: number;
   /**
    * Where the file's stated `NbOfTxs`/`CtrlSum` (group header or payment
    * block) disagree with what it holds. Not empty means the file misstates
@@ -95,6 +97,7 @@ export function inspectPayload(payload: Buffer, btf: BtfInput): PayloadFacts {
     sha256,
     amountMinor: null,
     txCount: null,
+    blocks: 1,
     currency: null,
     currencyCount: 0,
     mismatches: [],
@@ -145,7 +148,8 @@ export function inspectPayload(payload: Buffer, btf: BtfInput): PayloadFacts {
   const mismatches: string[] = [];
   let txCount = 0;
   let amountMinor: number | null = 0;
-  for (const block of childrenOf(document, ns, 'PmtInf')) {
+  const blocks = childrenOf(document, ns, 'PmtInf');
+  for (const block of blocks) {
     const { count, total } = tally(childrenOf(block, ns, shape.transaction), ns, shape.amount);
     const label = `payment block ${textOf(at(block, ns, 'PmtInfId')).trim() || '(no PmtInfId)'}`;
     compareStated(block, ns, label, count, total, mismatches);
@@ -160,6 +164,7 @@ export function inspectPayload(payload: Buffer, btf: BtfInput): PayloadFacts {
     sha256,
     amountMinor,
     txCount,
+    blocks: blocks.length,
     currency: currencies.size === 1 ? [...currencies][0]! : null,
     currencyCount: currencies.size,
     mismatches,

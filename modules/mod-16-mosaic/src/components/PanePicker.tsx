@@ -1,4 +1,5 @@
 import type { PeerStatus } from '../../shared/types';
+import { Sheet } from './Sheet';
 
 /**
  * Which modules can be tiled.
@@ -30,8 +31,8 @@ export function PanePicker({ modules, onAdd, onClose }: Props) {
   const absent = modules.filter((m) => !m.configured);
 
   return (
-    <div className="picker" onClick={onClose}>
-      <div className="picker__card" onClick={(e) => e.stopPropagation()}>
+    <Sheet className="picker" label="Add a module" onClose={onClose}>
+      <div className="picker__card">
         <div className="picker__group">
           <h3 className="mono">ADD A MODULE</h3>
           {tileable.length === 0 ? (
@@ -82,6 +83,6 @@ export function PanePicker({ modules, onAdd, onClose }: Props) {
           CLOSE
         </button>
       </div>
-    </div>
+    </Sheet>
   );
 }

@@ -1,3 +1,4 @@
+import { isCalendarDay } from './request-errors.js';
 import type { FieldDef, ResourceDef } from '../shared/resources.js';
 
 export interface ValidationError {
@@ -39,10 +40,14 @@ function validateField(field: FieldDef, raw: unknown): { error?: string; value: 
       }
       return { value: raw };
     }
-    case 'number': {
+    case 'number':
+    case 'money': {
       const num = typeof raw === 'number' ? raw : Number(raw);
-      if (typeof raw === 'boolean' || Number.isNaN(num)) {
+      if (typeof raw === 'boolean' || !Number.isFinite(num)) {
         return { error: 'must be a number', value: null };
+      }
+      if (field.type === 'money' && !Number.isSafeInteger(num)) {
+        return { error: 'must be an amount in whole cents', value: null };
       }
       if (field.min !== undefined && num < field.min) {
         return { error: `must be at least ${field.min}`, value: null };
@@ -59,7 +64,7 @@ function validateField(field: FieldDef, raw: unknown): { error?: string; value: 
       return { error: 'must be a boolean', value: null };
     }
     case 'date': {
-      if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(Date.parse(raw))) {
+      if (!isCalendarDay(raw)) {
         return { error: 'must be a date in YYYY-MM-DD format', value: null };
       }
       return { value: raw };

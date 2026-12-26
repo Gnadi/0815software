@@ -52,7 +52,8 @@ export interface CustomerRow extends Customer {
  * What the server says about signing in: with single sign-on the credentials
  * belong to PS-01 Identity, without it to this module's own admin account.
  */
-export type AuthMode = { sso: false } | { sso: true; org: string };
+/** `defaultCredentials`: the shipped admin login still works here — a development install. */
+export type AuthMode = ({ sso: false } | { sso: true; org: string }) & { defaultCredentials: boolean };
 
 export const api = {
   login: (username: string, password: string, otp?: string) =>
@@ -65,6 +66,8 @@ export const api = {
   stats: (period?: number) =>
     request<DashboardStats>(`/api/stats${period ? `?period=${period}` : ''}`),
 
+  /** What the seller's country charges, and the rate a new line starts with. */
+  vatRates: () => request<{ rates: number[]; standard: number }>('/api/vat-rates'),
   customers: (search?: string, includeArchived = false) => {
     const params = new URLSearchParams();
     if (search) params.set('search', search);

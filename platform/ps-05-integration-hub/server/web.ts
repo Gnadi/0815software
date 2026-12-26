@@ -1,5 +1,7 @@
 import { fail } from './errors.js';
+import { asciiLower, dropBetween, nextTag, replaceTags, type Tag } from './markup.js';
 import type { FetchLike } from './proxy.js';
+import { TimeLimitError, withTimeLimit } from './time-limit.js';
 
 /**
  * The connector "Web" (docs/AI-AGENTS-BROWSER.md § 4, stage 1): research on
@@ -227,11 +229,23 @@ export async function webRead(fetch: FetchLike, raw: string, rule: WebRule, comp
     if (body.length > READ_MAX_BYTES) fail(502, 'The page is too large');
     let title = '';
     let text: string;
-    if (type.includes('text/html') || type.includes('xhtml')) ({ title, text } = readableText(body));
+    if (type.includes('text/html') || type.includes('xhtml')) ({ title, text } = readWithin(body));
     else if (type.startsWith('text/plain')) text = body.replace(/\r\n?/g, '\n').trim();
     else return fail(415, `Not a web page (${type.split(';')[0]}) — only HTML and plain text are read`);
     const truncated = text.length > READ_MAX_CHARS;
     return { url: url.toString(), title, text: truncated ? text.slice(0, READ_MAX_CHARS) : text, truncated };
+  }
+}
+
+/** What taking one page apart may take. Real pages take milliseconds. */
+const READ_LIMIT_MS = 5_000;
+
+function readWithin(html: string): { title: string; text: string } {
+  try {
+    return withTimeLimit(READ_LIMIT_MS, () => readableText(html));
+  } catch (err) {
+    if (err instanceof TimeLimitError) return fail(502, `The page could not be read: ${err.message}`);
+    throw err;
   }
 }
 
@@ -257,7 +271,7 @@ export function decodeEntities(text: string): string {
 }
 
 function plain(html: string): string {
-  return decodeEntities(html.replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
+  return decodeEntities(replaceTags(html)).replace(/\s+/g, ' ').trim();
 }
 
 /** Hidden from a person reading the page — and so the place to hide instructions for a model. */
@@ -276,42 +290,46 @@ function hiddenByAttributes(attrs: string): boolean {
  * and keeps paragraphs, headings and list items as lines.
  */
 export function readableText(html: string): { title: string; text: string } {
-  const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-  const title = titleMatch ? plain(titleMatch[1]!).slice(0, 300) : '';
-  const source = html.replace(/<!--[\s\S]*?-->/g, '');
+  const source = dropBetween(html, '<!--', '-->');
+  const open = firstTag(source, 'title');
+  const close = open === null ? -1 : asciiLower(source).indexOf('</title', open.end);
+  const title = open !== null && close >= 0 ? plain(source.slice(open.end, close)).slice(0, 300) : '';
   const main = mainPart(source);
   return { title, text: textOf(main ?? source) };
 }
 
+/** The first `<name …>` outside comments, or null. */
+function firstTag(html: string, name: string): Tag | null {
+  let tag = nextTag(html, 0);
+  while (tag !== null && (tag.closing || tag.name !== name)) tag = nextTag(html, tag.end);
+  return tag;
+}
+
 function mainPart(html: string): string | null {
   for (const tag of ['main', 'article']) {
-    const open = new RegExp(`<${tag}(\\s[^>]*)?>`, 'i').exec(html);
+    const open = firstTag(html, tag);
     if (!open) continue;
-    const close = html.toLowerCase().lastIndexOf(`</${tag}>`);
-    if (close > open.index) return html.slice(open.index, close);
+    const close = asciiLower(html).lastIndexOf(`</${tag}>`);
+    if (close > open.start) return html.slice(open.start, close);
   }
   return null;
 }
 
 function textOf(html: string): string {
   const out: string[] = [];
-  const tagRe = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)>/g;
+  const lower = asciiLower(html);
   // The element we are skipping, and how deep inside nested ones of its name.
   let skip: { name: string; depth: number } | null = null;
   let last = 0;
-  let m: RegExpExecArray | null;
-  while ((m = tagRe.exec(html))) {
-    if (!skip) out.push(html.slice(last, m.index));
-    last = tagRe.lastIndex;
-    const closing = m[1] === '/';
-    const name = m[2]!.toLowerCase();
-    const attrs = m[3] ?? '';
+  let tag: Tag | null;
+  while ((tag = nextTag(html, last))) {
+    const { closing, name, attrs } = tag;
+    if (!skip) out.push(html.slice(last, tag.start));
+    last = tag.end;
     if (!closing && RAW.has(name)) {
       // Raw text: jump to its end tag, whatever looks like markup inside.
-      const end = html.toLowerCase().indexOf(`</${name}`, tagRe.lastIndex);
-      const after = end < 0 ? html.length : html.indexOf('>', end) + 1 || html.length;
-      tagRe.lastIndex = after;
-      last = after;
+      const end = lower.indexOf(`</${name}`, last);
+      last = end < 0 ? html.length : html.indexOf('>', end) + 1 || html.length;
       continue;
     }
     if (skip) {
@@ -329,7 +347,7 @@ function textOf(html: string): string {
     if (!closing && (name === 'td' || name === 'th')) out.push(' | ');
   }
   if (!skip) out.push(html.slice(last));
-  return decodeEntities(out.join('').replace(/<[^>]*>/g, ''))
+  return decodeEntities(replaceTags(out.join('')))
     .replace(/[ \t\f\v ]+/g, ' ')
     .replace(/ *\n */g, '\n')
     .replace(/\n{3,}/g, '\n\n')

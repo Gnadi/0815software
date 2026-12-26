@@ -26,7 +26,7 @@ That's all.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-02-admin-dashboard
@@ -50,10 +50,13 @@ npm run build
 npm start             # http://localhost:3002
 ```
 
-The server seeds an empty database automatically on first start, so
+In development the server seeds an empty database on first start, so
 `npm run seed` is optional — it exists so you can (re)create the database
 without starting the server. No binary database file is committed; delete
 `data.db` at any time to start fresh.
+
+In production it starts empty: example data loads there only with
+`DEMO_DATA=true` (a public demo) — `server/guard.ts`.
 
 ## Pointing it at your own data model
 
@@ -67,7 +70,7 @@ is a name, a label and a list of fields:
   description: 'Outgoing invoices with payment status.',
   fields: [
     { name: 'number',   label: 'Invoice no.', type: 'text',   required: true, pattern: '^INV-\\d+$' },
-    { name: 'amount',   label: 'Amount',      type: 'number', required: true, min: 0 },
+    { name: 'amount',   label: 'Amount',      type: 'money',  required: true, min: 0 },
     { name: 'paid',     label: 'Paid',        type: 'boolean' },
     { name: 'due_date', label: 'Due date',    type: 'date' },
     { name: 'state',    label: 'State',       type: 'select', options: ['draft', 'sent', 'overdue'] },
@@ -75,8 +78,10 @@ is a name, a label and a list of fields:
 }
 ```
 
-Field types: `text`, `number`, `boolean`, `date`, `select`. Validation
-options per field: `required`, `min`/`max` (number), `maxLength`, `pattern`
+Field types: `text`, `number`, `money`, `boolean`, `date`, `select`. A `money`
+field is an amount in euros: typed and shown as `1.250,00`, stored, sent and
+filtered (`f_price=125000`) as integer cents, exported as `1250.00`. Validation
+options per field: `required`, `min`/`max` (number; cents for money), `maxLength`, `pattern`
 + `patternHint` (text), `options` (select). `hideInTable: true` keeps a
 field out of the list view but in the form.
 
@@ -103,8 +108,9 @@ empty tables.
   exactly the selection as CSV.
 - **CSV export** — per-resource full export (respects the active search,
   filters and sort), RFC-4180 quoting, served as a download.
-- **Auth** — single admin login from env vars; stateless HMAC-signed
-  session cookie (HttpOnly, SameSite=Lax, optional Secure).
+- **Auth** — a local admin login from env vars, everybody's own with PS-01; signed session
+  cookie naming a row in this database, so signing out ends it (HttpOnly, SameSite=Lax,
+  optional Secure).
 
 ## Configuration
 
@@ -162,7 +168,7 @@ GET    /api/:resource/export.csv       ?ids=1,2 for a selection, otherwise
 
 This is an *internal* tool — put it behind your VPN or reverse proxy.
 
-- Any box with Node 20+ works: `npm ci && npm run build && npm start`
+- Any box with Node 22.13+ works: `npm ci && npm run build && npm start`
   under systemd, Docker, or a PaaS that allows a persistent disk (the
   SQLite file must survive restarts — mount a volume for `DATABASE_PATH`).
 - Set `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SESSION_SECRET`
@@ -220,9 +226,13 @@ method needs `edit`. Beyond the method default, [`server/access.ts`](./server/ac
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
+
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
+`GET /api/summary`, for the modules `PEER_CALLERS` lists, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

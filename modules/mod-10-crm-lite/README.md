@@ -45,7 +45,7 @@ Runtime dependencies: `express`, `better-sqlite3`, `react`,
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-10-crm-lite
@@ -69,9 +69,12 @@ npm run build
 npm start             # http://localhost:3010
 ```
 
-The server seeds an empty database automatically on first start, so
+In development the server seeds an empty database on first start, so
 `npm run seed` is optional. No binary database file is committed; delete
 `data.db` at any time to start fresh.
+
+In production it starts empty: example data loads there only with
+`DEMO_DATA=true` (a public demo) — `server/guard.ts`.
 
 ## Data model
 
@@ -85,7 +88,9 @@ The server seeds an empty database automatically on first start, so
 
 Money is always integer cents (MOD-04's discipline); euros exist only at
 the rendering edge (`shared/money.ts`). Deleting a **contact** clears it
-from deals and activities (`ON DELETE SET NULL`) so history survives.
+from deals and from the activities noted on a deal (`ON DELETE SET NULL`), so
+that history survives. An activity that hangs on the deleted contact alone, or
+on a deleted deal alone, goes with it.
 
 ## Pipeline & stages — one config file
 
@@ -220,7 +225,8 @@ Copy `.env.example` to `.env` (every value has a local-dev default):
 | `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on ([MCP tools](#mcp-tools)) |
 
 Auth is a single admin, exactly as in MOD-03/04/06: credentials from env
-vars, a stateless HMAC-signed session token in an `HttpOnly` cookie. No
+vars, and a signed `HttpOnly` session cookie naming a row in this database, so
+signing out ends it. No
 user table, no seats to count.
 
 ## Scripts
@@ -336,9 +342,13 @@ method needs `edit`. This module needs no rule beyond the method default and sig
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
+
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
+`GET /api/summary`, for the modules `PEER_CALLERS` lists, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a
@@ -357,7 +367,7 @@ outright. See [`docs/SHELL-CONTRACT.md`](../../docs/SHELL-CONTRACT.md).
 
 ## Handing a deal to whatever quotes it
 
-`GET /api/deals/:id/transfer`, also behind `PEER_TOKEN`, hands a
+`GET /api/deals/:id/transfer`, for a caller with the `transfer` scope, hands a
 deal **still in play** to another module as a neutral document transfer
 (`shared/transfer.ts`, byte-identical in every module that speaks it). MOD-13
 Offers consumes it at `POST /api/offers/import-deal` and produces a draft quote;
@@ -376,6 +386,6 @@ Three things this module deliberately does *not* do on the way out:
 - **It changes nothing.** Exporting is a read. Where a deal sits in the pipeline
   is the salesperson's call, made in this module's own UI.
 
-With `PEER_TOKEN` unset — the standalone default — the endpoint is
+With `PEER_CALLERS` and `PEER_TOKEN` unset — the standalone default — the endpoint is
 closed and a deal never leaves. See
 [`docs/SHELL-CONTRACT.md`](../../docs/SHELL-CONTRACT.md).

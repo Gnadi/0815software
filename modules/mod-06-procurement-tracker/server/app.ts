@@ -1,7 +1,8 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { isCalendarDay, requestError, rowsOf } from './request-errors.js';
 import type Database from 'better-sqlite3';
-import { PO_STATUSES, RFQ_STATUSES, type FieldError, type InvoicedLine, type PoStatus, type RfqStatus } from '../shared/types.js';
+import { PO_STATUSES, RFQ_STATUSES, type ContactErasure, type FieldError, type InvoicedLine, type PoStatus, type RfqStatus } from '../shared/types.js';
 import { APPROVAL_RULES, APPROVAL_TIERS } from './approval-config.js';
 import {
   accessOf,
@@ -16,12 +17,18 @@ import {
   revokeCookie,
   sessionRoutes,
   type SessionCheck,
+  usesDefaultCredentials,
 } from './auth.js';
-import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
+import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
+import { mountChangeLog } from './change-log.js';
+import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
 import { exportOrderedPos } from './csv.js';
+import { eraseSupplierContact } from './erase.js';
 import { EXPORT_PROFILES, getProfile } from './export-profiles.js';
 import { noopPlatform, PeerError, type PlatformHooks } from './platform.js';
 import {
@@ -102,11 +109,9 @@ function optText(raw: unknown, field: string, errors: FieldError[], maxLength = 
   return raw;
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 function optDate(raw: unknown, field: string, errors: FieldError[]): string | null {
   if (raw === undefined || raw === null || raw === '') return null;
-  if (typeof raw !== 'string' || !DATE_RE.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) {
+  if (!isCalendarDay(raw)) {
     errors.push({ field, message: `${field} must be a date in YYYY-MM-DD format` });
     return null;
   }
@@ -160,7 +165,7 @@ function validateSupplier(input: Record<string, unknown>): SupplierInput {
   if (name === '' || name.length > 160) errors.push({ field: 'name', message: 'Name is required (max 160 characters)' });
   const contact = optText(input.contact, 'contact', errors, 160);
   const email = optText(input.email, 'email', errors, 160);
-  if (email !== null && !/^\S+@\S+\.\S+$/.test(email)) {
+  if (email !== null && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(email)) {
     errors.push({ field: 'email', message: 'Email must look like an email address' });
   }
   const notes = optText(input.notes, 'notes', errors, 500);
@@ -174,7 +179,7 @@ function validateRfq(input: Record<string, unknown>): RfqInput {
   if (title === '' || title.length > 160) errors.push({ field: 'title', message: 'Title is required (max 160 characters)' });
   const dueDate = optDate(input.due_date, 'due_date', errors);
   const note = optText(input.note, 'note', errors, 500);
-  const rawLines = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+  const rawLines = rowsOf(input.lines);
   if (rawLines.length === 0) errors.push({ field: 'lines', message: 'At least one line is required' });
   const lines: RfqLineInput[] = rawLines.map((line, i) => ({
     description: description(line.description, `lines[${i}].description`, errors),
@@ -189,7 +194,7 @@ function validatePo(input: Record<string, unknown>): PoInput {
   const errors: FieldError[] = [];
   const supplierId = id(input.supplier_id, 'supplier_id', errors);
   const note = optText(input.note, 'note', errors, 500);
-  const rawLines = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+  const rawLines = rowsOf(input.lines);
   if (rawLines.length === 0) errors.push({ field: 'lines', message: 'At least one line is required' });
   const lines: PoLineInput[] = rawLines.map((line, i) => ({
     description: description(line.description, `lines[${i}].description`, errors),
@@ -233,12 +238,12 @@ export interface AppOptions {
    */
   checkSession?: SessionCheck | null;
   /**
-   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
+   * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /**
    * The shell origins allowed to embed this module and to sign users into it
    * (SHELL_ORIGIN). Empty — the default — leaves the handoff routes unmounted
@@ -300,7 +305,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // advertising them would send people at a password that cannot work. The org
   // slug is deployment configuration, not a secret.
   app.get('/api/auth-mode', (_req, res) => {
-    res.json(loginMode);
+    res.json({ ...loginMode, defaultCredentials: usesDefaultCredentials(auth) });
   });
 
   app.post('/api/login', async (req, res) => {
@@ -350,9 +355,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // Authenticated with the platform machine token, NOT a staff session: the
   // caller is another service in the same stack. With no token configured
   // every route below is closed, which is the standalone default.
-  function requireServiceToken(req: Request): void {
-    const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !safeServiceTokenEqual(provided, serviceToken)) {
+  function requireServiceToken(req: Request, scope: PeerScope): void {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], scope)) {
       throw new DomainError(401, 'Service token required');
     }
   }
@@ -360,6 +364,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
+
   app.get('/api/inbox', inboxHandler(serviceToken, INBOX_MODULE, (person, level) => collectInbox(db, person, level)));
 
   app.get('/api/summary', (req, res, next) => {
@@ -375,7 +382,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       next();
       return;
     }
-        requireServiceToken(req);
+        requireServiceToken(req, 'read');
     res.json(moduleSummary(db, parseSummaryContext(req.query as Record<string, unknown>)));
   });
 
@@ -385,7 +392,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // destination is signed into the ticket rather than passed alongside it.
   if (handoff) {
     app.post('/api/session/handoff', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, path, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -396,7 +403,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     });
 
     app.post('/api/session/issue', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -431,7 +438,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // The three-way match, for the module that pays the invoice (MOD-04): the
   // net amount invoiced against a PO so far → may it be paid? A machine call.
   app.post('/api/match', (req, res) => {
-    requireServiceToken(req);
+    requireServiceToken(req, 'transfer');
     const input = body(req);
     const errors: FieldError[] = [];
     const poNumber = typeof input.po_number === 'string' ? input.po_number.trim() : '';
@@ -465,6 +472,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth), readOnly: ['POST /api/match'] });
   // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: MCP_COOKIE, policy: mcpPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
@@ -545,6 +554,28 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json(db.prepare('SELECT * FROM suppliers WHERE id = ?').get(req.params.id));
   });
 
+  // Erasing the person behind a supplier (server/erase.ts). `erasure` looks, `erase-contact` does it.
+  const eraseContact = async (id: number, dryRun: boolean): Promise<ContactErasure> => {
+    const report = eraseSupplierContact(db, id, { today: businessDate(), dryRun });
+    const { party_id } = db.prepare('SELECT party_id FROM suppliers WHERE id = ?').get(id) as { party_id: number | null };
+    const master = party_id === null ? 'unknown' : await platform.partyContact(party_id);
+    if (master === 'held') report.not_reached.push(`PS-11 holds a contact for this supplier too (party ${party_id}). Other modules use it: clear it there.`);
+    if (master === 'unknown' && platform.partiesConfigured) report.not_reached.push('PS-11 could not say whether it holds this contact. Look it up there.');
+    report.not_reached.push('MOD-03 and MOD-04 keep their own suppliers: erase the contact there too.');
+    return report;
+  };
+
+  app.get('/api/suppliers/:id/erasure', async (req, res) => {
+    res.json(await eraseContact(Number(req.params.id), true));
+  });
+
+  app.post('/api/suppliers/:id/erase-contact', async (req, res) => {
+    const report = await eraseContact(Number(req.params.id), false);
+    // Which rows, never whom: the trail cannot forget.
+    void platform.audit({ actor: actorOf(res, auth), action: 'supplier.contact_erased', resource: `supplier:${req.params.id}`, metadata: { fields: report.fields, documents: report.erased } });
+    res.json(report);
+  });
+
   app.delete('/api/suppliers/:id', (req, res) => {
     getSupplier(db, Number(req.params.id));
     const used = db
@@ -611,7 +642,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const errors: FieldError[] = [];
     const validUntil = optDate(input.valid_until, 'valid_until', errors);
     const note = optText(input.note, 'note', errors, 300);
-    const rawPrices = Array.isArray(input.prices) ? (input.prices as Record<string, unknown>[]) : [];
+    const rawPrices = rowsOf(input.prices);
     if (rawPrices.length === 0) errors.push({ field: 'prices', message: 'prices is required' });
     const prices = rawPrices.map((price, i) => ({
       rfqLineId: id(price.rfq_line_id, `prices[${i}].rfq_line_id`, errors),
@@ -748,7 +779,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     // Today in the business time zone: the UTC day is still yesterday until 01:00/02:00.
     const receivedOn = optDate(input.received_on, 'received_on', errors) ?? businessDate();
     const note = optText(input.note, 'note', errors, 300);
-    const raw = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+    const raw = rowsOf(input.lines);
     const lines = raw.map((line, i) => {
       const q = Number(line.quantity);
       if (!Number.isFinite(q) || q === 0 || Math.abs(q) > 1_000_000) errors.push({ field: `lines[${i}].quantity`, message: 'Quantity must be a non-zero number' });
@@ -866,6 +897,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

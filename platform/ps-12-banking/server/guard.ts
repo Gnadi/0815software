@@ -30,6 +30,9 @@
 const KNOWN_DEFAULTS = new Set([
   'dev-secret-change-me',
   'change-me',
+  // Placeholders of a file somebody was meant to fill in.
+  'CHANGE-ME',
+  'FILL-ME-IN',
   'admin',
   'agent',
   'dev-service-token',

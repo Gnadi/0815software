@@ -7,7 +7,7 @@ import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
-import { buildPlatform, noopPlatform, OfferFetchError, type PlatformHooks } from '../server/platform.js';
+import { buildPlatform, noopPlatform, OfferFetchError, type BankOrderResult, type PlatformHooks } from '../server/platform.js';
 import type { ExpenseClaimTransfer } from '../shared/expense-transfer.js';
 
 /**
@@ -79,6 +79,10 @@ function fakeTimeTracking(): PlatformHooks {
     },
     async expenseClaimPaid(info) {
       calls.push(`paid ${info.number} ${info.bill} ${info.reference}`);
+      if (refusePaid) throw new OfferFetchError(502, 'The time tracking module is unreachable');
+    },
+    async expenseClaimReturned(info) {
+      calls.push(`returned ${info.number} ${info.bill} ${info.reference}: ${info.reason}`);
       if (refusePaid) throw new OfferFetchError(502, 'The time tracking module is unreachable');
     },
   };
@@ -222,5 +226,27 @@ describe('the wire', () => {
         body: { bill: 'MOD-04:SP-2026-0001', reference: `bill ${bill.id}, paid outside a payment run`, actor: 'buchhaltung@0815software.example' },
       },
     ]);
+  });
+
+  it('a transfer the bank sends back later is reported too, and so is the one that replaces it', async () => {
+    let answer: BankOrderResult = { orderId: 'ord_1', status: 'accepted', message: null };
+    app = createApp({ db, auth, seller, bankingConfigured: true, platform: { ...fakeTimeTracking(), submitPaymentRun: async () => answer, bankOrderStatus: async () => answer } });
+    const bill = (await importClaim(CLERK).expect(201)).body;
+    const pay = async () => (await request(app).post('/api/payment-runs').set('Cookie', BOSS).send({ bill_ids: [bill.id] }).expect(201)).body;
+    const first = await pay();
+    await request(app).post(`/api/payment-runs/${first.id}/submit`).set('Cookie', BOSS).expect(200);
+    await request(app).post(`/api/payment-runs/${first.id}/mark-executed`).set('Cookie', BOSS).expect(200);
+    answer = { orderId: 'ord_1', status: 'partial', message: null, transfers: [{ end_to_end_id: first.items[0].end_to_end_id, status: 'rejected', reason: 'account closed' }], otherTransfers: 'open' };
+    refusePaid = true;
+    await request(app).post(`/api/payment-runs/${first.id}/refresh`).set('Cookie', BOSS).expect(200);
+    expect(calls.at(-1)).toBe(`returned SP-2026-0001 MOD-04:SP-2026-0001 payment run ${first.message_id}: account closed`);
+    // MOD-11 did not hear it: said on the screen, and sent again.
+    expect((await request(app).get('/api/expense-claims').set('Cookie', CLERK)).body.unreported).toEqual(['SP-2026-0001']);
+    refusePaid = false;
+    expect((await request(app).get('/api/expense-claims').set('Cookie', CLERK)).body).toMatchObject({ unreported: [], bills: [{ status: 'open', expense_reported_at: null }] });
+
+    const second = await pay();
+    await request(app).post(`/api/payment-runs/${second.id}/mark-executed`).set('Cookie', BOSS).expect(200);
+    expect(calls.at(-1)).toBe(`paid SP-2026-0001 MOD-04:SP-2026-0001 payment run ${second.message_id}`);
   });
 });

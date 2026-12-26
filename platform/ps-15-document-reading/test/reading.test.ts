@@ -255,6 +255,40 @@ describe('scans and models', () => {
     expect((await extract({ text: 'x', tier: 'small', provider: 'anthropic' }).expect(422)).body.details[0].field).toBe('tier');
   });
 
+  describe('a model that read a text is held to it', () => {
+    const TEXT = ['Muster GmbH', 'Rechnungsnummer: R-77', 'Rechnungsdatum: 01.10.2026', 'Fällig am: 15.10.2026', 'IBAN AT61 1904 3002 3457 3201', 'Nettobetrag 1.000,00', 'USt 20 % 200,00', 'Gesamtbetrag 1.200,00 EUR'].join('\n');
+    const readBy = async (data: Record<string, unknown>, text = TEXT) =>
+      (await extract({ text, tier: 'small', own: { ibans: ['DE02120300000000202051'] } }, createApp({ db, auth, ai: fakeAi({ data }).ai })).expect(200)).body as InvoiceExtraction;
+
+    it('leaves empty what is nowhere on the document, and says so', async () => {
+      const r = await readBy({ invoice_number: 'R-77', gross: '12000.00', net: '1000.00', iban: 'DE89 3704 0044 0532 0130 00', due_date: '2026-10-15' });
+      expect(r.fields).toMatchObject({ gross_cents: null, iban: null, net_cents: 100_000, invoice_number: 'R-77' });
+      expect(r.warnings.join('\n')).toMatch(/12000\.00 as gross amount, which is not on the document/);
+      expect(r.warnings.join('\n')).toMatch(/DE89370400440532013000 as IBAN, which is not on the document/);
+      expect(r.confidence).not.toHaveProperty('gross_cents');
+    });
+
+    it('marks what is printed but labelled as something else', async () => {
+      const r = await readBy({ invoice_number: 'R-77', gross: '1000.00', iban: 'AT611904300234573201', due_date: '2026-10-01' });
+      expect(r.fields).toMatchObject({ gross_cents: 100_000, due_date: '2026-10-01' });
+      expect(r.confidence).toMatchObject({ gross_cents: 'doubtful', due_date: 'doubtful', iban: 'model', invoice_number: 'model' });
+      expect(r.warnings.join('\n')).toMatch(/the label on the invoice says 1200\.00/);
+    });
+
+    it('never takes our own account for the supplier\'s, and accepts amounts however they are printed', async () => {
+      const text = `${TEXT}\nIhr Konto DE02 1203 0000 0000 2020 51\nMenge 1 234,56\nPauschale 1.500`;
+      const r = await readBy({ iban: 'DE02120300000000202051', net: '234.56', tax: '0', gross: '1500', invoice_number: 'R-77' }, text);
+      expect(r.fields).toMatchObject({ iban: null, net_cents: 23_456, tax_cents: 0, gross_cents: 150_000 });
+      expect(r.warnings.join('\n')).toMatch(/is your own/);
+    });
+
+    it('says nothing when model and document agree', async () => {
+      const r = await readBy({ invoice_number: 'R-77', issue_date: '2026-10-01', due_date: '2026-10-15', gross: '1200.00', net: '1000.00', tax: '200.00', iban: 'AT611904300234573201' });
+      expect(r.warnings).toEqual([]);
+      expect(r.confidence.gross_cents).toBe('model');
+    });
+  });
+
   it('passes PS-04\'s refusal on to the module as it is', async () => {
     const refusing: AiPlatform = { extract: async () => Promise.reject(new DomainError(409, 'No model of the class small may read this')) };
     expect((await extract({ text: 'Rechnung', tier: 'small' }, createApp({ db, auth, ai: refusing })).expect(409)).body.error).toMatch(/may read/);

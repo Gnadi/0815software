@@ -201,6 +201,22 @@ paths:
       responses:
         '201': { description: Success }
         '401': { description: Authentication required }
+  /api/instances/{id}/cancel:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      summary: End a running instance; body {reason, by}
+      tags: [ps-02-workflow-engine]
+      security: [{adminSession: []}]
+      responses:
+        '200': { description: "The instance, now failed" }
+        '401': { description: Authentication required }
+        '404': { description: Instance not found }
+        '409': { description: Instance is already terminal }
+        '422': { description: reason or by is missing }
   /api/webhooks:
     get:
       summary: Get webhooks

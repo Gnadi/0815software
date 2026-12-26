@@ -4,19 +4,19 @@ import {
   admitService,
   checkCredentials,
   clearedCookie,
-  COOKIE_NAME,
   createToken,
   parseBearer,
-  parseCookies,
   SERVICE_HEADER,
   sessionCookie,
   verifyIdentityToken,
   verifyToken,
   type AuthConfig,
   type SeamFetch,
+  sessionCookieOf,
 } from './auth.js';
-import { DomainError, fail, optionalInt, pageParams, reqText } from './errors.js';
+import { DomainError, fail, optionalDay, optionalInt, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
 import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
@@ -29,6 +29,7 @@ import {
   listObjects,
   MAX_SIGN_TTL_SECONDS,
   putObject,
+  retainedCount,
   signDownloadUrl,
   statObject,
   verifyDownload,
@@ -74,7 +75,7 @@ export function createApp(opts: AppOptions): express.Express {
   const requireCaller =
     (scopeOf: string | ((req: Request) => string)) =>
     (req: Request, res: Response, next: NextFunction): void => {
-      const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+      const token = parseBearer(req.headers.authorization) ?? sessionCookieOf(req);
       if (token && verifyToken(auth, token)) {
         next();
         return;
@@ -92,7 +93,7 @@ export function createApp(opts: AppOptions): express.Express {
       }
       if (token && auth.identityUrl) {
         const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-        void verifyIdentityToken(auth.identityUrl, token, doFetch)
+        void verifyIdentityToken(auth.identityUrl, auth.identityOrg, token, doFetch)
           .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
           .catch(() => res.status(401).json({ error: 'Authentication required' }));
         return;
@@ -115,7 +116,13 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ ok: true });
   });
 
-  const gauges: Gauge[] = [];
+  const gauges: Gauge[] = [
+    {
+      name: 'files_objects_retained',
+      help: 'Objects under retention: neither replaced nor deleted before their day.',
+      value: () => retainedCount(db, now()),
+    },
+  ];
 
   // Readiness: DB reachable and schema fully migrated (liveness is /api/health).
   app.get('/api/ready', (_req, res) => {
@@ -183,6 +190,7 @@ export function createApp(opts: AppOptions): express.Express {
         content,
         contentType: typeof b.content_type === 'string' ? b.content_type : undefined,
         metadata: (b.metadata ?? {}) as Record<string, string>,
+        retainUntil: optionalDay(b, 'retain_until', now()),
       },
       now(),
     );
@@ -217,7 +225,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   app.delete('/api/objects/:bucket/:key', requireCaller(inPathBucket), (req, res) => {
-    const deleted = deleteObject(db, req.params.bucket as string, req.params.key as string);
+    const deleted = deleteObject(db, req.params.bucket as string, req.params.key as string, now());
     if (!deleted) fail(404, 'Object not found');
     res.json({ deleted: true });
   });
@@ -230,6 +238,11 @@ export function createApp(opts: AppOptions): express.Express {
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

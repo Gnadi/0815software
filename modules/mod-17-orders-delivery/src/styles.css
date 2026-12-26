@@ -7,10 +7,12 @@
   --bg-3: #070707;
   --fg: #e8e4dc;
   --fg-dim: #a8a39a;
-  --fg-mute: #6b675f;
+  --fg-mute: #8a857b;
   --accent: #e8e4dc;
   --line: rgba(232, 228, 220, 0.12);
   --line-strong: rgba(232, 228, 220, 0.22);
+  /* The edge of something to fill in: 3:1 against the page (WCAG 1.4.11). */
+  --line-field: rgba(232, 228, 220, 0.4);
   --danger: #d98a7a;
   --font-sans: "Inter Tight", "Inter", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
@@ -45,6 +47,12 @@ button {
   background: none;
   border: none;
   padding: 0;
+}
+
+/* Where the keyboard is. Never taken away without something as visible in its place. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 a {
@@ -160,7 +168,7 @@ a {
 }
 
 .field__label {
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.8px;
   color: var(--fg-mute);
 }
@@ -174,15 +182,14 @@ a {
   padding: 10px 12px;
   background: var(--bg-3);
   color: var(--fg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius);
   font-family: var(--font-sans);
   font-size: 14px;
 }
 
 .field__input:focus {
-  outline: none;
-  border-color: var(--line-strong);
+  border-color: var(--accent);
 }
 
 .field__error {
@@ -619,11 +626,13 @@ select.field__input {
   display: grid;
   grid-template-columns: 1fr 110px 32px;
   gap: 10px;
-  align-items: end;
+  /* From the top: what a field says beneath it must not push it out of line. */
+  align-items: start;
 }
 
 .po-line__remove {
   height: 38px;
+  margin-top: 20px;
 }
 
 /* ── PO receive flow ─────────────────────────────────────────────────── */
@@ -663,6 +672,18 @@ select.field__input {
   place-items: center;
   padding: 24px;
   z-index: 10;
+  /* What a browser gives its own <dialog>: a bordered box in the middle. */
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+
+.modal::backdrop {
+  background: none;
 }
 
 .modal__backdrop {
@@ -760,6 +781,23 @@ select.field__input {
   }
 }
 
+/* On a phone a line folds: the description across, its figures beneath, three to a row. */
+@media (max-width: 700px) {
+  .po-line {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .po-line > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .po-line > .po-line__remove {
+    height: 44px;
+  }
+}
+
 /* ── Two-factor setup and recovery codes on the sign-in card ─────────── */
 .login__setup {
   display: grid;
@@ -779,4 +817,22 @@ select.field__input {
   margin: 0;
   padding-left: 1.5em;
   user-select: all;
+}
+
+/* What a number field understood, or why it did not (components/DecimalInput.tsx). */
+.field__read {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  opacity: 0.75;
+}
+.field__read--bad {
+  color: var(--danger);
+  opacity: 1;
+}
+
+/* What MOD-03 said about the order's stock, above its totals. */
+.stockline {
+  margin: 0 0 14px;
+  font-size: 12px;
 }

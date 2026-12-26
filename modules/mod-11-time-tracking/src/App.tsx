@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { AccessProvider, type AccessLevel } from './access';
-import { api, ApiError } from './api';
+import { api } from './api';
 import { AbsencesView } from './components/AbsencesView';
 import { DailyEntryView } from './components/DailyEntryView';
 import { EmployeesView } from './components/EmployeesView';
@@ -15,10 +15,17 @@ import { ProjectsView } from './components/ProjectsView';
 import { SummaryView } from './components/SummaryView';
 import { TimesheetsView } from './components/TimesheetsView';
 import { AiApps } from './components/AiApps';
+import { ChangeLog } from './components/ChangeLog';
+import { NotRunning, SignInAgain, useSession } from './session';
+import { useView, type Screens } from './view';
 
-export type View = 'my-area' | 'daily' | 'my-tasks' | 'absences' | 'expenses' | 'flex' | 'projects' | 'employees' | 'timesheets' | 'summary' | 'export' | 'ai';
+export type View = 'my-area' | 'daily' | 'my-tasks' | 'absences' | 'expenses' | 'flex' | 'projects' | 'employees' | 'timesheets' | 'summary' | 'export' | 'ai' | 'changes';
 
-const NAV: { view: View; label: string }[] = [
+/** The open screen and, from a link to one record, what to show on it first. */
+type Screen = { name: View; employee?: number; week?: string; year?: number; tab?: string; claim?: number };
+
+/** `manage`: everyone's hours at once — the server refuses them below that (server/access.ts). */
+const NAV: { view: View; label: string; manage?: true }[] = [
   { view: 'my-area', label: 'My Area' },
   { view: 'daily', label: 'Daily Entry' },
   { view: 'my-tasks', label: 'My Tasks' },
@@ -26,12 +33,35 @@ const NAV: { view: View; label: string }[] = [
   { view: 'absences', label: 'Absences' },
   { view: 'expenses', label: 'Expenses' },
   { view: 'flex', label: 'Flexitime' },
-  { view: 'summary', label: 'Summary' },
-  { view: 'export', label: 'Export' },
+  { view: 'summary', label: 'Summary', manage: true },
+  { view: 'export', label: 'Export', manage: true },
   { view: 'projects', label: 'Projects' },
   { view: 'employees', label: 'Employees' },
   { view: 'ai', label: 'AI apps' },
+  { view: 'changes', label: 'Change log', manage: true },
 ];
+
+/** Every screen, and what its address carries (src/view.ts). */
+const SCREENS: Screens<Screen> = {
+  'my-area': [],
+  daily: [],
+  'my-tasks': [],
+  timesheets: ['employee?', 'week?'],
+  absences: ['employee?', 'year?'],
+  expenses: ['tab?', 'claim?'],
+  flex: [],
+  summary: [],
+  export: [],
+  projects: [],
+  employees: [],
+  ai: [],
+  changes: [],
+};
+
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => Screen> = {
+  'expenses/claims': (id) => ({ name: 'expenses', tab: 'office', claim: Number(id) }),
+};
 
 const ME_KEY = 'mod11.me';
 
@@ -45,15 +75,16 @@ function readCachedMe(): { username: string; access: AccessLevel; employee_id: n
 }
 
 export function App() {
-  const [ready, setReady] = useState(false);
-  const [loggedOut, setLoggedOut] = useState(false);
   const [access, setAccess] = useState<AccessLevel>('view');
   const [ownEmployeeId, setOwnEmployeeId] = useState<number | null>(null);
   const [username, setUsername] = useState('');
   // Opened from the installed app without a connection: straight to capturing.
-  const [view, setView] = useState<View>(navigator.onLine ? 'my-area' : 'expenses');
+  const screen = useView<Screen>(SCREENS, () => ({ name: navigator.onLine ? 'my-area' : 'expenses' }));
+  const { setView: openScreen } = screen;
+  const view = screen.view.name;
+  const setView = useCallback((name: View) => openScreen({ name }), [openScreen]);
 
-  const load = useCallback(async () => {
+  const session = useSession(async () => {
     try {
       const me = await api.me();
       setAccess(me.access);
@@ -61,58 +92,45 @@ export function App() {
       setUsername(me.username);
       // Who was signed in, for opening the app offline. Removed on sign-out.
       localStorage.setItem(ME_KEY, JSON.stringify(me));
-      setReady(true);
-      setLoggedOut(false);
+      return me.username;
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        setLoggedOut(true);
-        return;
-      }
       // No connection: the last signed-in person may capture; the server checks the session when it is back.
       const cached = readCachedMe();
-      if (err instanceof TypeError && cached) {
-        setAccess(cached.access);
-        setOwnEmployeeId(cached.employee_id);
-        setUsername(cached.username);
-        setView('expenses');
-        setReady(true);
-        return;
-      }
-      throw err;
+      if (!(err instanceof TypeError && cached)) throw err;
+      setAccess(cached.access);
+      setOwnEmployeeId(cached.employee_id);
+      setUsername(cached.username);
+      setView('expenses');
+      return cached.username;
     }
-  }, []);
+  }, screen.restart);
+  const { onAuthLost } = session;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const onAuthLost = useCallback(() => {
-    setReady(false);
-    setView('my-area');
-    setLoggedOut(true);
-  }, []);
-
-  if (loggedOut) {
-    return <Login onSuccess={() => void load()} />;
-  }
-  if (!ready) {
-    return <div className="boot mono">LOADING…</div>;
+  if (!session.running) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
   }
 
   return (
     <AccessProvider level={access}>
       <div className="shell">
+        <SignInAgain session={session}>
+          <Login onSuccess={session.start} />
+        </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
             <span className="sidebar__num">MOD-11</span>
             <span>TIME & EXPENSES</span>
           </div>
           <nav className="sidebar__nav">
-            {NAV.map(({ view: target, label }) => (
+            {NAV.filter((n) => !n.manage || access === 'manage').map(({ view: target, label }) => (
               <button
                 key={target}
                 className={`sidebar__item mono ${target === view ? 'is-active' : ''}`}
-                onClick={() => setView(target)}
+                onClick={() => screen.go({ name: target })}
               >
                 {label}
               </button>
@@ -124,10 +142,8 @@ export function App() {
               className="sidebar__logout mono"
               onClick={() => {
                 // A shared phone keeps nothing of the last person: captures waiting, the cached login.
-                void wipeOffline()
-                  .then(() => api.logout())
-                  .catch(() => undefined)
-                  .then(onAuthLost);
+                // After the server's word: without a network the person stays signed in, and what they captured stays theirs.
+                void session.signOut(() => api.logout().then(() => wipeOffline().catch(() => undefined)));
               }}
             >
               LOG OUT ↗
@@ -137,9 +153,9 @@ export function App() {
         <main className="main">
           {view === 'my-area' && <MyAreaView onNavigate={setView} onAuthLost={onAuthLost} />}
           {view === 'daily' && <DailyEntryView ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
-          {view === 'timesheets' && <TimesheetsView ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
-          {view === 'absences' && <AbsencesView ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
-          {view === 'expenses' && <ExpensesView username={username} ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
+          {view === 'timesheets' && <TimesheetsView link={screen.view} ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
+          {view === 'absences' && <AbsencesView link={screen.view} ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
+          {view === 'expenses' && <ExpensesView link={screen.view} username={username} ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
           {view === 'my-tasks' && <MyTasksView onAuthLost={onAuthLost} />}
           {view === 'flex' && <FlexView ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
           {view === 'summary' && <SummaryView onAuthLost={onAuthLost} />}
@@ -147,6 +163,7 @@ export function App() {
           {view === 'projects' && <ProjectsView onAuthLost={onAuthLost} />}
           {view === 'employees' && <EmployeesView onAuthLost={onAuthLost} />}
           {view === 'ai' && <AiApps onAuthLost={onAuthLost} />}
+          {view === 'changes' && <ChangeLog records={RECORDS} onOpen={openScreen} onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

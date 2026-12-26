@@ -160,13 +160,14 @@ Option B, plus the line-item hand-off from Option A layered on top of it.
 **[PS-11 Customers](../platform/ps-11-customers)** owns the party master record
 — customers and, as a `self` party, the stack owner's own seller identity. Its
 one interesting operation is `POST /api/parties/resolve`: find-or-create with a
-fixed matching order (the caller's own reference, then VAT id, then email, then
-create) that reports which rule fired and **enriches a matched record without
+fixed matching order (the caller's own reference, then VAT id, then email —
+unless the VAT ids say it is another company — then create) that reports which rule fired and **enriches a matched record without
 overwriting what it already knows**. `party_refs` is the migration path the
 analysis called for: a module keeps its own row ids forever and registers them,
 so two modules importing the same customer converge on one party. Erasure
 anonymizes in place and keeps the id, so every module's foreign reference stays
-valid.
+valid; it covers the duplicates merged into a record, and no later import fills
+the record again.
 
 **Both modules consume it optionally.** MOD-13 registers a customer with PS-11
 when `CUSTOMERS_URL` is set; MOD-04 resolves an imported customer through it and
@@ -210,6 +211,21 @@ neither a VAT id nor an email to match on. `POST /api/parties/:id/merge` moves
 references onto the survivor, enriches it without overwriting, and **keeps the
 loser's row as a redirect** — so a module still holding the old id reads the
 surviving record and no foreign key breaks.
+
+**Wrong links repair themselves.** Until December 2026 a shared email could link
+a customer to another company. A reference whose record has another VAT id *and*
+another name is moved by the next `resolve`; MOD-04 and MOD-13 compare their
+links with PS-11 at start-up (`server/party-links.ts`), link the wrong ones anew
+and log their customer ids. Not undone: documents already sent to the wrong
+company, and fields that company's record was missing and took over from the
+other one (address, contact) — look at the records the log names. Suppliers
+(MOD-06) and CRM companies (MOD-10) carry no VAT id, so nothing there can tell a
+wrong link from a right one.
+
+**Missing links are made good.** A row written while PS-11 was away, or before
+the stack had one, has no link — and a dashboard filtered by that customer shows
+none of it. MOD-04, 06, 10 and 13 ask again for every row without one, at
+start-up and every quarter of an hour (`server/party-backfill.ts`).
 
 **What this leaves open.** MOD-03 Inventory's supplier table has not been
 migrated; it will arrive the same way MOD-06's did. MOD-01 Customer Portal is

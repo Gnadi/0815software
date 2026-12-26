@@ -52,7 +52,7 @@ self.addEventListener('fetch', (event) => {
 /* ── Push and the app badge (docs/NOTIFICATIONS-PLAN.md) ──────────────────
  * A push carries what PS-03 encrypted for this device: a title that is safe on
  * a lock screen, a body (the details only if the person chose that), and which
- * module to open. It never carries a count: the badge is asked for here, from
+ * module to open, at which record. It never carries a count: the badge is asked for here, from
  * /api/inbox/count with this app's own session, so it is always what the
  * modules say waits now — never a number that drifted. Signed out or offline,
  * the badge becomes a plain dot: something is new, sign in to see it.
@@ -94,22 +94,20 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const { module } = event.notification.data || {};
-  // The app opens the module the notification is about (a shell reads ?open=).
-  const target = module ? `/?open=${encodeURIComponent(module)}` : '/';
+  const { module, href } = event.notification.data || {};
+  // The app opens the record the notification is about (a shell reads ?open= and
+  // ?path=, src/wanted.ts). `href` only ever travels as a value: what opens here
+  // is this app's own address, whatever the notification says.
+  const target = module ? `/?open=${encodeURIComponent(module)}${href ? `&path=${encodeURIComponent(href)}` : ''}` : '/';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
       for (const win of windows) {
         if (new URL(win.url).origin === self.location.origin && 'focus' in win) {
-          win.postMessage({ type: 'open', module: module || null });
+          win.postMessage({ type: 'open', module: module || null, href: href || null });
           return win.focus();
         }
       }
       return self.clients.openWindow(target);
     }),
   );
-});
-
-self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'recount') event.waitUntil(recountBadge());
 });

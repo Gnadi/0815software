@@ -59,6 +59,7 @@ redirect it.
 | `POST /api/connections/:id/mail/probe` | Log in, select the folder, count what is unread — the "test connection" button. |
 | `POST /api/connections/:id/mail/fetch` `{ limit? }` | The oldest unread messages (default 20, at most 100), **parsed**: sender, subject, threading ids, readable text, attachments (base64), and `automated` — why it looks machine-sent (RFC 3834 auto-reply, bounce, mailing list), or null. **Nothing is marked read.** |
 | `POST /api/connections/:id/mail/ack` `{ uidvalidity, uids }` | Mark messages read once the consumer stored them. UIDs mean something only within one UIDVALIDITY; if the folder was rebuilt since the fetch, nothing is marked and the answer is **409**. |
+| `GET /api/export?subject=` | Admin, or the operator's token (scope `export`): connected accounts, remembered sign-ins and calls of one person — never a credential. |
 
 Read and acknowledge are separate on purpose: should anything fail between
 the two, the message is still unread and comes back — and the consumer
@@ -72,7 +73,9 @@ administrator's.
 Limits: a message over `MAIL_MAX_MESSAGE_BYTES` (10 MiB) comes as headers only
 (`body_omitted: true`); one fetch carries at most `MAIL_MAX_FETCH_BYTES`
 (25 MiB) and leaves the rest for the next (`remaining`); the mail server gets
-`MAIL_TIMEOUT_SECONDS` (30) to answer. A refused login or an unreachable
+`MAIL_TIMEOUT_SECONDS` (30) to answer. A message whose body cannot be
+read — malformed, or built to keep the parser busy past five seconds — also
+comes as headers only, so one message never holds up the mailbox. A refused login or an unreachable
 server is **502** and recorded on the connection's events — what failed,
 never a password or a message.
 
@@ -148,7 +151,8 @@ most). No sign-in. The admin approves a **rule**, pinned in the version
 also reads company data may read the web at all. Such a run (the caller sends
 `company_data: true`) reads **only listed websites and never searches**: a
 query or an address the agent composes would otherwise be a way out for that
-data. Each redirect is judged again, host and rule, before it is followed;
+data. A run whose **browser is signed in** somewhere counts as one, whatever
+the caller sent: PS-05 asks PS-13, and no answer counts as yes. Each redirect is judged again, host and rule, before it is followed;
 private addresses never pass the egress guard. Changing the rule or the
 provider marks an approved connector `changed`; the key alone does not.
 
@@ -181,7 +185,7 @@ days; the next session of that agent for that person starts with them. Every cli
 | `POST /api/gateway/connectors/:id/connect` · `DELETE …/accounts/:person` | Start a person's sign-in `{ person, return_to }` → `{ authorize_url }`; remove an account. `return_to` must be on `GATEWAY_RETURN_ORIGINS`. |
 | `GET /oauth/client.json` · `GET /oauth/callback` | Public: the client document; the sign-in's return, which redirects to `return_to` with `connected=1` or `error=…`. |
 | `GET /api/gateway/catalogue?person=` | The approved actions as `<prefix>.<name>` with the approved text and schema, and whether this person can use them now (`ready`, `reason`). |
-| `POST /api/gateway/call` | `{ connector_id, action, arguments, person, run_id?, company_data?, approved_by?, agent? }` → `{ result, text, bytes, version, cost_microcents }`. 409 not approved / changed / withdrawn / write without `approved_by` = `person` / not connected, 403 not on the company list, 422 arguments outside the schema, 429 daily limit. |
+| `POST /api/gateway/call` | `{ connector_id, action, arguments, person, run_id?, company_data?, approved_by?, agent?, idempotency_key?, repeat? }` → `{ result, text, bytes, version, cost_microcents }`. 409 not approved / changed / withdrawn / write without `approved_by` = `person` / not connected, 403 not on the company list, 422 arguments outside the schema, 429 daily limit. A write with an `idempotency_key` is carried out once: repeated after it went through it answers `{ already_done, at }` (409 with other arguments), and one that got no answer is a **504** — it may have been carried out — until the caller sends `repeat: true` because its person checked. |
 | `GET /api/gateway/calls` | The call log, paged, `?connector_id=&person=&run_id=`. |
 | `POST /api/gateway/browser/wait` · `/close` | `{ connector_id, person, run_id, wait?, timeout_ms? }` — the person's answer to a browser action, long-polled (≤ 25 s); the run's browser closes. |
 | `POST /api/gateway/browser/files/give` | `{ connector_id, person, run_id, name, content }` — a file (base64, ≤ 10 MB) for the run's browser to upload after its person's yes; passed to PS-13, never stored. The one route with a larger body, read only after the caller is admitted. |
@@ -195,7 +199,7 @@ All `/api/gateway` routes take an admin session or a machine token granted
 
 | Layer   | Choice                                      |
 | ------- | ------------------------------------------- |
-| API     | Node 20+ · Express 5 · TypeScript (strict)  |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict)  |
 | Storage | better-sqlite3 (single file, zero services) |
 | Crypto  | AES-256-GCM (credentials) + HMAC-SHA256 (webhooks) |
 | Tests   | Vitest + Supertest (injected fetch)         |
@@ -205,14 +209,15 @@ built-in `fetch`.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd platform/ps-05-integration-hub
 npm install
 # a real 32-byte key is required in production; the dev default is all-zero:
 export INTEGRATION_ENCRYPTION_KEY=$(openssl rand -hex 32)
-npm run seed        # optional — the server also seeds an empty DB on boot
+npm run seed        # optional — in development the server also seeds an empty DB on boot;
+                    # production loads example data only with DEMO_DATA=true
 npm run dev:api     # API on http://localhost:4005
 ```
 
@@ -246,7 +251,7 @@ receiver is public but signature-verified. Errors are `{ error, details? }`.
 | ------------- | ------- |
 | `GET /api/providers` | The provider registry. |
 | `GET/POST /api/connections`, `GET /api/connections/:id` | List / create / fetch (credentials redacted). |
-| `DELETE /api/connections/:id` · `POST /api/connections/:id/refresh` | Revoke / refresh the connection's token. |
+| `DELETE /api/connections/:id` · `POST /api/connections/:id/refresh` | Revoke (the credentials are deleted; proxy, GraphQL, refresh and sync answer 409 from then on) / refresh the connection's token. |
 | `GET /api/connections/:provider/authorize` · `/callback` | OAuth connect flow (real when configured, mock otherwise). |
 | `POST /api/connections/:id/proxy` · `/graphql` | Generic REST / GraphQL proxy with injected auth. |
 | `GET /api/webhook-events`, `GET /api/webhook-events/:id` | Inbound webhook log, newest first. The list is paged — `?limit=` (default 50, max 200), `?offset=` — and answers `{ webhook_events, total, limit, offset }`. |
@@ -254,10 +259,11 @@ receiver is public but signature-verified. Errors are `{ error, details? }`.
 
 ## Consumed by
 
-Business Modules, over this API — MOD-12 reads its support mailbox through
-the mail routes. The Integration Hub depends on no Business Module. Set `IDENTITY_URL` (see [`.env.example`](./.env.example)) to verify
+Business Modules, over this API — MOD-12 reads its support mailbox and MOD-04
+the one suppliers send invoices to through the mail routes. The Integration Hub depends on no Business Module. Set `IDENTITY_URL` (see [`.env.example`](./.env.example)) to verify
 end-user callers against PS-01's `POST /api/tokens/verify`; unset, the
 service runs standalone on its own admin/service-token.
+Only administrators of the organization named in `IDENTITY_ORG` are admitted, and the service refuses to start with `IDENTITY_URL` alone: every organization's owner holds `platform:admin` — of their own.
 
 ## Tests
 

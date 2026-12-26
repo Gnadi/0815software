@@ -2,14 +2,16 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { Item } from '../../shared/types';
 import { useCan } from '../access';
 import { api, ApiError } from '../api';
+import { fmtDate } from '../when';
 
 /**
  * The example screen. It shows the pattern every screen should follow: the
  * server enforces access (server/access.ts), and the UI only HIDES what the
  * person cannot do (src/access.tsx: `useCan`, `<Can>`), so nobody is offered a
- * button that answers 403.
+ * button that answers 403. `itemId` comes from a link: a shell, a notification
+ * or the change log open that one record.
  */
-export function ItemsView({ onAuthLost }: { onAuthLost: () => void }) {
+export function ItemsView({ itemId, onShowAll, onAuthLost }: { itemId?: number; onShowAll: () => void; onAuthLost: () => void }) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
@@ -23,13 +25,13 @@ export function ItemsView({ onAuthLost }: { onAuthLost: () => void }) {
       setError('');
       try {
         await action();
-        setItems((await api.items()).items);
+        setItems(itemId === undefined ? (await api.items()).items : [(await api.item(itemId)).item]);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) onAuthLost();
         else setError(err instanceof ApiError ? err.message : 'Something went wrong');
       }
     },
-    [onAuthLost],
+    [itemId, onAuthLost],
   );
 
   useEffect(() => {
@@ -53,12 +55,17 @@ export function ItemsView({ onAuthLost }: { onAuthLost: () => void }) {
           <h1 className="resource__title">Items</h1>
         </div>
       </header>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
-      {canEdit && (
+      {itemId !== undefined && (
+        <button className="btn" onClick={onShowAll}>
+          SHOW ALL ITEMS
+        </button>
+      )}
+      {canEdit && itemId === undefined && (
         <form className="toolbar" onSubmit={create}>
-          <input className="field__input" placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-          <input className="field__input" placeholder="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
+          <input aria-label="Title" className="field__input" placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <input aria-label="Notes" className="field__input" placeholder="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
           <button className="btn btn--primary" type="submit" disabled={title.trim() === ''}>
             ADD
           </button>
@@ -92,7 +99,7 @@ export function ItemsView({ onAuthLost }: { onAuthLost: () => void }) {
                   {item.notes && <div className="note-cell">{item.notes}</div>}
                 </td>
                 <td className="mono">{item.status.toUpperCase()}</td>
-                <td className="mono">{item.updated_at.slice(0, 10)}</td>
+                <td className="mono">{fmtDate(item.updated_at)}</td>
                 <td className="table__rowactions">
                   {canEdit && (
                     <button
@@ -105,11 +112,6 @@ export function ItemsView({ onAuthLost }: { onAuthLost: () => void }) {
                   {canManage && (
                     <button className="rowbtn mono" onClick={() => void guard(() => api.archive(item.id))}>
                       ARCHIVE
-                    </button>
-                  )}
-                  {canEdit && (
-                    <button className="rowbtn rowbtn--danger mono" onClick={() => void guard(() => api.remove(item.id))}>
-                      DELETE
                     </button>
                   )}
                 </td>

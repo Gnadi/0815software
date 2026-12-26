@@ -246,6 +246,23 @@ async function ps13<T>(seam: BrowserSeam, method: string, path: string, body?: u
   return answer as T;
 }
 
+/**
+ * Whether a browser of this run is signed in somewhere. What the agent read
+ * there is as confidential as company data, and the web connector would carry
+ * it out in an address just as well — so its calls go by the same rule. An
+ * answer that does not come counts as yes.
+ */
+export async function runSignedIn(db: Database.Database, seam: BrowserSeam | null, person: string, runId: string | null): Promise<boolean> {
+  if (!runId) return false;
+  const rows = db.prepare('SELECT session_id FROM gateway_browser_sessions WHERE person = ? AND run_id = ?').all(person, runId) as { session_id: number }[];
+  if (rows.length === 0) return false;
+  if (!seam) return true;
+  const answers = await Promise.all(
+    rows.map((r) => ps13<{ session: { signed_in?: boolean } }>(seam, 'GET', `/api/sessions/${r.session_id}`, undefined, 10_000).then((a) => a.session.signed_in !== false).catch(() => true)),
+  );
+  return answers.includes(true);
+}
+
 /** The run's session at PS-13: opened with the pinned rule on its first action, the same one after. */
 async function sessionFor(db: Database.Database, seam: BrowserSeam, input: { connectorId: number; person: string; runId: string; agent: string | null; rule: BrowserRule; companyData: boolean }, now: string): Promise<number> {
   const row = db.prepare('SELECT session_id FROM gateway_browser_sessions WHERE connector_id = ? AND person = ? AND run_id = ?').get(input.connectorId, input.person, input.runId) as { session_id: number } | undefined;

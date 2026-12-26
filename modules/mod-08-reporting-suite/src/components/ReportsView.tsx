@@ -66,10 +66,10 @@ export function ReportsView({ onOpen, onNew, onEdit, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search reports"
           className="field__input toolbar__search"
           placeholder="Search reports…"
           value={search}

@@ -83,7 +83,7 @@ const gateway: ModelGateway = {
     return [{ id: 7, label: 'Firmenmodell', personal_data: true, supports_tools: true, demo: false }];
   },
   async chat(input: ModelChatInput): Promise<ModelChatResult> {
-    const base = { id: 1, model_id: 7, provider: 'x', model: 'm', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
+    const base = { id: 1, model_id: 7, provider: 'mock' as const, model: 'm', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
     const tools = input.messages.filter((m) => m.role === 'tool');
     if (tools.length === 0) return { ...base, text: '', tool_calls: [{ id: 'c1', name: 'browser__open', arguments: { url: 'https://portal.example.at/' } }], stop_reason: 'tool_calls' };
     if (tools.length === 1) return { ...base, text: '', tool_calls: [{ id: 'c2', name: 'browser__click', arguments: { ref: 'e5' } }], stop_reason: 'tool_calls' };

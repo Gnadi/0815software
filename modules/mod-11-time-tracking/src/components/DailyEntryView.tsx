@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { rateOn } from '../../shared/rates';
 import type { DaySheet, Employee, Project } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { addDays, fmtEur, fmtHm, todayIso } from '../format';
+import { newClientId } from '../pwa/outbox';
+import { useBusy } from '../busy';
+import { addDays, fmtEur, fmtHm, parseDuration, todayIso } from '../format';
 import { Can, useCan } from '../access';
 import { TimerWidget } from './TimerWidget';
+import { fmtTime } from '../when';
 
 interface Props {
   /**
@@ -25,41 +29,12 @@ interface RowDraft {
 
 const EMPTY_ROW: RowDraft = { project_id: '', task_id: '', hours: '', billable: null, note: '' };
 
-/**
- * Parse a duration into whole minutes. Accepts "90" or "90m" (minutes),
- * "1:30" (h:mm), or "1.5" / "1,5" (decimal hours). Returns null if the
- * value is empty or unparseable.
- */
-function parseMinutes(raw: string): number | null {
-  const s = raw.trim().toLowerCase();
-  if (!s) return null;
-  if (s.includes(':')) {
-    const [h, m] = s.split(':');
-    const hi = Number(h);
-    const mi = Number(m);
-    if (!Number.isInteger(hi) || !Number.isInteger(mi) || mi < 0 || mi > 59) return null;
-    return hi * 60 + mi;
-  }
-  if (s.endsWith('m')) {
-    const n = Number(s.slice(0, -1));
-    return Number.isInteger(n) && n > 0 ? n : null;
-  }
-  if (s.endsWith('h')) {
-    const n = Number(s.slice(0, -1).replace(',', '.'));
-    return n > 0 ? Math.round(n * 60) : null;
-  }
-  // Bare number: integer ⇒ minutes, fractional ⇒ decimal hours.
-  const n = Number(s.replace(',', '.'));
-  if (Number.isNaN(n) || n <= 0) return null;
-  return Number.isInteger(n) ? n : Math.round(n * 60);
-}
-
 const DRAFT_KEY = 'mod11.dailyDraft';
 
 export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
-  const canEdit = useCan('edit');
   const canManage = useCan('manage');
-  const lockedToSelf = canEdit && !canManage;
+  // Below `manage` there is only one's own sheet to read, whatever the level.
+  const lockedToSelf = !canManage;
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [employeeId, setEmployeeId] = useState<number | null>(null);
@@ -113,12 +88,18 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
     else localStorage.setItem(DRAFT_KEY, JSON.stringify({ employeeId, date, row }));
   }, [row, employeeId, date]);
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const loadSheet = useCallback(async () => {
+    const asked = ++latest.current;
     if (employeeId === null) return;
     try {
-      setSheet(await api.day(employeeId, date));
+      const found = await api.day(employeeId, date);
+      if (asked !== latest.current) return;
+      setSheet(found);
       setError('');
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load');
     }
@@ -133,15 +114,19 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
     [projects, row.project_id],
   );
 
-  const parsedMinutes = parseMinutes(row.hours);
+  const parsedMinutes = parseDuration(row.hours);
   const canAdd =
     employeeId !== null && row.project_id !== '' && parsedMinutes !== null && !sheet?.locked;
+
+  const { busy, once } = useBusy();
+  /** What was sent last, and under which name: the same row sent again is the same entry. */
+  const sent = useRef<{ row: string; clientId: string } | null>(null);
 
   async function addRow() {
     if (!canAdd || employeeId === null) return;
     setError('');
     try {
-      await api.createEntry({
+      const values = {
         employee_id: employeeId,
         project_id: Number(row.project_id),
         task_id: row.task_id ? Number(row.task_id) : null,
@@ -149,7 +134,10 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
         minutes: parsedMinutes,
         billable: row.billable, // null ⇒ inherit project default
         note: row.note || null,
-      });
+      };
+      if (sent.current?.row !== JSON.stringify(values)) sent.current = { row: JSON.stringify(values), clientId: newClientId() };
+      await api.createEntry({ ...values, client_id: sent.current.clientId });
+      sent.current = null;
       setRow(EMPTY_ROW);
       localStorage.removeItem(DRAFT_KEY);
       await loadSheet();
@@ -158,7 +146,8 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
     }
   }
 
-  async function deleteRow(id: number) {
+  async function deleteRow(id: number, what: string) {
+    if (!window.confirm(`Delete ${what}?`)) return;
     setError('');
     try {
       await api.deleteEntry(id);
@@ -179,14 +168,14 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
           <p className="resource__desc">
             Pick a person and a day, then add rows fast. Durations accept <span className="mono">90</span>,{' '}
             <span className="mono">1:30</span> or <span className="mono">1.5</span>. Your in-progress row
-            survives a reload (saved locally). Entries in an approved week are locked.
+            survives a reload (saved locally). Entries in a submitted or approved week are locked.
           </p>
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {lockedToSelf && ownEmployeeId === null && (
-        <div className="resource__error mono">NO EMPLOYEE RECORD CARRIES YOUR EMAIL — ASK A MANAGER TO ADD IT</div>
+        <div className="resource__error mono" role="alert">NO EMPLOYEE RECORD CARRIES YOUR EMAIL — ASK A MANAGER TO ADD IT</div>
       )}
 
       {employeeId !== null && date === todayIso() && (
@@ -194,7 +183,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
       )}
 
       <div className="toolbar">
-        <select
+        <select aria-label="Person"
           className="field__input toolbar__filter"
           value={employeeId ?? ''}
           disabled={lockedToSelf}
@@ -209,7 +198,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
         <button className="rowbtn" onClick={() => setDate(addDays(date, -1))}>
           ‹ PREV
         </button>
-        <input
+        <input aria-label="Date"
           className="field__input toolbar__filter"
           type="date"
           value={date}
@@ -230,7 +219,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
 
       {sheet?.locked && (
         <div className="lockbar mono">
-          ⚿ THIS WEEK IS APPROVED — ENTRIES ARE LOCKED. Reject the week from Timesheets to edit again.
+          ⚿ THIS WEEK IS SUBMITTED OR APPROVED — ENTRIES ARE LOCKED. While it is only submitted, withdraw it under Timesheets to edit again.
         </div>
       )}
 
@@ -252,7 +241,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
               <tr key={entry.id}>
                 <td>{entry.project_name}</td>
                 <td className="mono">{entry.task_name ?? '—'}</td>
-                <td className="mono" title={entry.timer ? `Timer ${entry.timer.started_at.slice(11, 16)}–${entry.timer.stopped_at.slice(11, 16)} UTC${entry.timer.capped ? ' · capped: the clock ran on past midnight or the daily maximum' : ''}` : undefined}>
+                <td className="mono" title={entry.timer ? `Timer ${fmtTime(entry.timer.started_at)}–${fmtTime(entry.timer.stopped_at)}${entry.timer.capped ? ' · capped: the clock ran on past midnight or the daily maximum' : ''}` : undefined}>
                   {fmtHm(entry.minutes)}
                   {entry.timer && <span className={entry.timer.capped ? 'qty-neg' : 'table__id'}> ⏱{entry.timer.capped ? ' CAPPED' : ''}</span>}
                 </td>
@@ -269,9 +258,9 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                   <Can>
                     <button
                       className="rowbtn rowbtn--danger"
-                      onClick={() => void deleteRow(entry.id)}
-                      disabled={entry.locked}
-                      title={entry.locked ? 'Approved week — locked' : ''}
+                      onClick={() => void once(() => deleteRow(entry.id, `${fmtHm(entry.minutes)} on ${entry.project_name}`))}
+                      disabled={entry.locked || busy}
+                      title={entry.locked ? 'Submitted or approved week — locked' : ''}
                     >
                       DEL
                     </button>
@@ -290,7 +279,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
               <Can>
                 <tr className="addrow">
                   <td>
-                    <select
+                    <select aria-label="Project"
                       className="field__input"
                       value={row.project_id}
                       onChange={(e) => setRow({ ...row, project_id: e.target.value, task_id: '' })}
@@ -304,7 +293,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                     </select>
                   </td>
                   <td>
-                    <select
+                    <select aria-label="Task"
                       className="field__input"
                       value={row.task_id}
                       onChange={(e) => setRow({ ...row, task_id: e.target.value })}
@@ -321,15 +310,20 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                     </select>
                   </td>
                   <td>
-                    <input
+                    <input aria-label="Time, e.g. 1:30"
                       className="field__input field__input--narrow mono"
                       placeholder="1:30"
                       value={row.hours}
                       onChange={(e) => setRow({ ...row, hours: e.target.value })}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') void addRow();
+                        if (e.key === 'Enter') void once(addRow);
                       }}
                     />
+                    {row.hours.trim() !== '' && (
+                      <span className={`field__read mono ${parsedMinutes === null ? 'field__read--bad' : ''}`}>
+                        {parsedMinutes === null ? 'e.g. 1:30, 1,5 or 90m' : `= ${fmtHm(parsedMinutes)}`}
+                      </span>
+                    )}
                   </td>
                   <td>
                     <button
@@ -341,22 +335,22 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                   </td>
                   <td className="mono">
                     {parsedMinutes !== null && effectiveBillable && selectedProject
-                      ? fmtEur(Math.round((parsedMinutes * selectedProject.rate_cents) / 60))
+                      ? fmtEur(Math.round((parsedMinutes * rateOn(selectedProject.rates, date)) / 60))
                       : '—'}
                   </td>
                   <td>
-                    <input
+                    <input aria-label="Note"
                       className="field__input"
                       placeholder="note"
                       value={row.note}
                       onChange={(e) => setRow({ ...row, note: e.target.value })}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') void addRow();
+                        if (e.key === 'Enter') void once(addRow);
                       }}
                     />
                   </td>
                   <td>
-                    <button className="btn btn--primary btn--sm" onClick={() => void addRow()} disabled={!canAdd}>
+                    <button className="btn btn--primary btn--sm" onClick={() => void once(addRow)} disabled={!canAdd || busy}>
                       ADD
                     </button>
                   </td>

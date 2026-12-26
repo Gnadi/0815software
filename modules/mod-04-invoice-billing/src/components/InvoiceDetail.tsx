@@ -1,11 +1,16 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { computeTotals } from '../../shared/money';
-import type { CreditNote, InvoiceDetail as Detail } from '../../shared/types';
-import { api, ApiError, creditNotePdfUrl, ebInterfaceUrl, invoicePdfUrl, xrechnungUrl, zugferdUrl, type EInvoiceStatus } from '../api';
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
+import { computeTotals, creditVatRounding, withVatRounding } from '../../shared/money';
+import type { CreditNote, InvoiceDetail as Detail, Payment, PaymentReversalKind } from '../../shared/types';
+import { api, ApiError, creditNotePdfUrl, ebInterfaceUrl, invoiceAccountPdfUrl, invoicePdfUrl, xrechnungUrl, zugferdUrl, type EInvoiceStatus } from '../api';
 import { centsToInput, fmtDate, fmtEur, fmtQty, parseEurToCents } from '../format';
+import { decimalText, parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { UNITS, withUnit, type UnitCode } from '../../shared/units';
 import { PaymentBadge, StatusBadge } from './StatusBadge';
 import { Can } from '../access';
+import { OnlinePayments } from './OnlinePayments';
+import { fmtRate } from '../../shared/vat';
+import { Modal } from './Modal';
 
 interface Props {
   id: number;
@@ -24,6 +29,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
   const [cancelReason, setCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
   const [crediting, setCrediting] = useState(false);
+  const [reversing, setReversing] = useState<Payment | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payDate, setPayDate] = useState('');
   const [payNote, setPayNote] = useState('');
@@ -65,9 +71,8 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
 
   function submitPayment(event: FormEvent) {
     event.preventDefault();
-    // Unparsable text goes to the server as -1 so its 422 is the message shown;
-    // a hand-rolled parse read "1.200" as 1,20 €.
-    const cents = parseEurToCents(payAmount) ?? -1;
+    const cents = parseEurToCents(payAmount);
+    if (cents === null) return; // the field says so and holds the form
     void run(
       () =>
         api.recordPayment(id, {
@@ -83,7 +88,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
     );
   }
 
-  if (error) return <div className="resource__error mono">{error}</div>;
+  if (error) return <div className="resource__error mono" role="alert">{error}</div>;
   if (!invoice) return <div className="boot mono">LOADING…</div>;
 
   const isDraft = invoice.status === 'draft';
@@ -110,12 +115,30 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
             {invoice.due_date && <> · due {fmtDate(invoice.due_date)}</>}
             {' · '}
             <StatusBadge status={invoice.status} overdue={invoice.overdue} />
+            {invoice.origin_reference && <> · bills {invoice.origin_reference.replace(/^mod-17-orders-delivery:/, '')}</>}
+            {invoice.replaces.length > 0 && <> · replaces {invoice.replaces.map((r) => r.number).join(', ')}</>}
           </p>
         </div>
         <div className="resource__actions">
           <a className="btn btn--ghost" href={invoicePdfUrl(invoice.id)} target="_blank" rel="noreferrer">
             PDF ↓
           </a>
+          {invoice.status === 'cancelled' && (
+            <a className="btn btn--ghost" href={invoicePdfUrl(invoice.id, 'cancellation')} target="_blank" rel="noreferrer">
+              CANCELLATION PDF ↓
+            </a>
+          )}
+          {!isDraft && (invoice.status === 'cancelled' || invoice.paid_cents > 0) && (
+            <a
+              className="btn btn--ghost"
+              href={invoiceAccountPdfUrl(invoice.id)}
+              target="_blank"
+              rel="noreferrer"
+              title="With what was paid, or the cancellation — for information; the PDF beside it is the invoice as it went out"
+            >
+              WITH ACCOUNT STATUS ↓
+            </a>
+          )}
           {isDraft && (
             <>
               <Can>
@@ -137,7 +160,15 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
                 </button>
               </Can>
               <Can>
-                <button className="btn btn--primary" disabled={busy} onClick={() => void run(() => api.finalize(invoice.id))}>
+                <button
+                  className="btn btn--primary"
+                  disabled={busy}
+                  onClick={() => {
+                    if (window.confirm(`Send this invoice to ${invoice.customer_name} over ${fmtEur(invoice.gross_cents)}? It gets its number and can no longer be changed — only cancelled or credited.`)) {
+                      void run(() => api.finalize(invoice.id));
+                    }
+                  }}
+                >
                   SEND — ASSIGN NUMBER →
                 </button>
               </Can>
@@ -160,10 +191,10 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
         </div>
       </div>
 
-      {actionError && <div className="resource__error mono">{actionError}</div>}
+      {actionError && <div className="resource__error mono" role="alert">{actionError}</div>}
 
       {invoice.status === 'cancelled' && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           CANCELLED {invoice.cancelled_on ? fmtDate(invoice.cancelled_on) : ''} — {invoice.cancellation_reason}
           {' · '}the number {invoice.number} is kept; issue a new invoice for corrections.
         </div>
@@ -220,7 +251,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
                 <td>{line.description}</td>
                 <td className="table__num mono" style={{ textAlign: 'right' }}>{withUnit(fmtQty(line.quantity), line.unit)}</td>
                 <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(line.unit_price_cents)}</td>
-                <td className="table__num mono" style={{ textAlign: 'right' }}>{line.vat_rate}%</td>
+                <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtRate(line.vat_rate)}%</td>
                 <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(line.net_cents)}</td>
               </tr>
             ))}
@@ -233,7 +264,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
         {invoice.vat_breakdown.map((r) => (
           <div key={r.rate} className="totals__row mono">
             <span>
-              {r.rate}% OF {fmtEur(r.base_cents)}
+              {fmtRate(r.rate)}% OF {fmtEur(r.base_cents)}
             </span>
             <span className="table__num">{fmtEur(r.vat_cents)}</span>
           </div>
@@ -326,19 +357,40 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
                   <th className="mono">DATE</th>
                   <th className="mono" style={{ textAlign: 'right' }}>AMOUNT</th>
                   <th className="mono">NOTE</th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
                 {invoice.payments.map((p) => (
-                  <tr key={p.id}>
-                    <td className="mono table__id">{p.date}</td>
-                    <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(p.amount_cents)}</td>
-                    <td className="note-cell">{p.note}</td>
-                  </tr>
+                  <Fragment key={p.id}>
+                    <tr>
+                      <td className="mono table__id">{p.date}</td>
+                      <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(p.amount_cents)}</td>
+                      <td className="note-cell">{p.note}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        {leftOf(p) > 0 && (
+                          <Can level="manage">
+                            <button className="linklike" type="button" onClick={() => setReversing(p)}>
+                              Take back
+                            </button>
+                          </Can>
+                        )}
+                      </td>
+                    </tr>
+                    {p.reversals.map((r) => (
+                      <tr key={`r${r.id}`}>
+                        <td className="mono table__id">{r.date}</td>
+                        <td className="table__num mono" style={{ textAlign: 'right' }}>−{fmtEur(r.amount_cents)}</td>
+                        <td className="note-cell" colSpan={2}>
+                          {REVERSAL_LABELS[r.kind]}: {r.reason} ({r.actor})
+                        </td>
+                      </tr>
+                    ))}
+                  </Fragment>
                 ))}
                 {invoice.payments.length === 0 && (
                   <tr>
-                    <td className="table__empty mono" colSpan={3}>
+                    <td className="table__empty mono" colSpan={4}>
                       NO PAYMENTS RECORDED
                     </td>
                   </tr>
@@ -354,12 +406,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
                   <span className="field__label mono">
                     AMOUNT € <span className="field__req">*</span>
                   </span>
-                  <input
-                    className="field__input receive-input"
-                    placeholder="0,00"
-                    value={payAmount}
-                    onChange={(e) => setPayAmount(e.target.value)}
-                  />
+                  <DecimalInput money required className="field__input receive-input" placeholder="0,00" value={payAmount} onText={setPayAmount} />
                 </label>
                 <label className="field">
                   <span className="field__label mono">DATE</span>
@@ -381,7 +428,18 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
               </form>
             </Can>
           )}
+
+          <OnlinePayments invoiceId={invoice.id} openCents={invoice.open_cents} payable={canPay && invoice.open_cents > 0} onChanged={load} onAuthLost={onAuthLost} />
         </>
+      )}
+
+      {reversing && (
+        <ReversalForm
+          payment={reversing}
+          busy={busy}
+          onClose={() => setReversing(null)}
+          onSubmit={(values) => void run(() => api.reversePayment(invoice.id, reversing.id, values), () => setReversing(null))}
+        />
       )}
 
       {crediting && (
@@ -394,8 +452,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
       )}
 
       {cancelling && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setCancelling(false)} />
+        <Modal onClose={() => setCancelling(false)}>
           <form
             className="modal__card"
             onSubmit={(e) => {
@@ -429,7 +486,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );
@@ -588,6 +645,91 @@ interface CreditLine {
   include: boolean;
 }
 
+const REVERSAL_LABELS: Record<PaymentReversalKind, string> = {
+  correction: 'Recorded wrongly',
+  returned: 'Money went back',
+};
+
+/** What of a payment is not taken back yet. */
+const leftOf = (payment: Payment) => payment.amount_cents - payment.reversals.reduce((sum, r) => sum + r.amount_cents, 0);
+
+function ReversalForm({
+  payment,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  payment: Payment;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (values: { kind: PaymentReversalKind; amount_cents: number; date: string; reason: string }) => void;
+}) {
+  const [kind, setKind] = useState<PaymentReversalKind>('correction');
+  const [amount, setAmount] = useState(centsToInput(leftOf(payment)));
+  // A correction belongs to the day of the wrong entry; money that went back
+  // has a day of its own, which the person has to know.
+  const [date, setDate] = useState(payment.date);
+  const [reason, setReason] = useState('');
+  return (
+    <Modal onClose={onClose}>
+      <form
+        className="modal__card"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const cents = parseEurToCents(amount);
+          if (cents !== null) onSubmit({ kind, amount_cents: cents, date, reason: reason.trim() });
+        }}
+      >
+        <div className="modal__eyebrow mono">PAYMENT OF {payment.date}</div>
+        <h2 className="modal__title">Take payment back</h2>
+        <p className="resource__desc" style={{ marginBottom: 16 }}>
+          The payment of {fmtEur(payment.amount_cents)} stays on record; what is taken back is written beside it and is open again.
+        </p>
+        {(['correction', 'returned'] as const).map((k) => (
+          <label key={k} style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 8 }}>
+            <input
+              type="radio"
+              name="reversal-kind"
+              checked={kind === k}
+              onChange={() => {
+                setKind(k);
+                setDate(k === 'correction' ? payment.date : '');
+              }}
+            />
+            <span>{k === 'correction' ? 'Recorded wrongly — this money never arrived for this invoice' : 'The money went back — returned direct debit, refund'}</span>
+          </label>
+        ))}
+        <div className="editor__meta" style={{ marginTop: 12 }}>
+          <label className="field">
+            <span className="field__label mono">
+              AMOUNT € <span className="field__req">*</span>
+            </span>
+            <DecimalInput money required value={amount} onText={setAmount} />
+          </label>
+          <label className="field">
+            <span className="field__label mono">DATE</span>
+            <input className="field__input" type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
+          </label>
+        </div>
+        <label className="field" style={{ margin: '12px 0 20px' }}>
+          <span className="field__label mono">
+            REASON <span className="field__req">*</span>
+          </span>
+          <input className="field__input" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} />
+        </label>
+        <div className="modal__actions">
+          <button className="btn btn--ghost" type="button" onClick={onClose}>
+            KEEP PAYMENT
+          </button>
+          <button className="btn btn--primary" type="submit" disabled={busy || !reason.trim() || !amount}>
+            TAKE BACK →
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 /**
  * The partial credit note: the invoice's lines as a starting point, each
  * switched on and adjusted — a returned item is its quantity, a price
@@ -610,7 +752,7 @@ function CreditNoteForm({
   const [lines, setLines] = useState<CreditLine[]>(
     invoice.lines.map((l) => ({
       description: l.description,
-      quantity: String(l.quantity),
+      quantity: decimalText(l.quantity),
       unit: l.unit,
       unitPrice: centsToInput(l.unit_price_cents),
       vatRate: l.vat_rate,
@@ -619,19 +761,19 @@ function CreditNoteForm({
   );
   const setLine = (i: number, patch: Partial<CreditLine>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const chosen = lines.filter((l) => l.include);
-  const totals = computeTotals(
+  const own = computeTotals(
     chosen.map((l) => ({
-      quantity: Number(l.quantity.replace(',', '.')) || 0,
+      quantity: parseDecimal(l.quantity) ?? 0,
       unit_price_cents: parseEurToCents(l.unitPrice) ?? 0,
       vat_rate: l.vatRate,
     })),
     // The server rounds the credit note as its invoice; so does the preview.
     invoice.line_rounding,
   );
+  const totals = withVatRounding(own, creditVatRounding(own, invoice.creditable));
 
   return (
-    <div className="modal">
-      <div className="modal__backdrop" onClick={onClose} />
+    <Modal onClose={onClose}>
       <form
         className="modal__card"
         style={{ maxWidth: 760 }}
@@ -642,7 +784,7 @@ function CreditNoteForm({
             issue_date: date || undefined,
             lines: chosen.map((l) => ({
               description: l.description,
-              quantity: Number(l.quantity.replace(',', '.')),
+              quantity: parseDecimal(l.quantity) ?? NaN,
               unit: l.unit,
               unit_price_cents: parseEurToCents(l.unitPrice) ?? -1,
               vat_rate: l.vatRate,
@@ -656,7 +798,7 @@ function CreditNoteForm({
           Its own document with its own number, issued at once and never changed. Still creditable:{' '}
           {invoice.creditable
             .filter((r) => r.base_cents > 0)
-            .map((r) => `${fmtEur(r.base_cents)} net at ${r.rate} %`)
+            .map((r) => `${fmtEur(r.base_cents)} net at ${fmtRate(r.rate)} %`)
             .join(' · ')}
           .
         </p>
@@ -668,14 +810,14 @@ function CreditNoteForm({
             </label>
             <label className="field">
               <span className="field__label mono">QTY</span>
-              <input className="field__input" type="number" step="any" min="0" value={line.quantity} disabled={!line.include} onChange={(e) => setLine(i, { quantity: e.target.value })} />
+              <DecimalInput required value={line.quantity} disabled={!line.include} onText={(quantity) => setLine(i, { quantity })} />
             </label>
             <span className="mono table__id">{UNITS[line.unit].name}</span>
             <label className="field">
               <span className="field__label mono">UNIT PRICE €</span>
-              <input className="field__input" value={line.unitPrice} disabled={!line.include} onChange={(e) => setLine(i, { unitPrice: e.target.value })} />
+              <DecimalInput money required value={line.unitPrice} disabled={!line.include} onText={(unitPrice) => setLine(i, { unitPrice })} />
             </label>
-            <span className="mono table__id">{line.vatRate}%</span>
+            <span className="mono table__id">{fmtRate(line.vatRate)}%</span>
           </div>
         ))}
         <div className="editor__meta" style={{ marginTop: 12 }}>
@@ -703,6 +845,6 @@ function CreditNoteForm({
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }

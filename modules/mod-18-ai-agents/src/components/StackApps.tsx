@@ -96,7 +96,7 @@ export function StackApps({ onAuthLost }: { onAuthLost: () => void }) {
       <p className="resource__desc">
         Claude, ChatGPT und andere KI-Apps erreichen über eine Adresse alle Module, die die Administration anbietet — mit deinen Rechten, nur lesend. Verbunden wird in der App selbst; angemeldet wirst du dabei mit deinem Firmenkonto.
       </p>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {screen.available ? (
         <div className="notice mono">{screen.endpoint}</div>
       ) : (
@@ -170,8 +170,8 @@ export function StackApps({ onAuthLost }: { onAuthLost: () => void }) {
               setNewApp({ client_id: '', name: '' });
             }}
           >
-            <input className="field__input" placeholder="Name, z. B. Claude" value={newApp.name} onChange={(e) => setNewApp({ ...newApp, name: e.target.value })} />
-            <input className="field__input mono" placeholder="https://…/client-id" value={newApp.client_id} onChange={(e) => setNewApp({ ...newApp, client_id: e.target.value })} />
+            <input aria-label="Name der App" className="field__input" placeholder="Name, z. B. Claude" value={newApp.name} onChange={(e) => setNewApp({ ...newApp, name: e.target.value })} />
+            <input aria-label="Client-ID der App" className="field__input mono" placeholder="https://…/client-id" value={newApp.client_id} onChange={(e) => setNewApp({ ...newApp, client_id: e.target.value })} />
             <button className="btn" type="submit" disabled={!newApp.name.trim() || !newApp.client_id.startsWith('https://')}>
               APP ERLAUBEN
             </button>

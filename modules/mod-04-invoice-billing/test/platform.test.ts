@@ -13,6 +13,9 @@ import { reconcileOnlinePayments } from '../server/online-payments.js';
 import { recordPayment } from '../server/invoices.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
+import { itIs } from './clock.js';
+
+itIs('2026-12-15');
 
 const auth: AuthConfig = { username: 'admin', password: 'test-password', secret: 'test-secret', ttlHours: 1, secureCookie: false };
 const seller: SellerConfig = {
@@ -51,7 +54,7 @@ beforeEach(() => {
 });
 
 describe('platform integration on invoice finalize', () => {
-  it('invokes the platform hook with the issued invoice and the PDF its customer receives', async () => {
+  it('invokes the platform hook with the issued invoice', async () => {
     const calls: InvoiceIssuedInfo[] = [];
     const app = createApp({
       db,
@@ -69,10 +72,6 @@ describe('platform integration on invoice finalize', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.number).toMatch(/^INV-\d{4}-\d+$/); // issued number, not a draft
     expect(calls[0]!.totalFormatted).toContain('€');
-    // The seeded customer takes no e-invoice: the archive gets the PDF.
-    const document = calls[0]!.document();
-    expect(document).toMatchObject({ filename: `${calls[0]!.number}.pdf`, contentType: 'application/pdf' });
-    expect(document.content.subarray(0, 5).toString('latin1')).toBe('%PDF-');
   });
 
   it('is a no-op when no platform services are configured (standalone)', async () => {
@@ -104,11 +103,11 @@ describe('platform integration on invoice finalize', () => {
  * charge), and a status that can change later — which is the whole point.
  */
 function stubPayments(confirmStatus = 'processing') {
-  type Intent = { id: number; public_id: string; status: string; amount_minor: number; key: string };
+  type Intent = { id: number; public_id: string; status: string; amount_minor: number; amount_refunded_minor?: number; checkout_url?: string; key: string };
   const intents = new Map<number, Intent>();
   const calls = { create: [] as PayInvoiceInfo[], confirm: 0, status: 0, recorded: [] as { actor: string; invoiceNumber: string }[] };
-  const state = { confirmStatus, down: false, beforeCreateReturns: null as null | (() => void) };
-  const copy = (i: Intent) => ({ id: i.id, public_id: i.public_id, status: i.status, amount_minor: i.amount_minor });
+  const state = { confirmStatus, page: false, down: false, beforeCreateReturns: null as null | (() => void) };
+  const copy = (i: Intent) => ({ id: i.id, public_id: i.public_id, status: i.status, amount_minor: i.amount_minor, amount_refunded_minor: i.amount_refunded_minor ?? 0, ...(i.checkout_url && i.status === 'processing' ? { checkout_url: i.checkout_url } : {}) });
   const hooks: PlatformHooks = {
     ...noopPlatform,
     async createPaymentIntent(info) {
@@ -128,7 +127,12 @@ function stubPayments(confirmStatus = 'processing') {
       calls.confirm += 1;
       const intent = intents.get(id)!;
       intent.status = state.confirmStatus;
+      if (state.page) intent.checkout_url = `https://pay.example/${id}`;
       return copy(intent);
+    },
+    async cancelPaymentIntent(id) {
+      intents.get(id)!.status = 'canceled';
+      return copy(intents.get(id)!);
     },
     async paymentRecorded(info) {
       calls.recorded.push(info);
@@ -198,6 +202,9 @@ describe('pay-an-invoice via PS-08', () => {
     expect(detail.body.open_cents).toBe(0);
     const listed = await request(app).get(`/api/invoices/${id}/online-payments`).set('Cookie', cookie).expect(200);
     expect(listed.body.online_payments).toMatchObject([{ public_id: 'pi_1', status: 'succeeded', booked: true, started_by: 'admin' }]);
+    // The screen offers the link only where PS-08 is wired.
+    expect(listed.body.configured).toBe(false);
+    expect(buildPlatform({ paymentsUrl: 'http://ps-08.test' }).paymentsConfigured).toBe(true);
   });
 
   it.each(['failed', 'canceled'])('books nothing for a %s intent, and a retry is a new attempt', async (status) => {
@@ -215,6 +222,22 @@ describe('pay-an-invoice via PS-08', () => {
       expect.stringMatching(/:12000:1$/),
       expect.stringMatching(/:12000:2$/),
     ]);
+  });
+
+  it('hands out the same payment page again, and a new one once the open amount has changed', async () => {
+    const ps08 = stubPayments('processing');
+    ps08.state.page = true;
+    const app = createApp({ db, auth, seller, platform: ps08.hooks });
+    const { id, cookie } = await issueInvoice(app);
+    const pay = () => request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie);
+    expect((await pay()).body.payment.checkout_url).toBe('https://pay.example/1');
+    expect((await pay()).body.payment.checkout_url).toBe('https://pay.example/1');
+    expect(ps08.intents.size).toBe(1);
+
+    await request(app).post(`/api/invoices/${id}/payments`).set('Cookie', cookie).send({ date: '2026-07-12', amount_cents: 100 }).expect(201);
+    const next = await pay();
+    expect(next.body.payment).toMatchObject({ checkout_url: 'https://pay.example/2', status: 'processing' });
+    expect(ps08.intents.get(1)!.status).toBe('canceled');
   });
 
   it('refuses a second payment while one is still processing', async () => {
@@ -241,6 +264,37 @@ describe('pay-an-invoice via PS-08', () => {
     expect(pay.status).toBe(200);
     expect(ps08.calls.create.at(-1)!.amountMinor).toBe(10_000);
     expect(ps08.calls.create.at(-1)!.idempotencyKey).not.toBe(ps08.calls.create[0]!.idempotencyKey);
+  });
+
+  it('takes back what PS-08 refunded, once per refund, and what was already taken back by hand is not taken twice', async () => {
+    const ps08 = stubPayments('succeeded');
+    const app = createApp({ db, auth, seller, platform: ps08.hooks });
+    const { id, cookie } = await issueInvoice(app);
+    await request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie).expect(200);
+    const intent = ps08.intents.get(1)!;
+    const paid = async () => (await request(app).get(`/api/invoices/${id}`).set('Cookie', cookie).expect(200)).body;
+    const later = (hours: number) => reconcileOnlinePayments(db, ps08.hooks, { now: new Date(Date.now() + hours * 3_600_000) });
+
+    // Asked a moment ago: not again on every tick.
+    const asked = ps08.calls.status;
+    await reconcileOnlinePayments(db, ps08.hooks);
+    expect(ps08.calls.status).toBe(asked);
+
+    Object.assign(intent, { status: 'partially_refunded', amount_refunded_minor: 2_000 });
+    await later(7);
+    await later(7);
+    expect(await paid()).toMatchObject({ paid_cents: 10_000, open_cents: 2_000, payment_status: 'partially_paid' });
+
+    const payment = (await paid()).payments[0];
+    await request(app).post(`/api/invoices/${id}/payments/${payment.id}/reversals`).set('Cookie', cookie)
+      .send({ kind: 'returned', amount_cents: 3_000, reason: 'Gutschrift an Kunde' }).expect(201);
+    Object.assign(intent, { status: 'refunded', amount_refunded_minor: 12_000 });
+    await later(7);
+    const after = await paid();
+    expect(after).toMatchObject({ paid_cents: 0, open_cents: 12_000, payment_status: 'unpaid' });
+    expect(after.payments[0].reversals.map((r: { amount_cents: number; actor: string }) => [r.amount_cents, r.actor])).toEqual([
+      [2_000, 'refund in PS-08'], [3_000, 'admin'], [7_000, 'refund in PS-08'],
+    ]);
   });
 
   it('refuses before charging when the open amount changes while PS-08 answers', async () => {
@@ -353,11 +407,11 @@ describe('SSO login-exchange', () => {
     await request(createApp({ db, auth, seller }))
       .get('/api/auth-mode')
       .expect(200)
-      .expect({ sso: false });
+      .expect({ sso: false, defaultCredentials: false });
     await request(createApp({ db, auth, seller, loginMode: { sso: true, org: 'acme' } }))
       .get('/api/auth-mode')
       .expect(200)
-      .expect({ sso: true, org: 'acme' });
+      .expect({ sso: true, org: 'acme', defaultCredentials: false });
   });
 
   it('reads the login mode off the same config the verifier switches on', () => {
@@ -372,12 +426,12 @@ describe('SSO login-exchange', () => {
   it('lets PS-01 decide the login, bypassing local credentials', async () => {
     // The injected verifier stands in for a configured PS-01: it approves
     // despite a wrong local password, so the module must still issue a session.
-    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage' }) });
+    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage', recoveryCodes: null, identityToken: 'ps01-session', permissions: [] }) });
     await request(app).post('/api/login').send({ username: 'admin', password: 'wrong-password' }).expect(200);
   });
 
   it('rejects when PS-01 rejects, even with correct local credentials', async () => {
-    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: false }) });
+    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: false, reason: 'rejected' }) });
     await request(app).post('/api/login').send({ username: 'admin', password: 'test-password' }).expect(401);
   });
 
@@ -395,7 +449,7 @@ describe('who issued this invoice', () => {
       db,
       auth,
       seller,
-      verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage' }),
+      verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage', recoveryCodes: null, identityToken: 'ps01-session', permissions: [] }),
       platform: {
         ...noopPlatform,
         async invoiceIssued(info) {
@@ -433,17 +487,25 @@ const germanSeller: SellerConfig = {
 
 /** PS-06 objects and PS-03 messages, as the clients send them. */
 async function standIns() {
-  const puts: { key: string; content_type?: string; content: Buffer }[] = [];
+  const puts: { key: string; content_type?: string; content: Buffer; retain_until?: string }[] = [];
   const sends: { to: string; body: string }[] = [];
+  const buckets = new Set<string>();
   const server = createServer((req, res) => {
     let raw = '';
     req.on('data', (chunk) => (raw += chunk));
     req.on('end', () => {
       const body = raw ? (JSON.parse(raw) as Record<string, string>) : {};
       const object = /^\/api\/objects\/invoices\/([^/]+)$/.exec(req.url ?? '');
-      if (req.method === 'PUT' && object) {
-        puts.push({ key: decodeURIComponent(object[1]!), content_type: body.content_type, content: Buffer.from(body.content_base64!, 'base64') });
-        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ bucket: 'invoices', key: object[1] }));
+      if (req.method === 'POST' && req.url === '/api/buckets') {
+        const known = buckets.has(body.name!);
+        buckets.add(body.name!);
+        res.writeHead(known ? 409 : 201, { 'Content-Type': 'application/json' }).end(JSON.stringify(known ? { error: 'exists' } : { name: body.name, created_at: 'now' }));
+      } else if (object && !buckets.has('invoices')) {
+        // What PS-06 answers: objects live in a bucket somebody made.
+        res.writeHead(404, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Bucket not found' }));
+      } else if (req.method === 'PUT' && object) {
+        puts.push({ key: decodeURIComponent(object[1]!), content_type: body.content_type, content: Buffer.from(body.content_base64!, 'base64'), retain_until: body.retain_until });
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ bucket: 'invoices', key: object[1], retain_until: body.retain_until }));
       } else if (req.method === 'POST' && req.url === '/api/send') {
         sends.push({ to: body.to!, body: body.body! });
         res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message: { id: '1', channel: body.channel, status: 'queued' } }));
@@ -454,7 +516,7 @@ async function standIns() {
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { url, puts, sends, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+  return { url, puts, sends, buckets, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
 describe('what goes out at issue', () => {
@@ -477,13 +539,16 @@ describe('what goes out at issue', () => {
       const stored = own.prepare('SELECT filename, content FROM issued_documents WHERE invoice_id = ?').get(xr) as { filename: string; content: Buffer };
       expect(stub.puts[0]).toMatchObject({ key: stored.filename, content_type: 'application/xml; charset=utf-8' });
       expect(stub.puts[0]!.content.equals(stored.content)).toBe(true);
+      // A German voucher: eight years from the end of the year on it, and PS-06's answer is what is written down.
+      expect(stub.puts[0]!.retain_until).toBe('2034-12-31');
+      expect(own.prepare('SELECT retain_until FROM archive_deliveries').pluck().all()).toEqual(['2034-12-31']);
       const download = await request(app).get(`/api/invoices/${xr}/xrechnung.xml`).set('Cookie', cookie).expect(200);
       expect(download.text).toBe(stub.puts[0]!.content.toString('utf8'));
 
       const plain = await issue({ ...kunde, name: 'Privatkundin', einvoice_format: 'none' });
       const number = (own.prepare('SELECT number FROM invoices WHERE id = ?').get(plain) as { number: string }).number;
       expect(stub.puts[1]).toMatchObject({ key: `${number}.pdf`, content_type: 'application/pdf' });
-      expect(own.prepare('SELECT COUNT(*) AS n FROM issued_documents WHERE invoice_id = ?').get(plain)).toEqual({ n: 0 });
+      expect(own.prepare('SELECT format, content FROM issued_documents WHERE invoice_id = ?').all(plain)).toEqual([{ format: 'pdf', content: stub.puts[1]!.content }]);
 
       expect(stub.sends).toHaveLength(2);
       for (const sent of stub.sends) {

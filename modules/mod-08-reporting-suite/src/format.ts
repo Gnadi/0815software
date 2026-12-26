@@ -1,3 +1,5 @@
+export { fmtDateTime as ts } from './when';
+
 /** Render a cell value from a query/pivot result for display. */
 export function cell(value: unknown): string {
   if (value === null || value === undefined) return '';
@@ -13,12 +15,6 @@ export function pivotCell(value: number | null): string {
   return Number.isInteger(value)
     ? value.toLocaleString('en-US')
     : (Math.round(value * 100) / 100).toLocaleString('en-US');
-}
-
-/** Short human timestamp. */
-export function ts(iso: string | null): string {
-  if (!iso) return '—';
-  return iso.replace('T', ' ').slice(0, 19).replace('Z', '');
 }
 
 /**

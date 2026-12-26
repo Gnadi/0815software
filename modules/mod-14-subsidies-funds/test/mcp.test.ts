@@ -2,15 +2,16 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
+import express from 'express';
 import request from 'supertest';
 import type Database from 'better-sqlite3';
 import type { Express } from 'express';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { accessPolicy } from '../server/access.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, openSessions, type AuthConfig, type SessionCheck, type SessionVerdict } from '../server/auth.js';
-import { catalogueProblems, DENIED_ROUTE, levelOfTool, MCP_PROTOCOL_VERSIONS, parseRoute, validate, type McpTool } from '../server/mcp.js';
-import { MCP_TOOLS } from '../server/mcp-tools.js';
+import { COOKIE_NAME, openSessions, requireAuth, type AuthConfig, type SessionCheck, type SessionVerdict } from '../server/auth.js';
+import { catalogueProblems, DENIED_ROUTE, levelOfTool, MCP_PROTOCOL_VERSIONS, mountMcp, parseRoute, validate, type McpTool } from '../server/mcp.js';
+import { MCP_SERVER, MCP_TOOLS } from '../server/mcp-tools.js';
 import { buildApp, mcpActor, seedForUpgrade } from './fixture.js';
 
 /**
@@ -237,6 +238,16 @@ describe('the endpoint', () => {
     expect((await rpc(s, key, 'tools/call', { name: 'no_such_tool' }).expect(200)).body.error.code).toBe(-32602);
   });
 
+  it('reaches no other route when an id is a dot segment', async () => {
+    for (const tool of MCP_TOOLS.filter((t) => t.request && levelOfTool(t, accessPolicy) === 'view')) {
+      const args = Object.fromEntries(Object.entries(tool.example).map(([k, v]) => [k, typeof v === 'string' ? '..' : v]));
+      if (validate(tool.inputSchema, args).length > 0 || !Object.values(tool.request!(args).params ?? {}).includes('..')) continue;
+      const res = await rpc(s, key, 'tools/call', { name: tool.name, arguments: args }).expect(200);
+      expect(res.body.result.isError, tool.name).toBe(true);
+      expect(res.body.result.content[0].text, tool.name).toMatch(/^Not found: "\.\."/);
+    }
+  });
+
   it('logs who called what — never the arguments or the answer', async () => {
     const calls = (await request(s.app).get('/api/mcp/calls').set('Cookie', manage(s)).expect(200)).body.calls as Record<string, unknown>[];
     expect(calls.length).toBeGreaterThan(0);
@@ -279,6 +290,28 @@ describe('a key follows its person in PS-01', () => {
     expect(s.db.prepare('SELECT revoked_by FROM mcp_keys').get()).toEqual({ revoked_by: 'ps-01' });
   });
 
+  it('ends with the sessions the person ended in PS-01 since it was made', async () => {
+    let verdict: SessionVerdict = { status: 'valid', access: 'view', signedOutAt: Date.now() - 60_000 };
+    const s = await stack({ checkSession: answering(() => verdict) });
+    await switchOn(s);
+    const own = await keyFor(s, 'view');
+    s.db.prepare('UPDATE mcp_keys SET checked_at = 0').run();
+    await rpc(s, own, 'ping').expect(200);
+    verdict = { status: 'valid', access: 'view', signedOutAt: Date.now() + 60_000 };
+    s.db.prepare('UPDATE mcp_keys SET checked_at = 0').run();
+    await rpc(s, own, 'ping').expect(401);
+  });
+
+  it('ends when its person signs out everywhere here', async () => {
+    const s = await stack();
+    await switchOn(s);
+    const own = await keyFor(s, 'view');
+    await rpc(s, own, 'ping').expect(200);
+    const res = await request(s.app).post('/api/sessions/sign-out-everywhere').set('Cookie', s.cookie('view')).expect(200);
+    expect(res.body.keys_revoked).toBe(1);
+    await rpc(s, own, 'ping').expect(401);
+  });
+
   it('works at the lower of its scope and the person’s level now', async () => {
     let verdict: SessionVerdict = { status: 'valid', access: 'edit' };
     const s = await stack({ checkSession: answering(() => verdict) });
@@ -311,6 +344,29 @@ describe('a PS-01 delegation stands for its person, reading only', () => {
     expect(called.body.result.isError).toBe(false);
     const calls = (await request(s.app).get('/api/mcp/calls').set('Cookie', manage(s)).expect(200)).body.calls as { actor: string; key_id: string }[];
     expect(calls[0]).toMatchObject({ actor: mcpActor, key_id: `dlg:${'a'.repeat(24)}` });
+  });
+
+  it('neither lists nor calls a writing tool, though it is switched on and its person may edit', async () => {
+    // No module has a writing tool yet; the first one must not be a delegation's.
+    const db = openDb(':memory:');
+    const sessions = openSessions(db, auth);
+    const booked: string[] = [];
+    const app = express();
+    app.use(express.json());
+    app.use('/api', requireAuth(sessions));
+    app.post('/api/bookings', (_req, res) => {
+      booked.push(res.locals.actor as string);
+      res.status(201).json({ ok: true });
+    });
+    const tool: McpTool = { name: 'x_book', title: 'Book', description: 'Writes one booking and answers with it.', route: 'POST /api/bookings', inputSchema: { type: 'object' }, example: {} };
+    mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: [tool], server: MCP_SERVER, allowed: true, check: ps01 });
+    const s: Stack = { app, db, cookie: (access, actor = 'ada@example') => `${COOKIE_NAME}=${sessions.create(actor, access)}` };
+    await switchOn(s, { enabled: true, keys_allowed: true, write_tools: [tool.name] });
+
+    expect((await rpc(s, token, 'tools/list').expect(200)).body.result.tools).toEqual([]);
+    const refused = await rpc(s, token, 'tools/call', { name: tool.name, arguments: {} }).expect(200);
+    expect(refused.body.error).toMatchObject({ code: -32602 });
+    expect(booked).toEqual([]);
   });
 
   it('is refused when PS-01 does not vouch for it, or there is no PS-01', async () => {

@@ -70,21 +70,33 @@ export function encodeHeader(value: string): string {
 }
 
 /**
+ * `Müller GmbH <rechnung@firma.de>` with the name as RFC 2047 words: raw
+ * 8-bit characters are not allowed in a header, and mail servers answer them
+ * with a mangled sender, a spam score or a refusal. The address stays as is.
+ */
+export function encodeSender(from: string): string {
+  const named = /^(.*?)\s*(<[^<>]+>)\s*$/.exec(from);
+  if (!named || /^[\x20-\x7e]*$/.test(named[1]!)) return from;
+  // The quotes belong to the header syntax, not to the name.
+  return `${encodeHeader(named[1]!.replace(/^"(.*)"$/, '$1'))} ${named[2]}`;
+}
+
+/**
  * The message as it goes after DATA. The body is base64: no line is longer
  * than 76 characters and none starts with a dot, so neither the 998-character
  * limit nor dot-stuffing can bend an invoice mail; the stuffing below still
  * guards every other line.
  */
-export function renderMessage(m: { from: string; to: string; subject: string; html: string; date: Date; messageId: string }): string {
-  const body = Buffer.from(m.html, 'utf8').toString('base64').replace(/.{1,76}/g, '$&\r\n');
+export function renderMessage(m: { from: string; to: string; subject: string; body: string; plain?: boolean; date: Date; messageId: string }): string {
+  const body = Buffer.from(m.body, 'utf8').toString('base64').replace(/.{1,76}/g, '$&\r\n');
   const lines = [
-    `From: ${m.from}`,
+    `From: ${encodeSender(m.from)}`,
     `To: ${m.to}`,
     `Subject: ${encodeHeader(m.subject)}`,
     `Date: ${m.date.toUTCString().replace('GMT', '+0000')}`,
     `Message-ID: ${m.messageId}`,
     'MIME-Version: 1.0',
-    'Content-Type: text/html; charset=utf-8',
+    `Content-Type: text/${m.plain ? 'plain' : 'html'}; charset=utf-8`,
     'Content-Transfer-Encoding: base64',
     '',
     body,
@@ -184,19 +196,65 @@ class Dialogue {
 /** SNI carries names only (RFC 6066 § 3); the certificate is still checked against an address. */
 const sni = (host: string) => (isIP(host) ? {} : { servername: host });
 
-function open(cfg: SmtpConfig): Promise<Socket | TLSSocket> {
+/**
+ * One delivery's lifeline. A server that accepts the connection and then says
+ * nothing — in the TLS handshake, in the middle of an upgrade — raises no
+ * error of its own, and every later mail waits behind this one (queue.ts). So
+ * the silence limit is on each socket from the moment it exists, and a limit
+ * on the whole delivery stops a server that answers one byte at a time.
+ */
+class Lifeline {
+  private socket: Socket | TLSSocket | null = null;
+  private readonly timer: NodeJS.Timeout;
+  private giveUp!: (err: Error) => void;
+  /** Rejects when the delivery is given up; never resolves. */
+  readonly cut: Promise<never>;
+
+  constructor(private readonly cfg: SmtpConfig) {
+    this.cut = new Promise<never>((_, reject) => {
+      this.giveUp = (err) => {
+        reject(err);
+        this.socket?.destroy();
+      };
+    });
+    this.cut.catch(() => undefined);
+    const whole = cfg.timeoutMs * DELIVERY_TIMEOUTS;
+    this.timer = setTimeout(() => this.giveUp(new Error(`SMTP: ${cfg.host} did not take the mail within ${whole} ms`)), whole);
+  }
+
+  hold<S extends Socket>(socket: S): S {
+    this.socket = socket;
+    const { host, timeoutMs } = this.cfg;
+    socket.setTimeout(timeoutMs, () => this.giveUp(new Error(`SMTP: no answer from ${host} within ${timeoutMs} ms`)));
+    // Whoever listens decides what an error means; nobody listening must not
+    // take the process down.
+    socket.on('error', () => undefined);
+    return socket;
+  }
+
+  end() {
+    clearTimeout(this.timer);
+    this.socket?.destroy();
+  }
+}
+
+/** How many silence limits a whole delivery may take. */
+const DELIVERY_TIMEOUTS = 4;
+
+function open(cfg: SmtpConfig, line: Lifeline): Promise<Socket | TLSSocket> {
   return new Promise((resolve, reject) => {
-    const socket =
+    const socket = line.hold(
       cfg.security === 'tls'
         ? tlsConnect({ host: cfg.host, port: cfg.port, ...sni(cfg.host), ...(cfg.ca ? { ca: cfg.ca } : {}) }, () => resolve(socket))
-        : netConnect({ host: cfg.host, port: cfg.port }, () => resolve(socket));
+        : netConnect({ host: cfg.host, port: cfg.port }, () => resolve(socket)),
+    );
     socket.once('error', reject);
   });
 }
 
-function upgrade(socket: Socket, cfg: SmtpConfig): Promise<TLSSocket> {
+function upgrade(socket: Socket, cfg: SmtpConfig, line: Lifeline): Promise<TLSSocket> {
   return new Promise((resolve, reject) => {
-    const secure = tlsConnect({ socket, host: cfg.host, ...sni(cfg.host), ...(cfg.ca ? { ca: cfg.ca } : {}) }, () => resolve(secure));
+    const secure = line.hold(tlsConnect({ socket, host: cfg.host, ...sni(cfg.host), ...(cfg.ca ? { ca: cfg.ca } : {}) }, () => resolve(secure)));
     secure.once('error', reject);
   });
 }
@@ -204,8 +262,16 @@ function upgrade(socket: Socket, cfg: SmtpConfig): Promise<TLSSocket> {
 const extensions = (ehlo: Reply) => ehlo.text.split('\n').map((l) => l.trim().toUpperCase());
 
 async function deliver(cfg: SmtpConfig, from: string, to: string, data: string): Promise<string> {
-  const socket = await open(cfg);
-  socket.setTimeout(cfg.timeoutMs, () => socket.destroy(new Error(`SMTP: no answer from ${cfg.host} within ${cfg.timeoutMs} ms`)));
+  const line = new Lifeline(cfg);
+  try {
+    return await Promise.race([line.cut, converse(cfg, from, to, data, line)]);
+  } finally {
+    line.end();
+  }
+}
+
+async function converse(cfg: SmtpConfig, from: string, to: string, data: string, line: Lifeline): Promise<string> {
+  const socket = await open(cfg, line);
   const d = new Dialogue(socket);
   try {
     await d.expect([220], 'greeting');
@@ -216,8 +282,7 @@ async function deliver(cfg: SmtpConfig, from: string, to: string, data: string):
         throw new SmtpError(`SMTP: ${cfg.host} does not offer STARTTLS — refusing to send in the clear (SMTP_SECURE=starttls)`, true);
       }
       await d.say('STARTTLS', [220]);
-      const secure = await upgrade(socket as Socket, cfg);
-      secure.setTimeout(cfg.timeoutMs, () => secure.destroy(new Error(`SMTP: no answer from ${cfg.host} within ${cfg.timeoutMs} ms`)));
+      const secure = await upgrade(socket as Socket, cfg, line);
       d.swap(secure);
       encrypted = true;
       ehlo = await d.say(`EHLO ${cfg.clientName}`, [250]);
@@ -266,7 +331,7 @@ export function smtpProvider(cfg: SmtpConfig, deps: { now?: () => Date } = {}): 
       if (hasLineBreak(subject)) return { ok: false, permanent: true, error: 'SMTP: the subject contains a line break' };
       const domain = bare(from).split('@')[1];
       const messageId = `<${randomBytes(12).toString('hex')}@${domain}>`;
-      const data = renderMessage({ from, to: msg.to, subject, html: msg.body, date: (deps.now ?? (() => new Date()))(), messageId });
+      const data = renderMessage({ from, to: msg.to, subject, body: msg.body, plain: msg.plain, date: (deps.now ?? (() => new Date()))(), messageId });
       try {
         const accepted = await deliver(cfg, bare(from), msg.to, data);
         return { ok: true, providerMessageId: `${messageId} ${accepted}`.slice(0, 200) };

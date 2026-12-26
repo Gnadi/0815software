@@ -22,7 +22,8 @@ export const MOVEMENT_TYPES = [
 ] as const;
 export type MovementType = (typeof MOVEMENT_TYPES)[number];
 
-export const PO_STATUSES = ['draft', 'ordered', 'partially_received', 'received'] as const;
+/** `closed`: ended by a person because the rest will not come. */
+export const PO_STATUSES = ['draft', 'ordered', 'partially_received', 'received', 'closed'] as const;
 export type PoStatus = (typeof PO_STATUSES)[number];
 
 export const UNITS = ['pcs', 'box', 'kg', 'm', 'l'] as const;
@@ -50,6 +51,18 @@ export interface Supplier {
   email: string | null;
 }
 
+/** Erasing the person a supplier is reached through (GDPR Art. 17): what goes, what stays until when. */
+export interface ContactErasure {
+  /** The master data that is filled in now, and goes. */
+  fields: ('contact' | 'email' | 'notes')[];
+  /** Documents whose free text goes. */
+  erased: string[];
+  /** Documents whose free text the law, or work under way, keeps; `until` null: not closed yet. */
+  kept: { ref: string; until: string | null }[];
+  /** What this module cannot reach, and what to do about it. */
+  not_reached: string[];
+}
+
 export interface Movement {
   id: number;
   product_id: number;
@@ -59,6 +72,8 @@ export interface Movement {
   quantity: number;
   reference: string | null;
   note: string | null;
+  /** Who booked it; null on lines from before this was kept. */
+  actor: string | null;
   created_at: string;
 }
 
@@ -107,6 +122,9 @@ export interface PurchaseOrder {
 
 export interface PurchaseOrderDetail extends PurchaseOrder {
   lines: PurchaseOrderLine[];
+  closed_at: string | null;
+  closed_by: string | null;
+  close_reason: string | null;
 }
 
 export interface FieldError {

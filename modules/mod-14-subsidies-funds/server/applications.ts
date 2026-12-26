@@ -1,12 +1,14 @@
 import type Database from 'better-sqlite3';
 import { businessDate } from './business-date.js';
-import { fundingCapCents } from '../shared/money.js';
+import { awardState, fmtEur, fundingCapCents, type AwardSums } from '../shared/money.js';
 import {
   APPLICATION_STATUSES,
   type ApplicationDetail,
   type ApplicationEvent,
   type ApplicationRow,
   type ApplicationStatus,
+  type AwardCorrection,
+  type CorrectionKind,
   type Dashboard,
   type Obligation,
   type ObligationDeadlineItem,
@@ -38,6 +40,8 @@ interface ApplicationStoredRow {
   reference: string | null;
   notes: string | null;
   created_at: string;
+  submitted_funding_rate: number | null;
+  submitted_max_grant_cents: number | null;
 }
 
 export function getApplicationRow(db: Database.Database, id: number): ApplicationStoredRow {
@@ -48,24 +52,36 @@ export function getApplicationRow(db: Database.Database, id: number): Applicatio
 }
 
 // ── Derived money helpers ──────────────────────────────────────────────
-function disbursedCents(db: Database.Database, applicationId: number): number {
-  const row = db
-    .prepare('SELECT COALESCE(SUM(amount_cents), 0) AS total FROM disbursements WHERE application_id = ?')
-    .get(applicationId) as { total: number };
-  return row.total;
-}
+/** The rows of an award added up, for the application `a` — corrections taken back count for nothing. */
+const AWARD_SUMS_SQL = `
+  (SELECT COALESCE(SUM(c.amount_cents), 0) FROM corrections_in_force c WHERE c.application_id = a.id AND c.kind = 'reduction') AS reduced_cents,
+  (SELECT COALESCE(SUM(c.amount_cents), 0) FROM corrections_in_force c WHERE c.application_id = a.id AND c.kind = 'repayment') AS repaid_cents,
+  (SELECT COALESCE(SUM(d.amount_cents), 0) FROM disbursements d WHERE d.application_id = a.id
+      AND NOT EXISTS (SELECT 1 FROM corrections_in_force c WHERE c.disbursement_id = d.id)) AS received_cents`;
 
-function latestActivity(db: Database.Database, app: ApplicationStoredRow): string {
-  const row = db
-    .prepare('SELECT MAX(created_at) AS at FROM application_events WHERE application_id = ?')
-    .get(app.id) as { at: string | null };
-  return row.at ?? app.created_at;
+function awardSums(db: Database.Database, applicationId: number): AwardSums {
+  return db.prepare(`SELECT a.approved_amount_cents, ${AWARD_SUMS_SQL} FROM applications a WHERE a.id = ?`).get(applicationId) as AwardSums;
 }
 
 function tranchesOf(db: Database.Database, applicationId: number): Tranche[] {
-  return db
-    .prepare('SELECT * FROM disbursements WHERE application_id = ? ORDER BY disbursed_on, id')
-    .all(applicationId) as Tranche[];
+  const rows = db
+    .prepare(
+      `SELECT d.*, EXISTS (SELECT 1 FROM corrections_in_force c WHERE c.disbursement_id = d.id) AS cancelled
+         FROM disbursements d WHERE d.application_id = ? ORDER BY d.disbursed_on, d.id`,
+    )
+    .all(applicationId) as (Omit<Tranche, 'cancelled'> & { cancelled: number })[];
+  return rows.map((row) => ({ ...row, cancelled: row.cancelled === 1 }));
+}
+
+function correctionsOf(db: Database.Database, applicationId: number): AwardCorrection[] {
+  const rows = db
+    .prepare(
+      `SELECT c.id, c.kind, c.amount_cents, c.disbursement_id, c.correction_id, c.effective_on, c.reason, c.actor, c.created_at,
+              EXISTS (SELECT 1 FROM award_corrections x WHERE x.correction_id = c.id) AS cancelled
+         FROM award_corrections c WHERE c.application_id = ? ORDER BY c.id`,
+    )
+    .all(applicationId) as (Omit<AwardCorrection, 'cancelled'> & { cancelled: number })[];
+  return rows.map((row) => ({ ...row, cancelled: row.cancelled === 1 }));
 }
 
 interface ObligationStoredRow {
@@ -120,56 +136,49 @@ function eventsOf(db: Database.Database, applicationId: number): ApplicationEven
 }
 
 // ── Row / detail builders (all derived) ────────────────────────────────
-function buildRow(db: Database.Database, app: ApplicationStoredRow): ApplicationRow {
-  const program = getProgramRow(db, app.program_id);
-  return rowOf({
-    ...app,
-    program_name: program.name,
-    funding_body: program.funding_body,
-    funding_rate: program.funding_rate,
-    disbursed: disbursedCents(db, app.id),
-    latest: latestActivity(db, app),
-  });
-}
-
 /**
- * An application with what `buildRow` looks up per row already joined in:
- * its programme, the sum of its tranches and its latest event — so a list
- * is one statement, not four queries per application.
+ * An application with everything a row shows already joined in: its programme,
+ * the sums of its award and its latest event — so a list is one statement, not
+ * four queries per application.
  */
-type JoinedRow = ApplicationStoredRow & {
-  program_name: string;
-  funding_body: string;
-  funding_rate: number;
-  disbursed: number;
-  latest: string;
-};
+type JoinedRow = ApplicationStoredRow &
+  AwardSums & {
+    program_name: string;
+    funding_body: string;
+    funding_rate: number;
+    max_grant_cents: number;
+    latest: string;
+  };
 
-const JOINED_SQL = `SELECT a.*, p.name AS program_name, p.funding_body, p.funding_rate,
-         (SELECT COALESCE(SUM(d.amount_cents), 0) FROM disbursements d WHERE d.application_id = a.id) AS disbursed,
-         COALESCE((SELECT MAX(e.created_at) FROM application_events e WHERE e.application_id = a.id), a.created_at) AS latest
+const JOINED_SQL = `SELECT a.*, p.name AS program_name, p.funding_body,
+         COALESCE(a.submitted_funding_rate, p.funding_rate) AS funding_rate,
+         COALESCE(a.submitted_max_grant_cents, p.max_grant_cents) AS max_grant_cents,
+         ${AWARD_SUMS_SQL},
+         MAX(COALESCE((SELECT MAX(e.created_at) FROM application_events e WHERE e.application_id = a.id), a.created_at),
+             COALESCE((SELECT MAX(c.created_at) FROM award_corrections c WHERE c.application_id = a.id), a.created_at)) AS latest
     FROM applications a JOIN programs p ON p.id = a.program_id`;
 
 function rowOf(app: JoinedRow): ApplicationRow {
-  const program = { name: app.program_name, funding_body: app.funding_body };
-  const cap = fundingCapCents(app.eligible_costs_cents, app.funding_rate);
-  const disbursed = app.disbursed;
-  const approved = app.approved_amount_cents;
+  const award = awardState(app);
   return {
     id: app.id,
     ref: app.ref,
     program_id: app.program_id,
-    program_name: program.name,
-    funding_body: program.funding_body,
+    program_name: app.program_name,
+    funding_body: app.funding_body,
     title: app.title,
     status: app.status,
     eligible_costs_cents: app.eligible_costs_cents,
     requested_amount_cents: app.requested_amount_cents,
-    funding_cap_cents: cap,
-    approved_amount_cents: approved,
-    disbursed_cents: disbursed,
-    remaining_cents: approved === null ? null : approved - disbursed,
-    fully_disbursed: approved !== null && disbursed === approved,
+    funding_rate: app.funding_rate,
+    max_grant_cents: app.max_grant_cents,
+    funding_cap_cents: fundingCapCents(app.eligible_costs_cents, app.funding_rate, app.max_grant_cents),
+    approved_amount_cents: app.approved_amount_cents,
+    granted_cents: award.granted,
+    disbursed_cents: award.disbursed,
+    remaining_cents: award.remaining,
+    repayable_cents: award.repayable,
+    fully_disbursed: award.granted !== null && award.disbursed === award.granted,
     submission_date: app.submission_date,
     reference: app.reference,
     created_at: app.created_at,
@@ -181,13 +190,12 @@ export function applicationDetail(db: Database.Database, id: number, nowMs: numb
   const app = getApplicationRow(db, id);
   const program = getProgramRow(db, app.program_id);
   return {
-    ...buildRow(db, app),
+    ...rowOf(db.prepare(`${JOINED_SQL} WHERE a.id = ?`).get(id) as JoinedRow),
     notes: app.notes,
-    program_funding_rate: program.funding_rate,
-    program_max_grant_cents: program.max_grant_cents,
     program_status: program.status,
     events: eventsOf(db, id),
     tranches: tranchesOf(db, id),
+    corrections: correctionsOf(db, id),
     obligations: obligationsOf(db, id, nowMs),
     allowed_transitions: allowedTransitions(app.status),
   };
@@ -256,18 +264,21 @@ export interface ApplicationInput {
 }
 
 /**
- * The sanity rule (documented + tested): the amount we request may not
- * exceed what the program's funding rate justifies for our eligible costs
- * — requested ≤ floor(eligible_costs × funding_rate / 100). We REJECT an
- * over-cap request with 422 rather than silently capping it.
+ * The sanity rule (documented + tested): the amount we request may not exceed
+ * what the program can give for our eligible costs — its funding rate, and its
+ * maximum grant. We REJECT an over-cap request with 422 rather than silently
+ * capping it.
  */
-function assertWithinCap(fundingRate: number, input: ApplicationInput): void {
-  const cap = fundingCapCents(input.eligibleCostsCents, fundingRate);
+function assertWithinCap(
+  program: { funding_rate: number; max_grant_cents: number },
+  input: { eligibleCostsCents: number; requestedAmountCents: number },
+): void {
+  const cap = fundingCapCents(input.eligibleCostsCents, program.funding_rate, program.max_grant_cents);
   if (input.requestedAmountCents > cap) {
     throw new DomainError(422, 'Validation failed', [
       {
         field: 'requested_amount_cents',
-        message: `Requested amount exceeds the funding cap (${cap} cents = eligible costs × ${fundingRate}%)`,
+        message: `Requested amount exceeds the funding cap (${fmtEur(cap)}: ${program.funding_rate}% of the eligible costs, at most ${fmtEur(program.max_grant_cents)})`,
       },
     ]);
   }
@@ -277,13 +288,14 @@ function assertWithinCap(fundingRate: number, input: ApplicationInput): void {
  * Create a draft application. The ref (APP-<year>-<seq>) is assigned from a
  * per-year counter in the same transaction as the insert. The opening
  * `created` event starts the append-only timeline; the application sits in
- * INITIAL_STATUS.
+ * INITIAL_STATUS. That event names the person: they are who the application's
+ * deadlines are told to (server/inbox-rules.ts).
  */
-export function createApplication(db: Database.Database, input: ApplicationInput): number {
+export function createApplication(db: Database.Database, input: ApplicationInput, actor: string): number {
   const program = getProgramRow(db, input.programId);
-  assertWithinCap(program.funding_rate, input);
+  assertWithinCap(program, input);
   const createdAt = input.createdAt ?? nowIso();
-  const year = Number(createdAt.slice(0, 4));
+  const year = Number(businessDate(new Date(createdAt)).slice(0, 4));
   return db.transaction(() => {
     const counter = db
       .prepare(
@@ -314,7 +326,7 @@ export function createApplication(db: Database.Database, input: ApplicationInput
     db.prepare(
       `INSERT INTO application_events (application_id, type, from_status, to_status, actor, note, created_at)
        VALUES (?, 'created', NULL, 'draft', ?, NULL, ?)`,
-    ).run(appId, 'applicant', createdAt);
+    ).run(appId, actor, createdAt);
     return appId;
   })();
 }
@@ -330,7 +342,7 @@ export function updateApplication(db: Database.Database, id: number, input: Appl
     throw new DomainError(409, `${app.ref} is ${app.status} and frozen — only drafts can be edited`);
   }
   const program = getProgramRow(db, input.programId);
-  assertWithinCap(program.funding_rate, input);
+  assertWithinCap(program, input);
   db.prepare(
     `UPDATE applications SET
        program_id = ?, title = ?, eligible_costs_cents = ?, requested_amount_cents = ?,
@@ -371,6 +383,10 @@ export interface TransitionInput {
  * that is > 0 and ≤ the program's max grant, else 422; that amount is
  * frozen on both the application row and the timeline event, in one
  * transaction. Every move appends an event — the timeline is never mutated.
+ *
+ * Leaving draft fixes the program's rate and maximum on the application: what
+ * was applied for is judged by the terms of that round, also after the next
+ * one changed them.
  */
 export function transitionApplication(db: Database.Database, id: number, input: TransitionInput): void {
   const app = getApplicationRow(db, id);
@@ -384,20 +400,26 @@ export function transitionApplication(db: Database.Database, id: number, input: 
   }
   const at = input.at ?? nowIso();
 
+  const program = getProgramRow(db, app.program_id);
+  // The program may have changed since the draft was last saved.
+  if (input.to === 'submitted') {
+    assertWithinCap(program, { eligibleCostsCents: app.eligible_costs_cents, requestedAmountCents: app.requested_amount_cents });
+  }
+
   let approvedAmount: number | null = null;
   if (input.to === 'approved') {
-    const program = getProgramRow(db, app.program_id);
+    const maxGrant = app.submitted_max_grant_cents ?? program.max_grant_cents;
     const amount = input.approvedAmountCents;
     if (amount === undefined || amount === null || !Number.isInteger(amount) || amount <= 0) {
       throw new DomainError(422, 'Validation failed', [
         { field: 'approved_amount_cents', message: 'Approval requires a positive approved_amount_cents (integer)' },
       ]);
     }
-    if (amount > program.max_grant_cents) {
+    if (amount > maxGrant) {
       throw new DomainError(422, 'Validation failed', [
         {
           field: 'approved_amount_cents',
-          message: `Approved amount exceeds the program's max grant (${program.max_grant_cents} cents)`,
+          message: `Approved amount exceeds the program's max grant (${fmtEur(maxGrant)})`,
         },
       ]);
     }
@@ -405,6 +427,13 @@ export function transitionApplication(db: Database.Database, id: number, input: 
   }
 
   db.transaction(() => {
+    if (app.status === 'draft') {
+      db.prepare('UPDATE applications SET submitted_funding_rate = ?, submitted_max_grant_cents = ? WHERE id = ?').run(
+        program.funding_rate,
+        program.max_grant_cents,
+        id,
+      );
+    }
     // Draft → submitted stamps a submission_date if we didn't record one.
     if (input.to === 'submitted' && app.submission_date === null) {
       // The business date of the instant: at 00:30 the UTC day is still yesterday.
@@ -436,41 +465,109 @@ export interface TrancheInput {
   at?: string;
 }
 
+function requireApproved(db: Database.Database, id: number, what: string): ApplicationStoredRow {
+  const app = getApplicationRow(db, id);
+  if (app.status !== 'approved') throw new DomainError(409, `${app.ref} is ${app.status} — ${what}`);
+  return app;
+}
+
 /**
  * Record a tranche of money we received. Only an APPROVED application can
  * be disbursed against (else 409). The remaining balance is derived
- * (approved_amount − SUM(tranches)); a tranche that would exceed it is
- * rejected with 422 INSIDE the transaction, so nothing is written. Returns
- * the new derived totals.
+ * (approved − reductions − received); a tranche that would exceed it is
+ * rejected with 422 INSIDE the transaction, so nothing is written.
  */
-export function recordTranche(
-  db: Database.Database,
-  id: number,
-  input: TrancheInput,
-): { disbursed_cents: number; remaining_cents: number } {
-  const app = getApplicationRow(db, id);
-  if (app.status !== 'approved') {
-    throw new DomainError(409, `${app.ref} is ${app.status} — only approved applications can be disbursed against`);
-  }
-  const approved = app.approved_amount_cents as number; // non-null when approved
-  return db.transaction(() => {
-    const already = disbursedCents(db, id);
-    const remaining = approved - already;
+export function recordTranche(db: Database.Database, id: number, input: TrancheInput): void {
+  requireApproved(db, id, 'only approved applications can be disbursed against');
+  db.transaction(() => {
+    const remaining = awardState(awardSums(db, id)).remaining ?? 0;
     if (input.amountCents > remaining) {
       throw new DomainError(422, 'Validation failed', [
-        {
-          field: 'amount_cents',
-          message: `Tranche of ${input.amountCents} exceeds the remaining balance of ${remaining} cents (approved ${approved} − disbursed ${already})`,
-        },
+        { field: 'amount_cents', message: `A tranche of ${fmtEur(input.amountCents)} exceeds what is still to come of the grant (${fmtEur(remaining)})` },
       ]);
     }
     db.prepare(
       `INSERT INTO disbursements (application_id, disbursed_on, amount_cents, reference, note, created_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
     ).run(id, input.disbursedOn, input.amountCents, input.reference, input.note, input.at ?? nowIso());
-    const disbursed = already + input.amountCents;
-    return { disbursed_cents: disbursed, remaining_cents: approved - disbursed };
   })();
+}
+
+// ── Corrections after the award (append-only) ──────────────────────────
+export interface CorrectionInput {
+  kind: CorrectionKind;
+  /** For a reduction and a repayment; the other two take the amount of what they cancel. */
+  amountCents: number | null;
+  /** tranche_cancelled: which tranche. */
+  trancheId: number | null;
+  /** cancelled: which correction. */
+  correctionId: number | null;
+  effectiveOn: string;
+  reason: string;
+  actor: string;
+  at?: string;
+}
+
+/**
+ * A grant is often cut after the proof of use, and money paid out has to go
+ * back. The approval and the tranches stay as they were recorded; each change
+ * is a row of its own with a reason and the person.
+ *
+ * Refused is what cannot have happened: reducing below zero (422), paying back
+ * what is not owed (422 — a claim for money is a reduction first), cancelling
+ * twice (409), and a cancellation that leaves a repayment nobody owed (409).
+ */
+export function recordCorrection(db: Database.Database, id: number, input: CorrectionInput): void {
+  requireApproved(db, id, 'only an approved grant can be corrected');
+  const refuse = (field: string, message: string): never => {
+    throw new DomainError(422, 'Validation failed', [{ field, message }]);
+  };
+  db.transaction(() => {
+    const before = awardState(awardSums(db, id));
+    let amount = input.amountCents ?? 0;
+    let disbursementId: number | null = null;
+    let correctionId: number | null = null;
+
+    if (input.kind === 'reduction') {
+      if (amount > (before.granted ?? 0)) refuse('amount_cents', `Only ${fmtEur(before.granted ?? 0)} are granted`);
+    } else if (input.kind === 'repayment') {
+      if (amount > before.repayable) {
+        refuse('amount_cents', `Only ${fmtEur(before.repayable)} are owed back — record what the grant was reduced by first`);
+      }
+    } else if (input.kind === 'tranche_cancelled') {
+      const tranche = tranchesOf(db, id).find((t) => t.id === input.trancheId);
+      if (!tranche) throw new DomainError(404, 'Tranche not found');
+      if (tranche.cancelled) throw new DomainError(409, 'This tranche is cancelled already');
+      disbursementId = tranche.id;
+      amount = tranche.amount_cents;
+    } else {
+      const wrong = correctionsOf(db, id).find((c) => c.id === input.correctionId && c.kind !== 'cancelled');
+      if (!wrong) throw new DomainError(404, 'Correction not found');
+      if (wrong.cancelled) throw new DomainError(409, 'This correction is taken back already');
+      correctionId = wrong.id;
+      amount = wrong.amount_cents;
+    }
+
+    db.prepare(
+      `INSERT INTO award_corrections (application_id, kind, amount_cents, disbursement_id, correction_id, effective_on, reason, actor, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, input.kind, amount, disbursementId, correctionId, input.effectiveOn, input.reason, input.actor, input.at ?? nowIso());
+
+    const sums = awardSums(db, id);
+    const after = awardState(sums);
+    if (sums.repaid_cents > 0 && (after.remaining ?? 0) > 0) {
+      throw new DomainError(409, `${fmtEur(sums.repaid_cents)} were paid back, which would then not have been owed — take the repayment back first`);
+    }
+    // Taking a cancelled tranche or a reduction back can meet a tranche booked in its place.
+    if (input.kind === 'cancelled' && disbursementOf(db, correctionId) !== null && after.repayable > before.repayable) {
+      throw new DomainError(409, 'With this tranche back, more was received than is granted — cancel the one booked in its place first');
+    }
+  })();
+}
+
+function disbursementOf(db: Database.Database, correctionId: number | null): number | null {
+  const row = db.prepare('SELECT disbursement_id FROM award_corrections WHERE id = ?').get(correctionId) as { disbursement_id: number | null } | undefined;
+  return row?.disbursement_id ?? null;
 }
 
 // ── Reporting obligations ──────────────────────────────────────────────
@@ -482,13 +579,7 @@ export interface ObligationInput {
 
 /** Add a post-award reporting obligation. Only on approved applications (else 409). */
 export function addObligation(db: Database.Database, id: number, input: ObligationInput): number {
-  const app = getApplicationRow(db, id);
-  if (app.status !== 'approved') {
-    throw new DomainError(
-      409,
-      `${app.ref} is ${app.status} — reporting obligations attach to approved applications only`,
-    );
-  }
+  requireApproved(db, id, 'reporting obligations attach to approved applications only');
   const info = db
     .prepare('INSERT INTO obligations (application_id, title, due_date, created_at) VALUES (?, ?, ?, ?)')
     .run(id, input.title, input.dueDate, input.at ?? nowIso());
@@ -581,36 +672,22 @@ export function dashboard(db: Database.Database, nowMs: number): Dashboard {
 export function portfolioTotals(db: Database.Database): PortfolioTotals {
   const counts = Object.fromEntries(APPLICATION_STATUSES.map((s) => [s, 0])) as Record<ApplicationStatus, number>;
 
-  const rows = db
-    .prepare('SELECT status, requested_amount_cents, approved_amount_cents FROM applications')
-    .all() as { status: ApplicationStatus; requested_amount_cents: number; approved_amount_cents: number | null }[];
-
-  let requested = 0;
-  let approved = 0;
+  const rows = listApplications(db);
+  const totals = { requested_cents: 0, approved_cents: 0, disbursed_cents: 0, remaining_cents: 0, repayable_cents: 0 };
   for (const r of rows) {
     counts[r.status] += 1;
-    requested += r.requested_amount_cents;
-    if (r.approved_amount_cents !== null) approved += r.approved_amount_cents;
+    totals.requested_cents += r.requested_amount_cents;
+    totals.approved_cents += r.granted_cents ?? 0;
+    totals.disbursed_cents += r.disbursed_cents;
+    totals.remaining_cents += r.remaining_cents ?? 0;
+    totals.repayable_cents += r.repayable_cents;
   }
-
-  const disbursedRow = db
-    .prepare(
-      `SELECT COALESCE(SUM(d.amount_cents), 0) AS total
-       FROM disbursements d
-       JOIN applications a ON a.id = d.application_id
-       WHERE a.status = 'approved'`,
-    )
-    .get() as { total: number };
-  const disbursed = disbursedRow.total;
 
   const programCount = (db.prepare('SELECT COUNT(*) AS n FROM programs').get() as { n: number }).n;
   const applicationCount = rows.length;
 
   return {
-    requested_cents: requested,
-    approved_cents: approved,
-    disbursed_cents: disbursed,
-    remaining_cents: approved - disbursed,
+    ...totals,
     program_count: programCount,
     application_count: applicationCount,
     counts_by_status: counts,

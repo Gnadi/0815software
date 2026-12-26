@@ -120,7 +120,27 @@ export interface Payment {
   created_at: string;
   /** Who recorded it; null on payments from before the column existed. */
   actor: string | null;
+  /** What was taken back of it, oldest first. The payment itself never changes. */
+  reversals: PaymentReversal[];
 }
+
+/**
+ * Part or all of a payment taken back: `correction` — it was recorded wrongly
+ * and never was; `returned` — it was real and the money went back (a returned
+ * direct debit, a refund).
+ */
+export interface PaymentReversal {
+  id: number;
+  payment_id: number;
+  kind: PaymentReversalKind;
+  date: string;
+  amount_cents: number;
+  reason: string;
+  actor: string;
+  created_at: string;
+}
+export const PAYMENT_REVERSAL_KINDS = ['correction', 'returned'] as const;
+export type PaymentReversalKind = (typeof PAYMENT_REVERSAL_KINDS)[number];
 
 /** One row of the invoice list — everything money/status is derived. */
 export interface InvoiceRow {
@@ -186,6 +206,10 @@ export interface InvoiceDetail extends InvoiceRow {
   lines: InvoiceLine[];
   vat_breakdown: VatBreakdownRow[];
   payments: Payment[];
+  /** What it bills: an offer's number, or `mod-17-orders-delivery:LS-…`; null when written here. */
+  origin_reference: string | null;
+  /** Cancelled invoices for the same offer or delivery that this one takes the place of. */
+  replaces: { id: number; number: string }[];
   credit_notes: CreditNote[];
   /** Per VAT rate, the net a further credit note may still take back. */
   creditable: VatBreakdownRow[];
@@ -206,6 +230,12 @@ export interface CreditNote {
   reason: string;
   lines: InvoiceLine[];
   vat_breakdown: VatBreakdownRow[];
+  /**
+   * Cents of VAT in `vat_breakdown` beyond the rounding of its own base. Two
+   * halves of 1.00 € at 19 % round to 0.10 € each while the invoice charged
+   * 0.19 €: the credit note taking the rest states 0.09 €. Mostly empty.
+   */
+  vat_rounding: { vat_rate: number; cents: number }[];
   net_cents: number;
   vat_cents: number;
   gross_cents: number;
@@ -216,11 +246,11 @@ export interface CreditNote {
 /** One row of a customer statement, in chronological order. */
 export interface LedgerEntry {
   date: string;
-  type: 'invoice' | 'cancellation' | 'credit_note' | 'payment';
+  type: 'invoice' | 'cancellation' | 'credit_note' | 'payment' | 'payment_reversal';
   invoice_id: number;
   /** The invoice's number — the credit note's own for a credit note. */
   number: string;
-  /** Signed cents: +gross for invoices, −gross for cancellations and credit notes, −amount for payments. */
+  /** Signed cents: +gross for invoices, −gross for cancellations and credit notes, −amount for payments, +amount for reversals of one. */
   amount_cents: number;
   /** Running balance after this entry. */
   balance_cents: number;
@@ -270,7 +300,7 @@ export type BillStatus = (typeof BILL_STATUSES)[number];
  *              PAID it, and pretending otherwise would mark bills settled that
  *              may still bounce.
  *   executed   the money moved — the bank confirmed it, or an operator did
- *   rejected   the bank refused the file. Its bills are released back to
+ *   rejected   the bank refused the whole file. Its bills are released back to
  *              `open`, because a refused file is one nobody acted on.
  *   discarded  we threw it away without sending it. Also releases the bills.
  *
@@ -380,6 +410,17 @@ export interface BillLine {
 }
 
 /** One row of the bills list — status, creditor and overdue are all derived. */
+/** A supplier's document as it arrived, without its bytes (server/bill-documents.ts). */
+export interface BillDocument {
+  id: number;
+  filename: string;
+  content_type: string;
+  sha256: string;
+  size: number;
+  created_at: string;
+  created_by: string;
+}
+
 export interface BillRow extends Bill {
   creditor_name: string;
   creditor_iban: string;
@@ -395,6 +436,10 @@ export interface BillRow extends Bill {
   match: BillMatch;
   /** The supplier's lines, in order; empty when the bill was typed without them. */
   lines: BillLine[];
+  /** The invoice as the supplier sent it, kept unaltered; empty when nobody added it. */
+  documents: BillDocument[];
+  /** The mail its original came in with, when it was taken from the mailbox (server/incoming-documents.ts). */
+  incoming: { id: number; from_address: string | null; subject: string; received_at: string } | null;
   /** Derived: the lines' net, summed — null without lines. Compared with `net_cents`, never replacing it. */
   lines_net_cents: number | null;
 }
@@ -448,6 +493,10 @@ export interface BillMatchCheck {
   /** Lines that hold the bill even when the amount matched. */
   line_issues: number;
   lines: MatchLineVerdict[];
+  /** Whose purchase order it is, as MOD-06 says; null when it did not. */
+  supplier_name: string | null;
+  /** 1 when that is not the bill's creditor: held, whatever the amounts say. */
+  supplier_differs: number;
   actor: string;
   checked_at: string;
 }
@@ -494,12 +543,17 @@ export interface PaymentRunItem {
   remittance: string;
   /** The bill's reference, for the screen — never part of the file itself. */
   reference: string;
+  /** The bank's word on this one transfer, when it answered for it by name. */
+  bank_status: 'settled' | 'rejected' | 'contested' | null;
+  bank_message: string | null;
 }
 
 export interface PaymentRunRow {
   id: number;
   /** The pain.001 `MsgId`: the bank's duplicate check, and this run's name. */
   message_id: string;
+  /** The version of the file, fixed when the run was made. */
+  pain_version: string;
   execution_date: string;
   status: RunStatus;
   debtor_name: string;
@@ -522,6 +576,12 @@ export interface PaymentRunRow {
    * bank broke and whether the file arrived is UNKNOWN. The run shows as
    * `submitted` and its bills stay scheduled, which is the safe direction: the
    * money may have moved. It needs a human and a phone call, not a retry.
+   *
+   * `unknown` is this module's own word for the same thing one step earlier:
+   * the file was handed to PS-12 and no answer came back.
+   *
+   * `partial`: the bank refused some of the transfers. The items say which;
+   * only their bills went back to `open`.
    */
   bank_status: string | null;
   bank_message: string | null;
@@ -622,6 +682,8 @@ export interface ReceivableProposal {
 /** A booking nothing was proposed for, and why. */
 export interface UnmatchedReceivable {
   booking: ReceivableProposal['booking'];
+  /** What is left of a booking that was partly recorded; null when none of it was. */
+  left_cents: number | null;
   why:
     | 'debit'
     | 'reversal'
@@ -629,6 +691,7 @@ export interface UnmatchedReceivable {
     | 'no_candidate'
     | 'ambiguous'
     | 'amount_unreadable'
+    | 'foreign_currency'
     | 'collective';
 }
 
@@ -685,6 +748,13 @@ export interface DunningNotice {
 }
 
 /** Where an overdue invoice stands — derived on every read, never stored. */
+/** A due invoice a dunning run did not remind, and why. */
+export interface DunningRunSkip {
+  invoice_id: number;
+  number: string;
+  reason: string;
+}
+
 export interface DunningRow {
   invoice_id: number;
   number: string;
@@ -763,4 +833,99 @@ export interface BillProposal {
   read_from: string;
   document_sha256: string;
   warnings: string[];
+  /**
+   * The fields a person must compare with the document: `model` — read by an
+   * AI model; `guess` — taken without a label; `doubtful` — the document's own
+   * label says something else. A field not named was read exactly or is empty.
+   */
+  check: Partial<Record<'supplier' | 'iban' | 'reference' | 'amount' | 'net' | 'issue_date' | 'due_date' | 'po_number' | 'remittance', 'model' | 'guess' | 'doubtful'>>;
+}
+
+// ── Supplier invoices from a mailbox (server/bill-mailbox.ts, server/incoming-documents.ts) ──
+
+/** Derived from what was decided about the document and where its bytes are already. */
+export const INCOMING_STATES = ['waiting', 'duplicate', 'billed', 'set_aside'] as const;
+export type IncomingState = (typeof INCOMING_STATES)[number];
+
+/** A mail as far as it is kept: who, what about, when — never its text. */
+export interface IncomingMail {
+  id: number;
+  /** As the mail states it. Nobody checked it, and nothing is decided by it. */
+  from_name: string | null;
+  from_address: string | null;
+  subject: string;
+  /** The mail's own date, when it had one that can be read. */
+  sent_at: string | null;
+  received_at: string;
+  /** What of it was not taken over, and why. */
+  left_out: string | null;
+}
+
+export interface IncomingBillDocument extends IncomingMail {
+  mail_id: number;
+  filename: string;
+  content_type: string;
+  sha256: string;
+  size: number;
+  files_in_mail: number;
+  state: IncomingState;
+  /** The last decision: the bill it became, or why it was set aside. */
+  reason: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  bill_id: number | null;
+  bill_reference: string | null;
+  /** The bill that has the same file. */
+  on_bill: number | null;
+  /** The same file, received before this one. */
+  earlier: { id: number; received_at: string; state: IncomingState; reason: string | null; decided_by: string | null; bill_id: number | null; bill_reference: string | null } | null;
+  /** When it is deleted unless it becomes a bill; null once it has. */
+  deleted_on: string | null;
+}
+
+export interface BillMailboxSettings {
+  enabled: boolean;
+  /** The PS-05 connection (provider `imap`) to read. */
+  connection_id: number | null;
+  poll_seconds: number;
+  /** How long a document that became no bill is kept. */
+  retention_days: number;
+}
+
+export interface BillMailboxStatus extends BillMailboxSettings {
+  /** False without INTEGRATION_URL and the service token. */
+  configured: boolean;
+  updated_at: string | null;
+  updated_by: string | null;
+  connections: { id: number; name: string; account: string | null; status: string }[];
+  connections_error: string | null;
+  /** Since the server started. */
+  last_poll: { at: string; ok: boolean; messages: number; error: string | null } | null;
+}
+
+export interface BillMailboxPoll {
+  messages: number;
+  documents: number;
+  /** Messages nothing could be taken from. */
+  without_document: number;
+  /** Messages taken before: the mailbox had not heard of it. */
+  taken_before: number;
+  remaining: number;
+}
+
+/** A payment of an invoice started through PS-08 (server/online-payments.ts). */
+export interface OnlinePaymentRow {
+  id: number;
+  invoice_id: number;
+  intent_id: number;
+  public_id: string;
+  amount_cents: number;
+  started_by: string;
+  started_at: string;
+  /** PS-08's word, as last heard. */
+  status: string;
+  checked_at: string;
+  /** Why captured money could not be booked — for a person to resolve. */
+  problem: string | null;
+  booked: boolean;
 }

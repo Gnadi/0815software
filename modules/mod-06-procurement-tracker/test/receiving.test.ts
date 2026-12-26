@@ -181,6 +181,18 @@ describe('the three-way match', () => {
     await request(app).put('/api/settings/matching').set('Cookie', ADMIN).send({ tolerance_percent: 50 }).expect(422);
   });
 
+  it('a number nobody could read is refused, not replaced by the default', async () => {
+    const put = (body: object) => request(app).put('/api/settings/matching').set('Cookie', ADMIN).send(body);
+    await put({ tolerance_percent: 5, tolerance_cap_cents: 100000 }).expect(200);
+    // NaN is null once it is JSON.
+    for (const bad of [{ tolerance_cap_cents: NaN }, { tolerance_percent: null }, { tolerance_percent: '' }]) {
+      const res = await put({ tolerance_percent: 5, tolerance_cap_cents: 100000, ...bad }).expect(422);
+      expect(res.body.details).toHaveLength(1);
+    }
+    const { settings } = (await request(app).get('/api/settings/matching').set('Cookie', ADMIN)).body;
+    expect(settings).toMatchObject({ tolerance_percent: 5, tolerance_cap_cents: 100000 });
+  });
+
   it('a PO that was never ordered owes nothing; an unknown one is 404; it takes the machine token', async () => {
     const draft = (await post('/api/pos', { supplier_id: po.supplier_id, lines: [{ description: 'X', quantity: 1, unit: 'pc', unit_price_cents: 100 }] }).expect(201)).body;
     expect((await match(0, draft.number)).body.result).toBe('not_ordered');

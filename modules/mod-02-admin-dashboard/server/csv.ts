@@ -20,8 +20,12 @@ const FORMULA_LEAD = /^[=+\-@\t\r]/;
 const PLAIN_NUMBER = /^-?\d+(?:[.,]\d+)?$/;
 
 function neutralizeFormula(value: string): string {
-  if (!FORMULA_LEAD.test(value) || PLAIN_NUMBER.test(value)) return value;
-  return `'${value}`;
+  if (PLAIN_NUMBER.test(value)) return value;
+  // A German Excel splits at the semicolon, not at the comma: "x;=cmd…" opens
+  // as two cells, the second a formula. Quotes inside such a cell mean nothing
+  // to it either, so a line break in the text starts a cell as well.
+  const inner = value.replace(/(?!^[\t\r])([;\t\r\n])(?=[=+\-@])/g, "$1'");
+  return FORMULA_LEAD.test(value) ? `'${inner}` : inner;
 }
 
 function escapeCell(value: unknown): string {
@@ -35,8 +39,9 @@ function escapeCell(value: unknown): string {
 export function toCsv(resource: ResourceDef, rows: Record<string, unknown>[]): string {
   const columns = ['id', ...resource.fields.map((f) => f.name)];
   const lines = [columns.join(',')];
+  const money = new Set(resource.fields.filter((f) => f.type === 'money').map((f) => f.name));
   for (const row of rows) {
-    lines.push(columns.map((col) => escapeCell(row[col])).join(','));
+    lines.push(columns.map((col) => escapeCell(money.has(col) && typeof row[col] === 'number' ? (row[col] / 100).toFixed(2) : row[col])).join(','));
   }
   return lines.join('\r\n') + '\r\n';
 }

@@ -1,5 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { isCalendarDay, requestError, rowsOf } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { ORDER_STATUSES, type FieldError, type OrderStatus } from '../shared/types.js';
 import {
@@ -15,24 +16,34 @@ import {
   revokeCookie,
   sessionRoutes,
   type SessionCheck,
+  usesDefaultCredentials,
 } from './auth.js';
-import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
+import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
+import { mountChangeLog } from './change-log.js';
+import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
 import { noopPlatform, OfferFetchError, type PlatformHooks } from './platform.js';
 import type { PlatformSeller } from './seller.js';
+import { eraseCustomer } from './erase.js';
+import { countryOfVatId, standardVatRate, vatRatesFor } from '../shared/vat.js';
 import { effectiveSeller, readSettings, settingsStamp, validateSettings, writeSettings } from './settings.js';
-import { bookStock, releaseForOrder, reserveForOrder } from './stock.js';
+import { bookStock, releaseForOrder, reserveForOrder, settleCancelledDelivery, settleReservation } from './stock.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import {
   cancelOrder,
+  cancelDeliveryNote,
   createDeliveryNote,
+  deliveryOfRequest,
   createOrder,
   DomainError,
   getDeliveryNote,
   listOrdersPage,
   markInvoiced,
+  withdrawInvoice,
   getOrderStored,
   orderDetail,
   setLineSku,
@@ -66,8 +77,6 @@ function idParam(req: Request, what = 'Order'): number {
   return n;
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 function optText(raw: unknown, field: string, errors: FieldError[], max: number): string | null {
   if (raw === undefined || raw === null || raw === '') return null;
   if (typeof raw !== 'string' || raw.length > max) {
@@ -79,7 +88,7 @@ function optText(raw: unknown, field: string, errors: FieldError[], max: number)
 
 function optDate(raw: unknown, field: string, errors: FieldError[]): string | null {
   if (raw === undefined || raw === null || raw === '') return null;
-  if (typeof raw !== 'string' || !DATE_RE.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) {
+  if (!isCalendarDay(raw)) {
     errors.push({ field, message: `${field} must be a date in YYYY-MM-DD format` });
     return null;
   }
@@ -96,7 +105,7 @@ function quantity(raw: unknown, field: string, errors: FieldError[]): number {
 }
 
 /** An order entered by hand: the customer as they ordered, and the lines. */
-function validateOrder(input: Record<string, unknown>, today: string): OrderInput {
+function validateOrder(input: Record<string, unknown>, today: string, rates: readonly number[]): OrderInput {
   const errors: FieldError[] = [];
   const c = (typeof input.customer === 'object' && input.customer !== null ? input.customer : {}) as Record<string, unknown>;
   const name = typeof c.name === 'string' ? c.name.trim() : '';
@@ -113,7 +122,7 @@ function validateOrder(input: Record<string, unknown>, today: string): OrderInpu
   if (orderDate > today) errors.push({ field: 'order_date', message: 'An order is confirmed when it is placed — not in the future' });
   const customerReference = optText(input.customer_reference, 'customer_reference', errors, 100);
   const note = optText(input.note, 'note', errors, 1000);
-  const raw = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+  const raw = rowsOf(input.lines);
   if (raw.length === 0) errors.push({ field: 'lines', message: 'An order has at least one line' });
   const lines: OrderLineInput[] = raw.map((line, i) => {
     const description = typeof line.description === 'string' ? line.description.trim() : '';
@@ -124,7 +133,7 @@ function validateOrder(input: Record<string, unknown>, today: string): OrderInpu
     const discount = line.discount_percent === undefined || line.discount_percent === null || line.discount_percent === '' ? 0 : Number(line.discount_percent);
     if (!Number.isFinite(discount) || discount < 0 || discount > 100) errors.push({ field: `lines[${i}].discount_percent`, message: 'Discount must be between 0 and 100 %' });
     const vat = Number(line.vat_rate);
-    if (![0, 7, 10, 13, 19, 20].includes(vat)) errors.push({ field: `lines[${i}].vat_rate`, message: 'VAT rate must be one of: 0, 7, 10, 13, 19, 20' });
+    if (!rates.includes(vat)) errors.push({ field: `lines[${i}].vat_rate`, message: `VAT rate must be one of: ${rates.join(', ')}` });
     const sku = optText(line.sku, `lines[${i}].sku`, errors, 60);
     return { description, quantity: q, unitPriceCents: price, discountPercent: discount, vatRate: vat, sku };
   });
@@ -155,12 +164,12 @@ export interface AppOptions {
    */
   checkSession?: SessionCheck | null;
   /**
-   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
+   * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /**
    * The shell origins allowed to embed this module and to sign users into it
    * (SHELL_ORIGIN). Empty — the default — leaves the handoff routes unmounted
@@ -224,7 +233,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // advertising them would send people at a password that cannot work. The org
   // slug is deployment configuration, not a secret.
   app.get('/api/auth-mode', (_req, res) => {
-    res.json(loginMode);
+    res.json({ ...loginMode, defaultCredentials: usesDefaultCredentials(auth) });
   });
 
   app.post('/api/login', async (req, res) => {
@@ -274,9 +283,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // Authenticated with the platform machine token, NOT a staff session: the
   // caller is another service in the same stack. With no token configured
   // every route below is closed, which is the standalone default.
-  function requireServiceToken(req: Request): void {
-    const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !safeServiceTokenEqual(provided, serviceToken)) {
+  function requireServiceToken(req: Request, scope: PeerScope): void {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], scope)) {
       throw new DomainError(401, 'Service token required');
     }
   }
@@ -284,22 +292,34 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // Hand a delivery to whatever bills it, as the neutral transfer
   // (shared/transfer.ts, kind `delivery`) — no MOD-17 ids or internals.
   app.get('/api/delivery-notes/:number/transfer', (req, res) => {
-    requireServiceToken(req);
+    requireServiceToken(req, 'transfer');
     res.json(deliveryTransfer(db, req.params.number));
   });
 
   // The billing module says it took the delivery over. Idempotent: the
   // first reference is kept, a retry changes nothing.
-  app.post('/api/delivery-notes/:number/invoiced', (req, res) => {
-    requireServiceToken(req);
+  const billingMessage = (req: Request): { reference: string; who: string } => {
     const { reference, actor } = body(req);
     if (typeof reference !== 'string' || reference.trim() === '' || reference.length > 200) {
       fail([{ field: 'reference', message: 'reference is required — what the billing module made of it' }]);
     }
-    // The person who billed it, as the billing module names them; never "service".
-    const who = typeof actor === 'string' && actor.trim() !== '' ? actor.trim() : 'billing';
-    res.json(markInvoiced(db, req.params.number, (reference as string).trim(), who));
+    // The person who did it, as the billing module names them; never "service".
+    return { reference: (reference as string).trim(), who: typeof actor === 'string' && actor.trim() !== '' ? actor.trim() : 'billing' };
+  };
+  app.post('/api/delivery-notes/:number/invoiced', (req, res) => {
+    requireServiceToken(req, 'transfer');
+    const { reference, who } = billingMessage(req);
+    res.json(markInvoiced(db, req.params.number, reference, who));
   });
+  // … and that this invoice is gone again: the delivery is to be billed anew.
+  app.post('/api/delivery-notes/:number/invoice-withdrawn', (req, res) => {
+    requireServiceToken(req, 'transfer');
+    const { reference, who } = billingMessage(req);
+    res.json(withdrawInvoice(db, req.params.number, reference, who));
+  });
+
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
 
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
@@ -319,7 +339,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       next();
       return;
     }
-        requireServiceToken(req);
+        requireServiceToken(req, 'read');
     res.json(moduleSummary(db, parseSummaryContext(req.query as Record<string, unknown>)));
   });
 
@@ -329,7 +349,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // destination is signed into the ticket rather than passed alongside it.
   if (handoff) {
     app.post('/api/session/handoff', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, path, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -340,7 +360,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     });
 
     app.post('/api/session/issue', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -378,6 +398,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth) });
   // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: MCP_COOKIE, policy: mcpPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
@@ -404,9 +426,16 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json({ orders: rows, total, ...page });
   });
 
+  // The rates the seller's own country charges. Read per request: the letterhead
+  // may come from Settings or PS-11 and change while the process runs.
+  const sellerCountry = () => countryOfVatId(effectiveSeller(db, seller, platformSeller?.current ?? null).seller.vatId);
+  app.get('/api/vat-rates', (_req, res) => {
+    res.json({ rates: vatRatesFor(sellerCountry()), standard: standardVatRate(sellerCountry()) });
+  });
+
   app.post('/api/orders', async (req, res) => {
     const actor = actorOf(res, auth);
-    const id = createOrder(db, validateOrder(body(req), today()), actor);
+    const id = createOrder(db, validateOrder(body(req), today(), vatRatesFor(sellerCountry())), actor);
     // The order stands whatever MOD-03 answers; the reservation's outcome is on it.
     await reserveForOrder(db, platform, id, actor);
     const order = orderDetail(db, id);
@@ -430,10 +459,26 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const result = importOffer(db, transfer, actor, today());
     if (!result.replayed) await reserveForOrder(db, platform, result.orderId, actor);
     const order = orderDetail(db, result.orderId);
+    // Said on a repeat too: importing again is how a lost message is made good.
+    void platform.offerOrdered?.({ offerNumber: (number as string).trim(), orderNumber: order.number, actor: order.created_by });
     if (!result.replayed) {
       void platform.audit({ actor, action: 'order.confirmed', resource: `order:${order.number}`, metadata: { from: order.source_reference } });
     }
     res.status(result.replayed ? 200 : 201).json({ ...order, imported: !result.replayed });
+  });
+
+  // GDPR Art. 17: one customer, by email address, contact person or name. The
+  // answer is what the office may tell them — what went, what the law keeps.
+  app.post('/api/erasures', (req, res) => {
+    const input = body(req);
+    const subject = typeof input.subject === 'string' ? input.subject.trim() : '';
+    if (subject === '' || subject.length > 200) fail([{ field: 'subject', message: 'subject is an email address or a name as it stands on the orders' }]);
+    const report = eraseCustomer(db, subject, { today: today(), country: sellerCountry(), dryRun: input.dry_run === true });
+    // Which rows, never whom: the trail must not keep what was just erased.
+    if (input.dry_run !== true) {
+      void platform.audit({ actor: actorOf(res, auth), action: 'customer.erased', resource: 'orders:customer', metadata: { erased: report.erased, kept: report.kept.length } });
+    }
+    res.json(report);
   });
 
   app.get('/api/orders/:id', (req, res) => {
@@ -468,7 +513,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const errors: FieldError[] = [];
     const deliveredOn = optDate(input.delivered_on, 'delivered_on', errors);
     const note = optText(input.note, 'note', errors, 500);
-    const raw = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+    const requestKey = optText(input.request_key, 'request_key', errors, 80);
+    const raw = rowsOf(input.lines);
     const lines = raw.map((line, i) => {
       const orderLineId = Number(line.order_line_id);
       if (!Number.isInteger(orderLineId) || orderLineId <= 0) errors.push({ field: `lines[${i}].order_line_id`, message: 'order_line_id must be a line of this order' });
@@ -476,10 +522,32 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     });
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
-    const delivery = createDeliveryNote(db, id, { deliveredOn, note, lines }, actor, today());
+    const delivered = { deliveredOn, note, lines, requestKey };
+    const before = deliveryOfRequest(db, id, delivered);
+    if (before) {
+      res.json(before);
+      return;
+    }
+    const delivery = createDeliveryNote(db, id, delivered, actor, today());
     void platform.audit({ actor, action: 'order.delivered', resource: `order:${delivery.order_number}`, metadata: { delivery_note: delivery.number } });
     // The delivery note stands whatever MOD-03 answers; the outcome is on it.
-    res.status(201).json(await bookStock(db, platform, delivery.id, actor));
+    const booked = await bookStock(db, platform, delivery.id, actor);
+    await settleReservation(db, platform, id, actor);
+    res.status(201).json(booked);
+  });
+
+  // Written wrongly: taken back, with its goods. The order is open for them again.
+  app.post('/api/delivery-notes/:id/cancel', async (req, res) => {
+    const id = idParam(req, 'Delivery note');
+    const errors: FieldError[] = [];
+    const reason = optText(body(req).reason, 'reason', errors, 300);
+    if (!reason) errors.push({ field: 'reason', message: 'A cancellation names its reason' });
+    if (errors.length > 0) fail(errors);
+    const actor = actorOf(res, auth);
+    const note = cancelDeliveryNote(db, id, reason!, actor);
+    void platform.audit({ actor, action: 'order.delivery_cancelled', resource: `order:${note.order_number}`, metadata: { delivery_note: note.number, reason } });
+    await settleCancelledDelivery(db, platform, id, actor);
+    res.json(getDeliveryNote(db, id));
   });
 
   // Book (again) what failed or was not booked yet — e.g. after stock arrived
@@ -488,11 +556,14 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const id = idParam(req, 'Delivery note');
     getDeliveryNote(db, id);
     if (!platform.inventoryConfigured) throw new DomainError(501, 'No inventory is configured — set INVENTORY_URL to book stock in MOD-03');
-    res.json(await bookStock(db, platform, id, actorOf(res, auth), { force: true }));
+    const booked = await bookStock(db, platform, id, actorOf(res, auth), { force: true });
+    await settleReservation(db, platform, booked.order_id, actorOf(res, auth));
+    res.json(booked);
   });
 
   // The article number of an order line, for the stock it issues.
   // Reserve (again) — after stock arrived, or with automatic reserving off.
+  // On a cancelled order: give the stock back (again), when MOD-03 was down.
   app.post('/api/orders/:id/reserve-stock', async (req, res) => {
     const id = idParam(req);
     getOrderStored(db, id);
@@ -593,6 +664,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

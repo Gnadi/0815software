@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { FieldError, SellerSource, SettingsResponse } from '../../shared/types';
 import { useCan } from '../access';
 import { api, ApiError } from '../api';
+import { EraseCustomer } from './EraseCustomer';
+import { fmtDate } from '../when';
 
 /**
  * SETTINGS — what the admin configures here instead of in the environment:
@@ -68,7 +70,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
     }
   }
 
-  if (!data) return error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (!data) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
   const from = (source: SellerSource) =>
     source === 'settings' ? 'SET HERE' : source === 'ps-11' ? 'FROM PS-11 CUSTOMERS' : 'FROM ENVIRONMENT';
 
@@ -81,12 +83,12 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
           <p className="resource__desc">
             The letterhead and stock booking. An empty field falls back to the stack&apos;s seller in PS-11 Customers, or
             to what the installation was set up with. Changing
-            them is the admin&apos;s; {data.updated_by ? `last saved by ${data.updated_by} on ${data.updated_at?.slice(0, 10)}` : 'nothing saved here yet'}.
+            them is the admin&apos;s; {data.updated_by ? `last saved by ${data.updated_by} on ${fmtDate(data.updated_at)}` : 'nothing saved here yet'}.
           </p>
         </div>
       </div>
       {error && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           {error}
           {details.map((d) => (
             <div key={d.field}>
@@ -139,7 +141,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
                   ))}
                 </select>
               ) : (
-                <span className="resource__error mono">MOD-03 did not answer: {data.inventory.error}</span>
+                <span className="resource__error mono" role="alert">MOD-03 did not answer: {data.inventory.error}</span>
               )}
             </label>
           </div>
@@ -147,13 +149,14 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
 
         {editable && (
           <div className="modal__actions">
-            {saved && <span className="mono table__id">{saved}</span>}
+            {saved && <span className="mono table__id" role="status">{saved}</span>}
             <button className="btn btn--primary" type="submit">
               SAVE SETTINGS →
             </button>
           </div>
         )}
       </form>
+      {editable && <EraseCustomer label="EMAIL ADDRESS OR NAME, AS IT STANDS ON THE ORDERS" run={api.erase} />}
     </div>
   );
 }

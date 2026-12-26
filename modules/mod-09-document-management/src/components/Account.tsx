@@ -76,7 +76,7 @@ export function Account({ user, onAuthLost }: Props) {
             autoComplete="new-password"
           />
         </label>
-        {error && <div className="login__error mono">{error}</div>}
+        {error && <div className="login__error mono" role="alert">{error}</div>}
         {ok && <div className="pwform__ok mono">PASSWORD CHANGED</div>}
         <button className="btn btn--primary" type="submit" disabled={busy}>
           {busy ? 'SAVING…' : 'CHANGE PASSWORD'}

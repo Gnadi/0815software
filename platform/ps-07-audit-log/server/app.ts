@@ -15,6 +15,7 @@ import {
 } from './auth.js';
 import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
 import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
@@ -141,7 +142,18 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Admin gate (reads + integrity) ─────────────────────────────────
-  app.use('/api', requireAuth(auth, { fetch: opts.identityFetch }));
+  // One machine exception: the operator's subject export (`export`). A
+  // presented token decides; a wrong one is not retried as an admin.
+  const adminGate = requireAuth(auth, { fetch: opts.identityFetch });
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'GET' && req.path === '/export' && req.headers[SERVICE_HEADER] !== undefined) {
+      const admission = admitService(auth, req.headers[SERVICE_HEADER], 'export');
+      if (!admission.ok) fail(admission.status, admission.error);
+      next();
+      return;
+    }
+    adminGate(req, res, next);
+  });
 
   /**
    * Subject access / portability: everything this service holds about one
@@ -216,6 +228,11 @@ export function createApp(opts: AppOptions): express.Express {
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

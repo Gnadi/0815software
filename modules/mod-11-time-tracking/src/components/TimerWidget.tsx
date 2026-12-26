@@ -77,7 +77,7 @@ export function TimerWidget({ employeeId, onStopped, onError }: { employeeId: nu
         {running && <span className="table__id">since {new Date(running.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
       </div>
       <div className="editbar">
-        <select className="field__input" value={projectId} onChange={(e) => (setProjectId(e.target.value), setTaskId(''))}>
+        <select aria-label="Project" className="field__input" value={projectId} onChange={(e) => (setProjectId(e.target.value), setTaskId(''))}>
           <option value="">Project…</option>
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
@@ -86,7 +86,7 @@ export function TimerWidget({ employeeId, onStopped, onError }: { employeeId: nu
             </option>
           ))}
         </select>
-        <select className="field__input" value={taskId} onChange={(e) => setTaskId(e.target.value)} disabled={!project || project.tasks.length === 0}>
+        <select aria-label="Task" className="field__input" value={taskId} onChange={(e) => setTaskId(e.target.value)} disabled={!project || project.tasks.length === 0}>
           <option value="">No task</option>
           {project?.tasks
             .filter((t) => t.active)
@@ -96,7 +96,7 @@ export function TimerWidget({ employeeId, onStopped, onError }: { employeeId: nu
               </option>
             ))}
         </select>
-        <input className="field__input" placeholder="Note" value={note} onChange={(e) => setNote(e.target.value)} />
+        <input aria-label="Note" className="field__input" placeholder="Note" value={note} onChange={(e) => setNote(e.target.value)} />
         <Can>
           {!running ? (
             <button className="btn btn--primary" disabled={busy || projectId === ''} onClick={() => void run(async () => void (await timerApi.start(body())))}>
@@ -107,7 +107,7 @@ export function TimerWidget({ employeeId, onStopped, onError }: { employeeId: nu
               <button className="btn" disabled={busy || projectId === ''} title="Book the running time to this project instead" onClick={() => void run(async () => void (await timerApi.update(body())))}>
                 CHANGE
               </button>
-              <input
+              <input aria-label="When you finished today"
                 className="field__input field__input--narrow"
                 type="time"
                 title="Forgot to stop? When did you finish (today)"

@@ -7,6 +7,9 @@ import { openDb } from '../server/db.js';
 import { noopPlatform } from '../server/platform.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
+import { itIs } from './clock.js';
+
+itIs('2026-12-15');
 
 /**
  * A customer's e-invoice format is checked BEFORE a draft is sent — review

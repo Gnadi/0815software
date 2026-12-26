@@ -1,4 +1,5 @@
 import type { SiteRule } from '../shared/types.js';
+import { insideAddress } from './outbound.js';
 
 /**
  * Where a browser session may go (AI-AGENTS-BROWSER § 4, rules 1 and 3) and
@@ -46,6 +47,17 @@ export function onOrigin(url: string, origins: readonly string[]): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether the browser may connect to `host:port`, resolved to `address`
+ * (server/outbound.ts): the public internet, or a preview by its exact
+ * origin. Decided on the address, so a public name that points inside the
+ * network is no way in — for a page, a worker or a WebSocket alike.
+ */
+export function mayConnect(host: string, port: number, address: string, previews: readonly string[] = []): boolean {
+  if (['http', 'https'].some((scheme) => onOrigin(`${scheme}://${host.includes(':') ? `[${host}]` : host}:${port}`, previews))) return true;
+  return !privateHost(host) && !insideAddress(address);
 }
 
 /** The previews a session may reach: those its approval names AND this service allows. */

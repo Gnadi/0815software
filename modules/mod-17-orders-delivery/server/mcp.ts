@@ -1,3 +1,4 @@
+import { appendOnly } from './append-only.js';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -471,6 +472,7 @@ export function mountMcp(app: Express, options: McpOptions): void {
   const problems = catalogueProblems(tools, policy);
   if (problems.length > 0) throw new Error(`server/mcp-tools.ts breaks the MCP rules:\n  ${problems.join('\n  ')}`);
   schema(db);
+  appendOnly(db, { mcp_settings_history: {} });
   const secret = sessions.config.secret;
   const interval = (sessions.config.revalidateSeconds ?? 60) * 1000;
   const grace = (sessions.config.revalidateGraceSeconds ?? 900) * 1000;
@@ -502,6 +504,10 @@ export function mountMcp(app: Express, options: McpOptions): void {
     return loop;
   };
 
+  sessions.alsoEnd((actor, by, now) =>
+    db.prepare('UPDATE mcp_keys SET revoked_at = ?, revoked_by = ? WHERE actor = ? AND revoked_at IS NULL AND expires_at >= ?').run(now, by, actor, now).changes,
+  );
+
   // ── Key → person and level ──────────────────────────────────────────
   const findKey = (presented: string): KeyRow | null => {
     const match = KEY_FORMAT.exec(presented);
@@ -516,14 +522,16 @@ export function mountMcp(app: Express, options: McpOptions): void {
   /**
    * The level a key works at now: its scope, never above what the person
    * holds. With PS-01 the person's level is asked again like a session's —
-   * a disabled person's keys stop within the same window, and are revoked.
+   * a disabled person's keys stop within the same window, and are revoked;
+   * so are those made before a password change or "sign out everywhere".
    */
   const levelOfKey = async (row: KeyRow, now: number): Promise<AccessLevel | null> => {
     if (!isAccessLevel(row.scope) || !isAccessLevel(row.level)) return null;
     let level: AccessLevel = row.level;
     if (check && now - row.checked_at >= interval) {
       const verdict = await check({ kind: 'directory', email: row.actor }).catch(() => ({ status: 'unreachable' as const }));
-      if (verdict.status === 'ended') {
+      const overtaken = verdict.status === 'valid' && verdict.signedOutAt != null && row.created_at < verdict.signedOutAt;
+      if (verdict.status === 'ended' || overtaken) {
         db.prepare('UPDATE mcp_keys SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL').run(now, 'ps-01', row.id);
         return null;
       }
@@ -582,6 +590,8 @@ export function mountMcp(app: Express, options: McpOptions): void {
     const routeRequest = tool.request ? tool.request(args) : method === 'GET' ? { query: args as McpRouteRequest['query'] } : { body: args };
     let concrete = path;
     for (const [name, value] of Object.entries(routeRequest.params ?? {})) {
+      // encodeURIComponent leaves `..` alone and `fetch` resolves it: the call would reach another route than the tool's.
+      if (/^\.{1,2}$/.test(String(value))) return { status: 404, result: toolError(`Not found: "${String(value)}" is no ${name}`) };
       concrete = concrete.replace(`:${name}`, encodeURIComponent(String(value)));
     }
     if (concrete.includes('/:')) return { status: 422, result: toolError(`Missing a path parameter for ${tool.route}`) };

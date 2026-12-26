@@ -9,6 +9,7 @@ import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { buildPlatform, noopPlatform, type AuditInfo } from '../server/platform.js';
+import { retryReleases } from '../server/stock.js';
 import type { SellerConfig } from '../server/config.js';
 
 /**
@@ -151,7 +152,7 @@ describe('settings, set by the admin instead of only the environment', () => {
 
     const o = await order();
     const pdf = (await request(app).get(`/api/orders/${o.id}/pdf`).set('Cookie', as('view')).buffer(true).expect(200)).body as Buffer;
-    expect(pdf.toString('latin1')).toContain('NEU GMBH');
+    expect(pdf.toString('latin1')).toContain('Neu GmbH');
     expect(pdf.toString('latin1')).not.toContain('ENV GMBH');
 
     // Clearing a field restores the environment value, not a blank letterhead.
@@ -168,8 +169,10 @@ describe('settings, set by the admin instead of only the environment', () => {
   });
 
   it('says when MOD-03 cannot be asked, rather than saving a warehouse blind', async () => {
-    await new Promise<void>((resolve) => server!.close(() => resolve()));
-    server = null;
+    // Cut off, not closed: a port given back is taken by the next suite running
+    // beside this one, and its answer is not an outage.
+    server!.closeAllConnections();
+    server!.on('connection', (socket) => socket.destroy());
     expect((await enable().expect(502)).body.error).toMatch(/cannot be checked/);
     const res = (await request(app).get('/api/settings').set('Cookie', as('view')).expect(200)).body;
     expect(res.inventory).toMatchObject({ configured: true, warehouses: null, error: expect.stringMatching(/unreachable/) });
@@ -295,5 +298,61 @@ describe('an order reserves its stock in MOD-03', () => {
     expect(reservations).toEqual({});
     await request(app).post(`/api/orders/${o.id}/delivery-notes`).set('Cookie', as('edit')).send({ lines: [{ order_line_id: o.lines[0].id, quantity: 2 }] }).expect(201);
     expect(issues[0]).toMatchObject({ order_reference: o.number });
+  });
+
+  const deliver = (o: { id: number; lines: { id: number }[] }, quantities: number[]) =>
+    request(app).post(`/api/orders/${o.id}/delivery-notes`).set('Cookie', as('edit', 'lager@example'))
+      .send({ lines: quantities.flatMap((quantity, i) => (quantity > 0 ? [{ order_line_id: o.lines[i]!.id, quantity }] : [])) }).expect(201);
+  const read = async (id: number) => (await request(app).get(`/api/orders/${id}`).set('Cookie', as('view')).expect(200)).body;
+
+  it('no longer reserves what was delivered without a booking, and gives the rest back with the last delivery', async () => {
+    await enableReserving(); // reserving on, booking off: MOD-03 hears of no delivery
+    stock['DK-200'] = 5;
+    const o = (await request(app).post('/api/orders').set('Cookie', as('edit')).send(ORDER).expect(201)).body;
+    const all = o.lines.map((l: { quantity: number }) => l.quantity) as number[];
+    await deliver(o, [5, 0, 0]);
+    expect(reservations[o.number]!.lines).toEqual([{ sku: 'CH-100', quantity: 7 }, { sku: 'DK-200', quantity: 2 }]);
+    await deliver(o, [7, ...all.slice(1)]);
+    expect(reservations[o.number]).toBeNull();
+    expect((await read(o.id)).reservation).toMatchObject({ status: 'released' });
+  });
+
+  it('keeps reserved what left without MOD-03 taking the booking, until it does', async () => {
+    await request(app).put('/api/settings').set('Cookie', as('manage')).send({ stock_booking: true, stock_reservation: true, stock_warehouse: 'MUC-1' }).expect(200);
+    stock['DK-200'] = 0;
+    const o = (await request(app).post('/api/orders').set('Cookie', as('edit')).send(ORDER).expect(201)).body;
+    const note = (await deliver(o, o.lines.map((l: { quantity: number }) => l.quantity))).body;
+    expect(note.stock_status).toBe('failed');
+    expect(reservations[o.number]!.lines).toEqual([{ sku: 'CH-100', quantity: 12 }, { sku: 'DK-200', quantity: 2 }]);
+    stock['DK-200'] = 2;
+    await request(app).post(`/api/delivery-notes/${note.id}/book-stock`).set('Cookie', as('edit')).expect(200);
+    expect(reservations[o.number]).toBeNull();
+  });
+
+  it('gives a cancelled order\'s stock back later when MOD-03 was down — by hand or by itself', async () => {
+    await enableReserving();
+    stock['DK-200'] = 5;
+    const cancelledWhileDown = async () => {
+      const o = (await request(app).post('/api/orders').set('Cookie', as('edit')).send(ORDER).expect(201)).body;
+      inventoryDown = true;
+      const c = (await request(app).post(`/api/orders/${o.id}/cancel`).set('Cookie', as('manage', 'chef@example')).send({ reason: 'storniert' }).expect(200)).body;
+      expect(c.reservation).toMatchObject({ status: 'failed', note: 'release: Inventory is down' });
+      return o;
+    };
+    const a = await cancelledWhileDown();
+    const hooks = buildPlatform({ inventoryUrl, serviceToken: 'own-platform-token', peerToken: TOKEN });
+    const events = (await read(a.id)).events.length;
+    expect(await retryReleases(db, hooks)).toBe(0);
+    expect((await read(a.id)).events).toHaveLength(events); // quiet while it fails
+    inventoryDown = false;
+    expect(await retryReleases(db, hooks)).toBe(1);
+    expect(reservations[a.number]).toBeNull();
+    expect((await read(a.id)).events.at(-1)).toMatchObject({ type: 'stock_released', actor: 'chef@example' });
+
+    const b = await cancelledWhileDown();
+    inventoryDown = false;
+    const again = (await request(app).post(`/api/orders/${b.id}/reserve-stock`).set('Cookie', as('edit')).expect(200)).body;
+    expect(again.reservation).toMatchObject({ status: 'released' });
+    expect(reservations[b.number]).toBeNull();
   });
 });

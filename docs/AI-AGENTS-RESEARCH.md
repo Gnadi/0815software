@@ -198,7 +198,7 @@ genau das Interview-Muster aus unserem Plan.
   Agenten, wer welchen Agenten nutzt — Nachweis), ersetzt keine Schulung.
 - **Art. 50 — Transparenz**: seit 02.08.2026; wer mit einem KI-System
   interagiert, muss das erkennen können. Relevant, sobald ein Agent Texte
-  an Kunden entwirft, die verschickt werden → Kennzeichnung im Vorschlag.
+  an Kunden entwirft, die verschickt werden → im Plan entschieden (§ Datenschutz und Transparenz).
 - **Hochrisiko-Pflichten (Art. 26)**: laut Digital Omnibus verschoben
   (Anhang III ab 02.08.2027); Bürowerkzeuge sind normalerweise nicht
   Hochrisiko — Agenten für Personalentscheidungen *wären* es (Anhang III

@@ -4,6 +4,8 @@ import { api, ApiError, offerPdfUrl } from '../api';
 import { fmtDate, fmtDateTime, fmtEur, fmtQty } from '../format';
 import { StatusBadge } from './StatusBadge';
 import { Can } from '../access';
+import { fmtRate } from '../../shared/vat';
+import { Modal } from './Modal';
 
 interface Props {
   id: number;
@@ -22,6 +24,8 @@ const EVENT_LABELS: Record<string, string> = {
   superseded: 'SUPERSEDED',
   revised: 'REVISED',
 };
+
+const FOLLOWUP_LABELS = { ordered: 'ORDERED', billed: 'BILLED', bill_withdrawn: 'INVOICE WITHDRAWN' } as const;
 
 export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
   const [offer, setOffer] = useState<Detail | null>(null);
@@ -64,7 +68,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
     }
   }
 
-  if (error) return <div className="resource__error mono">{error}</div>;
+  if (error) return <div className="resource__error mono" role="alert">{error}</div>;
   if (!offer) return <div className="boot mono">LOADING…</div>;
 
   const isDraft = offer.status === 'draft';
@@ -128,7 +132,15 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
                 </button>
               </Can>
               <Can>
-                <button className="btn btn--primary" disabled={busy} onClick={() => void run(() => api.send(offer.id))}>
+                <button
+                  className="btn btn--primary"
+                  disabled={busy}
+                  onClick={() => {
+                    if (window.confirm(`Send this offer to ${offer.customer_name} over ${fmtEur(offer.gross_cents)}? It gets its number and can no longer be changed — only revised or withdrawn.`)) {
+                      void run(() => api.send(offer.id));
+                    }
+                  }}
+                >
                   SEND — ASSIGN NUMBER →
                 </button>
               </Can>
@@ -188,7 +200,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
         </div>
       </div>
 
-      {actionError && <div className="resource__error mono">{actionError}</div>}
+      {actionError && <div className="resource__error mono" role="alert">{actionError}</div>}
 
       {offer.supersedes_number && (
         <div className="resource__notice mono">
@@ -196,6 +208,14 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
           <button className="linklike" onClick={() => offer.supersedes_id && onOpen(offer.supersedes_id)}>
             {offer.supersedes_number}
           </button>
+        </div>
+      )}
+      {offer.revision_draft_id !== null && (
+        <div className="resource__notice mono">
+          <button className="linklike" onClick={() => offer.revision_draft_id && onOpen(offer.revision_draft_id)}>
+            REVISION IN PREPARATION
+          </button>
+          {' '}— until it is sent, the customer can still accept this offer.
         </div>
       )}
       {offer.superseded_by_number && (
@@ -278,7 +298,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
                 <td className="table__num mono" style={{ textAlign: 'right' }}>
                   {line.discount_percent > 0 ? `${fmtQty(line.discount_percent)}%` : '—'}
                 </td>
-                <td className="table__num mono" style={{ textAlign: 'right' }}>{line.vat_rate}%</td>
+                <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtRate(line.vat_rate)}%</td>
                 <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(line.net_cents)}</td>
               </tr>
             ))}
@@ -309,7 +329,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
           .map((r) => (
             <div key={r.rate} className="totals__row mono">
               <span>
-                {r.rate}% OF {fmtEur(r.base_cents)}
+                {fmtRate(r.rate)}% OF {fmtEur(r.base_cents)}
               </span>
               <span className="table__num">{fmtEur(r.vat_cents)}</span>
             </div>
@@ -337,11 +357,18 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
             <span className="timeline__when">{fmtDateTime(ev.created_at)}</span>
           </div>
         ))}
+        {offer.followups.map((f) => (
+          <div key={`${f.kind}:${f.reference}`} className="timeline__row">
+            <span className="timeline__event">{FOLLOWUP_LABELS[f.kind]}</span>
+            <span className="timeline__actor">{f.actor.toUpperCase()}</span>
+            <span className="timeline__note">{f.reference.replace(/^mod-(\d+)[a-z-]*:/, 'MOD-$1 · ')}</span>
+            <span className="timeline__when">{fmtDateTime(f.created_at)}</span>
+          </div>
+        ))}
       </div>
 
       {withdrawing && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setWithdrawing(false)} />
+        <Modal onClose={() => setWithdrawing(false)}>
           <form
             className="modal__card"
             onSubmit={(e) => {
@@ -368,7 +395,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

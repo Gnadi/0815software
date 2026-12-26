@@ -3,7 +3,7 @@
  *
  * This is the whole of the bank-file knowledge in this module: IBAN/BIC
  * validation, the SEPA character set, and one renderer for
- * **pain.001.001.03**, the ISO 20022 customer credit transfer initiation that
+ * **pain.001.001.09**, the ISO 20022 customer credit transfer initiation that
  * Austrian and German online banking accepts as a file upload (the payload an
  * MBS/EBICS channel carries; see the module README for why this module stops
  * at the file).
@@ -26,7 +26,7 @@
  *    being rejected by the bank's file check, or — worse — silently paid to a
  *    mangled name.
  *
- * The file this produces is a valid pain.001.001.03 message per the ISO 20022
+ * The file this produces is a valid pain.001.001.09 message per the ISO 20022
  * schema and the EPC implementation guidelines. Banks nevertheless differ in
  * what they accept (some insist on a BIC, some cap the batch size, some
  * require a specific `ReqdExctnDt` lead time). Run one file through your
@@ -34,9 +34,16 @@
  * export profiles in MOD-06 carry.
  */
 
-/** The ISO 20022 message this module writes. */
-export const PAIN_NAMESPACE = 'urn:iso:std:iso:20022:tech:xsd:pain.001.001.03';
-export const PAIN_VERSION = 'pain.001.001.03';
+/**
+ * The ISO 20022 message this module writes.
+ *
+ * `.03` is what it wrote before: German banks take only `.09` from November
+ * 2026 (BTF mapping table, ebics.de, 27 February 2026). The old renderer stays,
+ * for one reason — a run made as `.03` is downloaded again as the same bytes
+ * the bank already has (rule 1 above).
+ */
+export type PainVersion = 'pain.001.001.03' | 'pain.001.001.09';
+export const PAIN_VERSION: PainVersion = 'pain.001.001.09';
 
 /** Field lengths the schema imposes. Text longer than these is truncated. */
 export const MAX_MESSAGE_ID = 35;
@@ -68,6 +75,18 @@ export const SEPA_IBAN_LENGTHS: Readonly<Record<string, number>> = {
   NL: 18, NO: 15, PL: 28, PT: 25, RO: 24, SE: 24, SI: 19, SK: 24, SM: 27,
   VA: 22,
 };
+
+/** The scheme countries inside the EEA. Outside it are, say, CH, GB, MC and SM. */
+const EEA = new Set('AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IS IT LI LT LU LV MT NL NO PL PT RO SE SI SK'.split(' '));
+
+/**
+ * Whether the payer's postal address has to be in the file: as soon as one of
+ * the two banks is outside the EEA (EPC131-17 v3.1 on AT-P005, "The Address of
+ * the Originator"). The bank's country is read from the IBAN.
+ */
+export function needsDebtorAddress(debtorIban: string, creditorIbans: string[]): boolean {
+  return [debtorIban, ...creditorIbans].some((iban) => !EEA.has(normalizeIban(iban).slice(0, 2)));
+}
 
 /**
  * The payment details server/config.ts falls back to while SELLER_IBAN and
@@ -346,7 +365,17 @@ export interface SepaInstruction {
   debtor_name: string;
   debtor_iban: string;
   debtor_bic: string | null;
+  /** Only where `needsDebtorAddress`; written from `.09` on. */
+  debtor_address?: DebtorAddress | null;
   payments: SepaCreditTransfer[];
+}
+
+/** `Dbtr/PstlAdr`, structured: town and country are what the scheme insists on. */
+export interface DebtorAddress {
+  street: string | null;
+  postcode: string | null;
+  town: string;
+  country: string;
 }
 
 export interface SepaProblem {
@@ -457,7 +486,7 @@ function tag(indent: number, name: string, value: string): string {
  * scheme's own `NOTPROVIDED` placeholder says "look it up from the IBAN"
  * rather than inventing a bank code.
  */
-function agent(indent: number, name: 'DbtrAgt' | 'CdtrAgt', bic: string | null): string[] {
+function agent(indent: number, name: 'DbtrAgt' | 'CdtrAgt', bic: string | null, version: PainVersion): string[] {
   const pad = ' '.repeat(indent);
   if (bic === null) {
     if (name === 'CdtrAgt') return [];
@@ -474,7 +503,7 @@ function agent(indent: number, name: 'DbtrAgt' | 'CdtrAgt', bic: string | null):
   return [
     `${pad}<${name}>`,
     `${pad}  <FinInstnId>`,
-    tag(indent + 4, 'BIC', normalizeBic(bic)),
+    tag(indent + 4, version === 'pain.001.001.03' ? 'BIC' : 'BICFI', normalizeBic(bic)),
     `${pad}  </FinInstnId>`,
     `${pad}</${name}>`,
   ];
@@ -514,7 +543,32 @@ function remittance(indent: number, text: string, forceUnstructured = false): st
 }
 
 /**
- * Render the instruction as pain.001.001.03.
+ * The payer's address in fields, never as free lines: `AdrLine` alone is what
+ * the scheme no longer takes (EPC132-08 2025, element 2.23). The order is the
+ * schema's.
+ */
+function postalAddress(indent: number, address: DebtorAddress): string[] {
+  const pad = ' '.repeat(indent);
+  const part = (name: string, value: string | null, max: number): string[] => {
+    const text = sepaText(value ?? '', max);
+    return text === '' ? [] : [tag(indent + 2, name, text)];
+  };
+  return [
+    `${pad}<PstlAdr>`,
+    ...part('StrtNm', address.street, 70),
+    ...part('PstCd', address.postcode, 16),
+    ...part('TwnNm', address.town, 35),
+    ...part('Ctry', address.country, 2),
+    `${pad}</PstlAdr>`,
+  ];
+}
+
+/**
+ * Render the instruction as pain.001, in the version the run was made with.
+ *
+ * Between `.03` and `.09` two elements of a SEPA credit transfer changed: the
+ * BIC is called `BICFI`, and the execution date sits in a choice of date and
+ * date-time (`ReqdExctnDt/Dt`).
  *
  * Element order is fixed by the schema, not by taste — `CdtrAgt` before
  * `Cdtr`, `ChrgBr` after the debtor block — so this function writes it out
@@ -525,7 +579,7 @@ function remittance(indent: number, text: string, forceUnstructured = false): st
  * given: it is the same discipline the PDF renderer follows, and it is what
  * makes the output a pure function of the stored payment run.
  */
-export function buildPain001(instruction: SepaInstruction): string {
+export function buildPain001(instruction: SepaInstruction, version: PainVersion = PAIN_VERSION): string {
   const { payments } = instruction;
   const count = String(payments.length);
   const control = sepaAmount(sepaControlSum(payments));
@@ -533,7 +587,7 @@ export function buildPain001(instruction: SepaInstruction): string {
 
   const lines: string[] = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    `<Document xmlns="${PAIN_NAMESPACE}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">`,
+    `<Document xmlns="urn:iso:std:iso:20022:tech:xsd:${version}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">`,
     '  <CstmrCdtTrfInitn>',
     '    <GrpHdr>',
     tag(6, 'MsgId', instruction.message_id),
@@ -558,16 +612,19 @@ export function buildPain001(instruction: SepaInstruction): string {
     // LclInstrm, CtgyPurp, and element order in pain.001 is not a matter of
     // taste.
     '      </PmtTpInf>',
-    tag(6, 'ReqdExctnDt', instruction.execution_date),
+    ...(version === 'pain.001.001.03'
+      ? [tag(6, 'ReqdExctnDt', instruction.execution_date)]
+      : ['      <ReqdExctnDt>', tag(8, 'Dt', instruction.execution_date), '      </ReqdExctnDt>']),
     '      <Dbtr>',
     tag(8, 'Nm', sepaText(instruction.debtor_name, MAX_NAME)),
+    ...(instruction.debtor_address && version !== 'pain.001.001.03' ? postalAddress(8, instruction.debtor_address) : []),
     '      </Dbtr>',
     '      <DbtrAcct>',
     '        <Id>',
     tag(10, 'IBAN', normalizeIban(instruction.debtor_iban)),
     '        </Id>',
     '      </DbtrAcct>',
-    ...agent(6, 'DbtrAgt', instruction.debtor_bic),
+    ...agent(6, 'DbtrAgt', instruction.debtor_bic, version),
     // SLEV — "following the service level", the only charge bearer a SEPA
     // credit transfer allows: each side pays its own bank's fees.
     tag(6, 'ChrgBr', 'SLEV'),
@@ -582,7 +639,7 @@ export function buildPain001(instruction: SepaInstruction): string {
       '        <Amt>',
       `          <InstdAmt Ccy="${SEPA_CURRENCY}">${sepaAmount(payment.amount_cents)}</InstdAmt>`,
       '        </Amt>',
-      ...agent(8, 'CdtrAgt', payment.creditor_bic),
+      ...agent(8, 'CdtrAgt', payment.creditor_bic, version),
       '        <Cdtr>',
       tag(10, 'Nm', sepaText(payment.creditor_name, MAX_NAME)),
       '        </Cdtr>',

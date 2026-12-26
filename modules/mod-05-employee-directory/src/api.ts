@@ -54,7 +54,8 @@ function post(values?: Record<string, unknown>): RequestInit & { method: string 
  * What the server says about signing in: with single sign-on the credentials
  * belong to PS-01 Identity, without it to this module's own admin account.
  */
-export type AuthMode = { sso: false } | { sso: true; org: string };
+/** `defaultCredentials`: the shipped admin login still works here — a development install. */
+export type AuthMode = ({ sso: false } | { sso: true; org: string }) & { defaultCredentials: boolean };
 
 /** A list endpoint's page: its rows under their usual key, plus where the page sits. */
 export type Paged<T> = T & { total: number; limit: number; offset: number };
@@ -105,8 +106,12 @@ export const api = {
     request<EmployeeDetail>('/api/employees', post(values)),
   updateEmployee: (id: number, values: Record<string, unknown>) =>
     request<EmployeeDetail>(`/api/employees/${id}`, { method: 'PUT', body: JSON.stringify(values) }),
-  offboard: (id: number) => request<EmployeeDetail>(`/api/employees/${id}/offboard`, post()),
+  offboard: (id: number, lastDay: string) => request<EmployeeDetail>(`/api/employees/${id}/offboard`, post({ last_day: lastDay })),
+  correctLastDay: (id: number, lastDay: string) =>
+    request<EmployeeDetail>(`/api/employees/${id}/last-day`, { method: 'PUT', body: JSON.stringify({ last_day: lastDay }) }),
+  tellTimeTracking: (id: number) => request<EmployeeDetail>(`/api/employees/${id}/last-day/tell`, post()),
   reactivate: (id: number) => request<EmployeeDetail>(`/api/employees/${id}/reactivate`, post()),
+  erase: (id: number) => request<EmployeeDetail>(`/api/employees/${id}/erase`, post()),
   setOnboarding: (id: number, patch: Partial<OnboardingFlags>) =>
     request<OnboardingFlags>(`/api/employees/${id}/onboarding`, {
       method: 'PATCH',

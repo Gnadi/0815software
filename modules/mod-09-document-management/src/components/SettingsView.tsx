@@ -59,7 +59,7 @@ export function SettingsView({ onAuthLost }: Props) {
     setMessage('Reading every file again…');
     try {
       const r = await api.reindex();
-      setMessage(`Read ${r.read} versions${r.missing ? `; ${r.missing} files missing` : ''}.`);
+      setMessage(`Read ${r.read} versions${r.missing ? `; ${r.missing} files missing` : ''}.${r.damaged.length > 0 ? ` NOT what was uploaded any more — restore from a backup, or upload the original again: ${r.damaged.join(', ')}.` : ''}`);
     } catch (err) {
       setMessage('');
       setError(errorText(err, 'Re-index failed'));
@@ -79,7 +79,7 @@ export function SettingsView({ onAuthLost }: Props) {
         </p>
       </div>
 
-      {error && <div className="page__error mono">{error}</div>}
+      {error && <div className="page__error mono" role="alert">{error}</div>}
 
       <h2 className="detail__heading mono">SHARE LINKS</h2>
       <div className="card card--form">

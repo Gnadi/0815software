@@ -46,15 +46,15 @@ function summaryOf(module: string, overrides: Partial<ModuleSummary> = {}): Modu
     summary_version: SUMMARY_VERSION,
     module,
     generated_at: '2026-07-20T10:00:00.000Z',
-    tiles: [{ key: 'open', label: 'Offers out', value: '3', unit: 'awaiting', tone: 'warn', href: '/offers?status=sent' }],
+    tiles: [{ key: 'open', label: 'Offers out', value: '3', unit: 'awaiting', tone: 'warn', href: '/#offers?status=sent' }],
     lists: [
       {
         key: 'accepted_offers',
         label: 'Accepted, ready to bill',
         items: [
-          { id: 'AN-2026-0007', title: 'AN-2026-0007 · Rollout', subtitle: 'Blaustern', badge: 'ACCEPTED', tone: 'good', at: '2026-07-05', href: '/offers/7' },
+          { id: 'AN-2026-0007', title: 'AN-2026-0007 · Rollout', subtitle: 'Blaustern', badge: 'ACCEPTED', tone: 'good', at: '2026-07-05', href: '/#offer?id=7' },
         ],
-        href: '/offers?status=accepted',
+        href: '/#offers?status=accepted',
       },
     ],
     context: { supported: ['party', 'from', 'to'], applied: [] },
@@ -235,12 +235,12 @@ describe('GET /api/auth-mode', () => {
     // the hint has a session yet. The org slug is deployment configuration,
     // not a secret.
     const res = await request(build(stubFetch({}))).get('/api/auth-mode').expect(200);
-    expect(res.body).toEqual({ sso: false });
+    expect(res.body).toEqual({ sso: false, defaultCredentials: false });
   });
 
   it('names PS-01 and the org when SSO is configured', async () => {
     const res = await request(withSso()).get('/api/auth-mode').expect(200);
-    expect(res.body).toEqual({ sso: true, org: 'acme' });
+    expect(res.body).toEqual({ sso: true, org: 'acme', defaultCredentials: false });
   });
 });
 
@@ -805,8 +805,8 @@ describe('the credentials the board holds for a person', () => {
     });
     const sessions = createModuleSessions(client);
 
-    await sessions.cookieFor('ada', 'mod-04-invoice-billing');
-    await sessions.cookieFor('ada smith', 'mod-04-invoice-billing');
+    await sessions.cookieFor('ada', 'mod-04-invoice-billing', 'edit');
+    await sessions.cookieFor('ada smith', 'mod-04-invoice-billing', 'edit');
     expect(sessions.size()).toBe(2);
 
     // Keys join on NUL for exactly this reason: on a space, "ada" would be a
@@ -887,6 +887,7 @@ describe('the activity feed', () => {
         ok: true as const,
         actor: 'ada@example',
         access: 'manage' as const,
+        recoveryCodes: null,
         identityToken: 'ps01-token',
         permissions: ['platform:admin'],
       }),
@@ -961,11 +962,53 @@ describe('signing someone into another module at the level PS-01 grants there', 
         ok: true as const,
         actor: 'ada@example',
         access: 'view' as const,
+        recoveryCodes: null,
         identityToken: 'ps01-token',
         permissions,
       }),
     });
   }
+
+  it('shows figures and customers only of modules this person may open', async () => {
+    const asked: string[] = [];
+    const answering: FetchLike = async (input) => {
+      const id = Object.keys(PEERS).find((k) => String(input).startsWith(PEERS[k]!.url))!;
+      asked.push(id);
+      return new Response(JSON.stringify(summaryOf(id)), { status: 200 });
+    };
+    const read = async (permissions: string[]) => {
+      asked.length = 0;
+      const app = asPerson(permissions, answering);
+      const cookie = await signIn(app);
+      const { body } = await request(app).get('/api/summaries').set('Cookie', cookie).expect(200);
+      const parties = (await request(app).get('/api/parties').set('Cookie', cookie)).status;
+      return { shown: body.summaries.filter((s: PeerSummary) => s.ok).map((s: PeerSummary) => s.module), body, parties };
+    };
+
+    const shop = await read(['module:workspace:edit', 'module:storefront:view']);
+    expect(shop.shown).toEqual(['mod-07-storefront']);
+    // Not asked and then hidden: the figures never left the module.
+    expect(asked).toEqual(['mod-07-storefront']);
+    expect(shop.body.summaries).toHaveLength(Object.keys(PEERS).length);
+    expect(shop.body.summaries.find((s: PeerSummary) => s.module === 'mod-04-invoice-billing').problem).toMatch(/no access/);
+    expect(shop.parties).toBe(403);
+
+    const billing = await read(['module:workspace:view', 'module:invoice-billing:view']);
+    expect(billing.shown).toEqual(['mod-04-invoice-billing']);
+    expect(billing.parties).toBe(200);
+  });
+
+  it('does not hand one person’s round to another with fewer rights', async () => {
+    const client = createPeerClient({
+      peers: PEERS,
+      serviceToken: TOKEN,
+      timeoutMs: 200,
+      fetch: async (input) => new Response(JSON.stringify(summaryOf(Object.keys(PEERS).find((k) => String(input).startsWith(PEERS[k]!.url))!))),
+    });
+    const [all, none] = await Promise.all([client.summaries({}), client.summaries({}, () => 'closed')]);
+    expect(all.every((s) => s.ok)).toBe(true);
+    expect(none.every((s) => !s.ok)).toBe(true);
+  });
 
   const recording = (bodies: unknown[]): FetchLike => async (input, init) => {
     const path = new URL(input).pathname;

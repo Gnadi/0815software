@@ -1,24 +1,9 @@
-export { fmtEur } from '../shared/money';
+import { fmtEur, type ShippingRate } from '../shared/money';
 
-/** "2026-07-09 09:25" from an ISO timestamp. */
-export function fmtDateTime(iso: string): string {
-  return iso.replace('T', ' ').replace(/(:\d{2})?Z$/, '').slice(0, 16);
-}
+export { centsToInput, parseEurToCents } from './numbers';
+export { fmtDateTime } from './when';
 
-/**
- * Parse a EUR amount typed by a human ("1200", "12,50", "12.50") into
- * integer cents. Returns null for anything that is not a plain amount.
- */
-export function parseEurToCents(raw: string): number | null {
-  const cleaned = raw.trim().replace(',', '.');
-  if (cleaned === '' || !/^\d+(\.\d{0,2})?$/.test(cleaned)) return null;
-  return Math.round(Number(cleaned) * 100);
-}
-
-/** Integer cents → editable text ("1234" → "12.34"). */
-export function centsToInput(cents: number): string {
-  return (cents / 100).toFixed(2);
-}
+export { fmtEur };
 
 /** "Desk Pad A2" → "DP" — monogram initials for the SVG placeholder mark. */
 export function monogram(name: string): string {
@@ -26,4 +11,11 @@ export function monogram(name: string): string {
   if (words.length === 0) return '?';
   if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase();
   return (words[0]![0]! + words[1]![0]!).toUpperCase();
+}
+
+/** What shipping adds to a price, to stand beside it (§ 6 Abs. 1 Nr. 2 PAngV); '' where the shop adds nothing. */
+export function shippingHint(rate: ShippingRate): string {
+  if (rate.shipping_cents === 0) return '';
+  const free = rate.free_shipping_from_cents;
+  return `plus ${fmtEur(rate.shipping_cents)} shipping${free === null ? '' : `, free from ${fmtEur(free)}`}`;
 }

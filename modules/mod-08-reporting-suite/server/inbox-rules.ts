@@ -35,7 +35,7 @@ export function watchReports(db: Database.Database, people: People): void {
         recipients: [s.created_by],
         title: ok ? 'A scheduled report is ready' : 'A scheduled report failed',
         detail: ok ? `${s.name} · ${run.row_count ?? 0} rows` : `${s.name} · ${run.error ?? ''}`,
-        href: `/reports/${run.report_id}`,
+        href: `/#report?id=${run.report_id}`,
         key: `run:${run.id}`,
       });
     },
@@ -53,7 +53,7 @@ export function watchReports(db: Database.Database, people: People): void {
       recipients: [a.owner],
       title: 'A figure you watch crossed your threshold',
       detail: `${a.name} · ${a.column_name} = ${hit.value} (${a.op} ${a.threshold})`,
-      href: `/reports/${a.report_id}`,
+      href: `/#report?id=${a.report_id}`,
       key: `hit:${hit.id}`,
     });
   });

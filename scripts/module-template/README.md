@@ -15,7 +15,7 @@ process, one SQLite file, no external services unless you wire them.
 
 | Layer   | Choice |
 | ------- | ------ |
-| API     | Node 20+ · Express 5 · TypeScript (strict) |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict) |
 | Storage | better-sqlite3 (single file) |
 | UI      | React 19 · Vite |
 | Tests   | Vitest + Supertest |
@@ -39,7 +39,8 @@ Local dev login: `admin` / `admin`.
 
 ## Rules the tests pin
 
-- The history is append-only and names the person who acted.
+- The history is append-only — triggers hold it (`server/append-only.ts`) — and
+  names the person who acted. An item is archived, never deleted.
 - An archived item cannot be changed or reopened.
 - Who may do what is decided in one file (see below), proven on the real routes.
 
@@ -52,7 +53,7 @@ person signs in as themselves and gets the level PS-01 grants them here:
 | PS-01 permission | Level | May |
 | --- | --- | --- |
 | `module:{{SLUG}}:view` | `view` | read everything, change nothing |
-| `module:{{SLUG}}:edit` | `edit` | the day-to-day work: create, update, delete |
+| `module:{{SLUG}}:edit` | `edit` | the day-to-day work: create, update |
 | `module:{{SLUG}}:manage` or `platform:admin` | `manage` | also what `server/access.ts` reserves |
 
 Reads need `view`, any other method needs `edit`, and
@@ -70,11 +71,12 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `admin` | local admin login |
 | `SESSION_SECRET` | dev default | session HMAC key — **required** in production |
 | `SESSION_TTL_HOURS` | `12` | session lifetime |
+| `SESSION_REVALIDATE_SECONDS` / `SESSION_REVALIDATE_GRACE_SECONDS` | `60` / `900` | with PS-01: how often a session is checked again there, and how long it outlives a PS-01 that does not answer |
 | `IDENTITY_URL` / `IDENTITY_ORG` | — | sign in through PS-01 Identity |
 | `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on |
 | `IDENTITY_PERMISSION` | — | legacy: one permission that admits as `manage` |
 | `AUDIT_URL` / `PLATFORM_SERVICE_TOKEN` | — | record changes on PS-07 Audit Log, with this module's own token |
-| `PEER_TOKEN` | — | the stack's module-to-module token: guards the shell summary, inbox and handoff |
+| `PEER_TOKEN` | — | what this module presents to other modules; who may ask it is `PEER_CALLERS` (server/peer-callers.ts) |
 | `SHELL_ORIGIN` | — | MOD-15/16 shells allowed to embed this module |
 
 ## API
@@ -86,8 +88,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/items` · `GET /api/items/:id` | view | list; detail with history |
 | `POST /api/items` · `PUT /api/items/:id` | edit | create; update |
 | `POST /api/items/:id/status` | edit | `open` ↔ `done` |
-| `POST /api/items/:id/archive` | manage | archive |
-| `DELETE /api/items/:id` | edit | delete |
+| `POST /api/items/:id/archive` | manage | archive — there is no delete: the history would go with it |
 | `GET /api/summary` | machine token | what a shell shows (`docs/SHELL-CONTRACT.md`) |
 
 ## Scripts
@@ -121,6 +122,10 @@ most useful section for whoever extends it next.
 Every integration is opt-in and best-effort: unset, the module runs
 standalone with no outbound calls. PS-01 Identity for sign-in and access
 levels, PS-07 Audit Log for the activity trail.
+
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
 
 ## The shell contract — appearing on a dashboard
 

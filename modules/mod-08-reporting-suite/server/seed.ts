@@ -154,6 +154,15 @@ export function ensureSourceDb(path: string): void {
   console.log(`[seed] generated demo source db at ${path}`);
 }
 
+/** Production with no SOURCE_DB_PATH: a valid, empty source — nothing invented. */
+export function ensureEmptySourceDb(path: string): void {
+  if (existsSync(path)) return;
+  const db = new Database(path);
+  db.pragma('user_version = 1'); // a write, so the file is a database and not zero bytes
+  db.close();
+  console.warn(`[mod-08] no SOURCE_DB_PATH set — reports run on an empty database (${path}). Point SOURCE_DB_PATH at the data to report on.`);
+}
+
 const REPORTS: { name: string; description: string; sql: string; params?: ReportParam[] }[] = [
   {
     name: 'Revenue by month',

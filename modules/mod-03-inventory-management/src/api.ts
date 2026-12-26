@@ -1,6 +1,7 @@
 import type { AccessLevel } from './access';
 import type { PageRequest } from './paging';
 import type {
+  ContactErasure,
   FieldError,
   MovementRow,
   Product,
@@ -66,7 +67,8 @@ export interface PoListRow extends PurchaseOrder {
  * What the server says about signing in: with single sign-on the credentials
  * belong to PS-01 Identity, without it to this module's own admin account.
  */
-export type AuthMode = { sso: false } | { sso: true; org: string };
+/** `defaultCredentials`: the shipped admin login still works here — a development install. */
+export type AuthMode = ({ sso: false } | { sso: true; org: string }) & { defaultCredentials: boolean };
 
 export const api = {
   login: (username: string, password: string, otp?: string) =>
@@ -78,6 +80,12 @@ export const api = {
 
   warehouses: () => request<{ warehouses: Warehouse[] }>('/api/warehouses'),
   suppliers: () => request<{ suppliers: Supplier[] }>('/api/suppliers'),
+  saveWarehouse: (id: number | null, values: { code: string; name: string }) =>
+    request<Warehouse>(id === null ? '/api/warehouses' : `/api/warehouses/${id}`, { method: id === null ? 'POST' : 'PUT', body: JSON.stringify(values) }),
+  supplierErasure: (id: number) => request<ContactErasure>(`/api/suppliers/${id}/erasure`),
+  eraseSupplierContact: (id: number) => request<ContactErasure>(`/api/suppliers/${id}/erase-contact`, { method: 'POST' }),
+  saveSupplier: (id: number | null, values: { name: string; email: string }) =>
+    request<Supplier>(id === null ? '/api/suppliers' : `/api/suppliers/${id}`, { method: id === null ? 'POST' : 'PUT', body: JSON.stringify(values) }),
 
   stock: (params: URLSearchParams, signal?: AbortSignal) =>
     request<Paged<{ rows: StockRow[] }>>(`/api/stock?${params}`, { signal }),
@@ -110,6 +118,8 @@ export const api = {
     request<PurchaseOrderDetail>(`/api/purchase-orders/${id}/order`, { method: 'POST' }),
   receivePurchaseOrder: (id: number, values: Record<string, unknown>) =>
     request<PurchaseOrderDetail>(`/api/purchase-orders/${id}/receive`, post(values)),
+  closePurchaseOrder: (id: number, reason: string) =>
+    request<PurchaseOrderDetail>(`/api/purchase-orders/${id}/close`, post({ reason })),
   deletePurchaseOrder: (id: number) =>
     request<{ ok: true }>(`/api/purchase-orders/${id}`, { method: 'DELETE' }),
 };

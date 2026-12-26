@@ -23,6 +23,9 @@ import {
   type EInvoiceModel,
 } from '../shared/einvoice.js';
 import { BASE, CASES } from './einvoice-cases.js';
+import { itIs } from './clock.js';
+
+itIs('2026-12-15');
 
 /**
  * XRechnung and ZUGFeRD.
@@ -384,8 +387,10 @@ describe('e-invoices through the API', () => {
   it('prints the exemption reason, and refuses a 0 % invoice without a category', async () => {
     const at = await customer({ vat_id: 'ATU12345678', address: 'Ring 5\n1010 Wien', country_code: 'AT' });
     const zero = [{ description: 'Leistung', quantity: 1, unit_price_cents: 50000, vat_rate: 0 }];
-    const missing = await issued(at, {}, zero);
-    expect((await request(app).get(`/api/invoices/${missing}/zugferd.pdf`).set('Cookie', cookie)).status).toBe(422);
+    const draft = await request(app).post('/api/invoices').set('Cookie', cookie).send({ customer_id: at, payment_terms_days: 14, lines: zero }).expect(201);
+    const refused = await request(app).post(`/api/invoices/${draft.body.id}/finalize`).set('Cookie', cookie).send({});
+    expect(refused.status).toBe(422);
+    expect(refused.body.details).toEqual([expect.objectContaining({ field: 'tax_exemption_category' })]);
 
     const rc = await issued(at, { tax_exemption_category: 'AE' }, zero);
     const xml = (await request(app).get(`/api/invoices/${rc}/xrechnung.xml`).set('Cookie', cookie)).text;
@@ -525,7 +530,7 @@ describe('review findings: what stays frozen, and which rates an installation is
       .send({ customer_id: id, lines: [{ description: 'x', quantity: 1, unit_price_cents: 100, vat_rate: 19 }] });
     expect(refused.status).toBe(422);
     expect(refused.body.details).toEqual([
-      { field: 'lines[0].vat_rate', message: '19 % is not a VAT rate in AT — use one of: 0, 10, 13, 20' },
+      { field: 'lines[0].vat_rate', message: '19 % is not a VAT rate in AT — use one of: 0, 4.9, 10, 13, 20' },
     ]);
 
     // A draft that reached the database by another path (an imported offer) is caught at issue.

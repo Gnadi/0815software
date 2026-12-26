@@ -68,7 +68,7 @@ describe('templates & rendering', () => {
       .post('/api/templates/welcome/preview')
       .set(as(t))
       .send({ variables: { name: 'A&B', org: 'Acme' } });
-    expect(preview.body.rendered.subject).toBe('Hi A&amp;B');
+    expect(preview.body.rendered.subject).toBe('Hi A&B');
     expect(preview.body.rendered.body).toBe('<p>A&amp;B at Acme</p>');
 
     const missing = await request(app).post('/api/templates/welcome/preview').set(as(t)).send({ variables: { name: 'x' } });
@@ -239,11 +239,11 @@ describe('identity seam', () => {
   it('accepts a PS-01-verified token when IDENTITY_URL is configured', async () => {
     const identityFetch = async (_url: string, init?: { body?: string }) => {
       const tok = init?.body ? (JSON.parse(init.body).token as string) : '';
-      return { ok: true, status: 200, json: async () => ({ valid: tok === 'ps01-good', permissions: ['platform:admin'] }) };
+      return { ok: true, status: 200, json: async () => ({ valid: tok === 'ps01-good', org_slug: 'acme', permissions: ['platform:admin'] }) };
     };
     const seamApp = createApp({
       db,
-      auth: { ...auth, identityUrl: 'http://identity.test' },
+      auth: { ...auth, identityUrl: 'http://identity.test', identityOrg: 'acme' },
       now: () => clock,
       resendApiKey: null,
       fetchImpl: mockFetch,

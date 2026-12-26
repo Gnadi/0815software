@@ -16,7 +16,9 @@ import { nowIso } from './auth.js';
  * record, so a legitimate user waits once and is then back to normal.
  *
  * The key is the SUBMITTED organization and email, whether or not either
- * exists. Throttling only real accounts would make the response time reveal
+ * exists — except from an address the person has signed in from before: those
+ * attempts are counted apart (server/app.ts `laneOf`), so a stranger's guesses
+ * never slow the owner at their own desk. Throttling only real accounts would make the response time reveal
  * which addresses are real — the same leak `DUMMY_PASSWORD_HASH` exists to
  * close on the hashing side.
  */
@@ -121,7 +123,8 @@ export function clearFailures(db: Database.Database, orgSlug: string, email: str
 // digits are a million-way guess that the backoff only slows down. So, beside
 // the backoff:
 //
-//  - one attempt in flight per (organization, email); a second is 429 at once;
+//  - one attempt in flight per account and source address, five addresses in
+//    all; one more is 429 at once;
 //  - a half-way MFA ticket dies after `perTicket` wrong codes — the attacker
 //    must start again with the password (or the provider) to get another;
 //  - `perAccount` wrong codes inside `windowMs` lock the second factor of that
@@ -149,19 +152,37 @@ export const DEFAULT_SECOND_FACTOR_LIMITS: SecondFactorLimits = {
   windowMs: 15 * 60_000,
 };
 
+/** Addresses that may try one account at the same time; each pays the full wait. */
+const MAX_SOURCES = 5;
+
 export class AttemptGuard {
-  private readonly inFlight = new Set<string>();
+  private readonly inFlight = new Map<string, Set<string>>();
   private readonly tickets = new Map<string, { fails: number; expiresAt: number }>();
   private readonly accounts = new Map<string, { fails: number; since: number }>();
 
   constructor(private readonly limits: SecondFactorLimits = DEFAULT_SECOND_FACTOR_LIMITS) {}
 
-  /** Claim the account's one attempt slot; null when another is running. Call the release in `finally`. */
-  enter(orgSlug: string, email: string): (() => void) | null {
-    const key = keyOf(orgSlug, email);
-    if (this.inFlight.has(key)) return null;
-    this.inFlight.add(key);
-    return () => void this.inFlight.delete(key);
+  /**
+   * Claim one of the account's slots: one per source address, a handful in
+   * all. Null when this source is already trying, or the account is full.
+   * Call the release in `finally`.
+   *
+   * It was one slot per account, held through the whole wait — so a stranger
+   * who kept a wrong password waiting there turned the owner away with 429,
+   * right password or not. `lane` (server/app.ts `laneOf`) goes further for
+   * an address the person signed in from before: that one shares neither
+   * slots nor wait with anybody else.
+   */
+  enter(orgSlug: string, lane: string, source: string): (() => void) | null {
+    const key = keyOf(orgSlug, lane);
+    const sources = this.inFlight.get(key) ?? new Set<string>();
+    if (sources.has(source) || sources.size >= MAX_SOURCES) return null;
+    sources.add(source);
+    this.inFlight.set(key, sources);
+    return () => {
+      sources.delete(source);
+      if (sources.size === 0) this.inFlight.delete(key);
+    };
   }
 
   /** Milliseconds the account's second factor stays locked; 0 when it is not. */

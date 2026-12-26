@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { COUNTRY_RATE_KINDS, RATE_KINDS, RATE_LABELS, type RateKind } from '../../../shared/expenses';
 import type { ExpenseRate, ExpenseSettings } from '../../../shared/expense-types';
 import { api, ApiError, type ExpenseSettingsState, type RatesInForce } from '../../api';
 import { fmtEur } from '../../format';
 import { parseEuro } from './common';
+import { fmtDate, fmtDateTime } from '../../when';
 
 /**
  * The office's settings for expenses (manage): how claims are paid out, how
@@ -35,9 +36,13 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
     [onAuthLost],
   );
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
       const [s, r, h] = await Promise.all([api.expenseSettings(), api.ratesInForce(), api.expenseRates(kind)]);
+      if (asked !== latest.current) return;
       setState(s);
       setForm(s.settings);
       setThreshold(s.settings.file_required_from_cents === null ? '' : (s.settings.file_required_from_cents / 100).toFixed(2).replace('.', ','));
@@ -45,6 +50,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
       setRates(r);
       setHistory(h.rates);
     } catch (err) {
+      if (asked !== latest.current) return;
       handle(err);
     }
   }, [kind, handle]);
@@ -94,7 +100,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
     }
   }
 
-  if (!form || !state) return error ? <div className="resource__error mono">{error}</div> : null;
+  if (!form || !state) return error ? <div className="resource__error mono" role="alert">{error}</div> : null;
   const countries = (rates?.countries ?? []).filter((c) => c.country.toLowerCase().includes(filter.toLowerCase()));
 
   return (
@@ -140,7 +146,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
           <button className="btn btn--primary">SAVE</button>
           {state.updated_by && (
             <span className="mono item__meta">
-              LAST CHANGED {state.updated_at?.slice(0, 16).replace('T', ' ')} BY {state.updated_by}
+              LAST CHANGED {fmtDateTime(state.updated_at)} BY {state.updated_by}
             </span>
           )}
         </div>
@@ -217,7 +223,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
                 {COUNTRY_RATE_KINDS.includes(kind) && <td>{r.country}</td>}
                 <td className="mono table__num">{fmtEur(r.amount_cents)}</td>
                 <td className="cell-note">{r.basis}</td>
-                <td className="mono">{r.preset ? 'SHIPPED WITH THE LAW' : `${r.actor} · ${r.created_at.slice(0, 10)}`}</td>
+                <td className="mono">{r.preset ? 'SHIPPED WITH THE LAW' : `${r.actor} · ${fmtDate(r.created_at)}`}</td>
               </tr>
             ))}
           </tbody>
@@ -225,7 +231,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
       </div>
 
       <div className="section-title mono">ABROAD · DAY AND NIGHT RATES TODAY</div>
-      <input className="field__input" placeholder="Find a country" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <input aria-label="Find a country" className="field__input" placeholder="Find a country" value={filter} onChange={(e) => setFilter(e.target.value)} />
       <div className="table-wrap">
         <table className="table">
           <tbody>
@@ -240,7 +246,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
         </table>
       </div>
       {message && <div className="lockbar mono">{message}</div>}
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
     </div>
   );
 }

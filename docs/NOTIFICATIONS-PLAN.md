@@ -117,6 +117,7 @@ Tabelle sagt, was sinnvoll ist, nicht was schon existiert.
 | Eingangsrechnung wartet auf Freigabe (3-Way-Match mit Abweichung) | Freigeber | G | ✔ |
 | Zahlungslauf wartet auf zweite Freigabe | Freigeber (nicht Ersteller:in) | S | ✔ |
 | Eingangsrechnung wird morgen fällig, Skonto läuft ab | Buchhaltung | G | ✔ |
+| Lieferantenrechnungen aus dem Postfach warten auf Erfassung (ein Eintrag mit Anzahl) | Buchhaltung | – | ✔ |
 | Mahnvorschlag bereit zur Prüfung | Buchhaltung | G | ✔ |
 | Versand einer E-Rechnung fehlgeschlagen oder Validierung abgelehnt | Ersteller:in | S | ✔ |
 | Zahlung eingegangen (nur über einer eingestellten Grenze, abonnierbar) | wer abonniert | G | – |
@@ -194,6 +195,7 @@ mit.
 | Anlass | Empfänger | Stufe | Badge |
 | --- | --- | --- | --- |
 | Neue Bestellung im Shop | Shop-Verantwortliche | S (abschaltbar) | ✔ bis bearbeitet |
+| Widerruf eines Verbrauchers im Shop | Shop-Verantwortliche | S, nicht nachts | ✔ bis erledigt |
 | Kunde schreibt im Portal | Zuständige:r beim Kunden | S | ✔ |
 
 ### MOD-02 Admin-Dashboard, Betrieb

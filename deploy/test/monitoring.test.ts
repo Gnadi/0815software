@@ -89,6 +89,11 @@ describe('scrape targets match the stack', () => {
   });
 });
 
+/** Not ours: what blackbox-exporter and node-exporter publish, and what backup.mjs hands the latter. */
+const FROM_EXPORTERS = new Set([
+  'up', 'probe_success', 'probe_ssl_earliest_cert_expiry', 'node_filesystem_avail_bytes', 'node_filesystem_size_bytes', 'stack_backup_last_success_timestamp_seconds',
+]);
+
 describe('alert rules mean something', () => {
   it('always covers a container being down, not ready, or erroring', () => {
     expect(alertNames(alerts)).toEqual(expect.arrayContaining(['ContainerDown', 'NotReady', 'ServerErrors']));
@@ -103,7 +108,7 @@ describe('alert rules mean something', () => {
     }));
     const domainMetrics = alertExprs(alerts)
       .flatMap((expr) => expr.match(/[a-z][a-z0-9_]*_[a-z0-9_]+/g) ?? [])
-      .filter((m) => !m.startsWith('http_requests') && !['probe_success', 'up'].includes(m));
+      .filter((m) => !m.startsWith('http_requests') && !FROM_EXPORTERS.has(m));
 
     expect(domainMetrics.length, 'no domain metric is watched at all').toBeGreaterThan(0);
     for (const metric of new Set(domainMetrics)) {
@@ -124,10 +129,11 @@ describe('alert rules mean something', () => {
    */
   it('alerts on every service that publishes domain gauges of its own', () => {
     // Not every gauge is a health signal. These are inventory counts — how
-    // many parties exist — and paging on them would be noise. Listed rather
-    // than pattern-matched so that adding a gauge nobody watches is a visible
-    // decision with a name on it, not an omission.
-    const INFORMATIONAL = new Set(['customers_parties_total', 'customers_suppliers_total']);
+    // many parties exist, how many files are under retention — and paging on
+    // them would be noise. Listed rather than pattern-matched so that adding a
+    // gauge nobody watches is a visible decision with a name on it, not an
+    // omission.
+    const INFORMATIONAL = new Set(['customers_parties_total', 'customers_suppliers_total', 'files_objects_retained']);
 
     // PS-14 is opt-in (--local-model): --all-services alone leaves it out.
     const everything = planStack(options({ allServices: true, localModel: 'qwen3.5-4b' }));
@@ -153,11 +159,11 @@ describe('alert rules mean something', () => {
   });
 
   it('leaves out rules for services this stack does not run', () => {
-    // PS-02 and PS-05 are not in this selection, so their rules must be absent:
-    // a rule nobody can ever satisfy reads as permanent good news.
+    // PS-02 is not in this selection, nor PS-05 in one without a mailbox to read, so
+    // their rules must be absent: a rule nobody can ever satisfy reads as permanent good news.
     expect(plan.services.map((s) => s.service.id)).not.toContain('ps-02-workflow-engine');
     expect(alertNames(alerts)).not.toContain('WebhookDeliveriesNotDraining');
-    expect(alertNames(alerts)).not.toContain('IntegrationSyncFailing');
+    expect(alertNames(renderAlerts(planStack(options({ moduleIds: ['mod-13-offers'] }))))).not.toContain('IntegrationSyncFailing');
     // …and the ones it does run are there.
     expect(alertNames(alerts)).toContain('AuditChainBroken');
 
@@ -187,12 +193,44 @@ describe('alert rules mean something', () => {
   });
 });
 
+describe('what stops a stack without any service being at fault', () => {
+  it('asks for every public name through Caddy, so each certificate is seen', () => {
+    expect(targetsOf(prometheus, 'certificates')).toEqual([
+      ...plan.modules.map((m: { url: string }) => `${m.url}/api/ready`),
+      `https://demo.example.com${plan.services[0]!.service.routePrefix}/api/ready`,
+    ]);
+    // Caddy is asked by its container name; the public one goes along as the name to serve.
+    expect(prometheus).toContain("replacement: 'https://caddy$1'");
+    expect(prometheus).toContain('target_label: __param_hostname');
+    // Reported even once it has ended — that is the moment it matters.
+    expect(renderBlackbox(plan)).toMatch(/https_name:[\s\S]*insecure_skip_verify: true/);
+  });
+
+  it('warns as early as whoever renews the certificate needs', () => {
+    const seconds = (...extra: string[]) => {
+      const p = planStack(options({ network: 'internal', tls: extra[0] }));
+      return Number(/probe_ssl_earliest_cert_expiry\S* - time\(\) < (\d+)/.exec(renderAlerts(p))![1]);
+    };
+    expect(seconds('files')).toBe(21 * 86_400);
+    // Caddy's own certificates live twelve hours: days would alert for ever.
+    expect(seconds('internal')).toBe(3_600);
+  });
+
+  it('watches the disk and the age of the backup', () => {
+    expect(alertNames(alerts)).toEqual(expect.arrayContaining(['DiskFillingUp', 'DiskAlmostFull', 'BackupOverdue', 'BackupNeverRan']));
+    expect(targetsOf(prometheus, 'host')).toEqual(['node-exporter:9100']);
+    expect(compose).toContain('./monitoring/textfile:/textfile:ro');
+    const written = readFileSync(`${root}/deploy/backup.mjs`, 'utf8');
+    expect(written).toContain('stack_backup_last_success_timestamp_seconds ${');
+  });
+});
+
 describe('the monitoring containers', () => {
   it('are opt-in through a compose profile', () => {
-    for (const name of ['prometheus', 'alertmanager', 'blackbox']) {
+    for (const name of ['prometheus', 'alertmanager', 'blackbox', 'node-exporter']) {
       expect(compose).toContain(`  ${name}:`);
     }
-    expect(compose.match(/profiles:\n\s+- "monitoring"/g) ?? []).toHaveLength(3);
+    expect(compose.match(/profiles:\n\s+- "monitoring"/g) ?? []).toHaveLength(4);
   });
 
   it('persists Prometheus data, so history survives a restart', () => {

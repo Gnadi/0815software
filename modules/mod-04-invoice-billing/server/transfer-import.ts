@@ -1,6 +1,9 @@
 import type Database from 'better-sqlite3';
 import { createDraft, DomainError, getCustomer, nowIso } from './invoices.js';
+import { isAnotherCompany } from './party-links.js';
 import { validateTransfer, type DocumentTransfer, type TransferKind, type TransferLine } from '../shared/transfer.js';
+import { VAT_RATES } from '../shared/vat.js';
+import { reportBilled, sourceOf } from './source-reports.js';
 import { fitsQuantityDecimals, fmtEur, LINE_ROUNDING, lineNetCents } from '../shared/money.js';
 
 export const MODULE_ID = 'mod-04-invoice-billing';
@@ -16,6 +19,8 @@ export interface ImportContext {
    * transfer of the other kind from the wrong source is refused, not billed.
    */
   kind?: Exclude<TransferKind, 'deal'>;
+  /** The person billing it (rule 4) — what the source module records. */
+  actor?: string;
 }
 
 export interface ImportResult {
@@ -89,24 +94,39 @@ export function resolveLocalCustomer(
     db.prepare(`SELECT * FROM customers WHERE ${sql}`).get(...params) as CustomerRow | undefined;
 
   let existing: CustomerRow | undefined;
-  if (partyId !== null) existing = find('party_id = ?', partyId);
-  if (!existing && party.vat_id) {
-    existing = find('vat_id IS NOT NULL AND vat_id <> \'\' AND UPPER(REPLACE(vat_id, \' \', \'\')) = ?',
-      party.vat_id.replace(/\s+/g, '').toUpperCase());
+  const vat = (value: string | null) => (value ?? '').replace(/\s+/g, '').toUpperCase();
+  const vatId = vat(party.vat_id);
+  if (partyId !== null) {
+    // Several rows can carry one party, and one of them wrongly: a row with
+    // another name and another VAT id is another company (party-links.ts).
+    existing = (db.prepare('SELECT * FROM customers WHERE party_id = ? ORDER BY id').all(partyId) as CustomerRow[]).find(
+      (row) => !isAnotherCompany(row, party),
+    );
   }
-  if (!existing && party.email) existing = find('LOWER(email) = ?', party.email.toLowerCase());
-  if (!existing) existing = find('name = ?', party.name);
+  if (!existing && vatId !== '') {
+    existing = find("vat_id IS NOT NULL AND vat_id <> '' AND UPPER(REPLACE(vat_id, ' ', '')) = ?", vatId);
+  }
+  // An email or a name is a hint, not an identity: two companies share a
+  // bookkeeper's address. A row that is known to be another company — another
+  // party, another VAT id — would put this document in the wrong hands.
+  const another = (row: CustomerRow) =>
+    (partyId !== null && row.party_id !== null && row.party_id !== partyId) || (vatId !== '' && vat(row.vat_id) !== '' && vat(row.vat_id) !== vatId);
+  const hint = (sql: string, value: string): CustomerRow | undefined =>
+    (db.prepare(`SELECT * FROM customers WHERE ${sql} ORDER BY id`).all(value) as CustomerRow[]).find((row) => !another(row));
+  if (!existing && party.email) existing = hint('LOWER(email) = ?', party.email.toLowerCase());
+  if (!existing) existing = hint('name = ?', party.name);
 
   const address = party.address_lines.length > 0 ? party.address_lines.join('\n') : null;
 
   if (existing) {
     // Enrich, never clobber — the same rule PS-11 applies (see its README).
+    // Except the party: PS-11 decides who a company is.
     db.prepare(
       `UPDATE customers SET
          email   = COALESCE(NULLIF(email, ''), ?),
          vat_id  = COALESCE(NULLIF(vat_id, ''), ?),
          address = COALESCE(NULLIF(address, ''), ?),
-         party_id = COALESCE(party_id, ?)
+         party_id = COALESCE(?, party_id)
        WHERE id = ?`,
     ).run(party.email, party.vat_id, address, partyId, existing.id);
     return existing.id;
@@ -126,6 +146,11 @@ export function resolveLocalCustomer(
  * clicking twice — can never double-bill. The origin reference is recorded on
  * the invoice, so the paper trail from quote to invoice is in the data, not in
  * someone's memory.
+ *
+ * An offer confirmed as an order in MOD-17 can reach this module twice, as
+ * the offer and as its delivery notes. Whichever comes first bills it; the
+ * other way is refused (409) while that invoice stands. Once it is cancelled,
+ * or its draft deleted, both ways are open again.
  */
 export function importTransfer(
   db: Database.Database,
@@ -141,6 +166,13 @@ export function importTransfer(
     );
   }
   const transfer = value as DocumentTransfer;
+
+  // The contract carries any percentage; a line here takes only the rates that
+  // exist in Austria and Germany. Said as a refusal, not as a failed CHECK.
+  const unknownRates = transfer.lines.flatMap((l, i) =>
+    (VAT_RATES as readonly number[]).includes(l.vat_rate) ? [] : [{ field: `lines[${i}].vat_rate`, message: `${l.vat_rate} % is not one of: ${VAT_RATES.join(', ')}` }],
+  );
+  if (unknownRates.length > 0) throw new DomainError(422, 'The transferred document has a VAT rate this module cannot take', unknownRates);
 
   // This module bills DOCUMENTS. The transfer shape can also carry a pipeline
   // deal — MOD-10 exports one so MOD-13 can quote it — and a deal is a guess
@@ -172,11 +204,37 @@ export function importTransfer(
   // the two numbering schemes can never meet in the one column.
   const reference =
     kind === 'offer' ? transfer.origin.reference.trim() : `${transfer.origin.module}:${transfer.origin.reference.trim()}`;
-  const existing = db
-    .prepare('SELECT id, customer_id FROM invoices WHERE origin_offer_number = ?')
-    .get(reference) as { id: number; customer_id: number } | undefined;
+  const actor = ctx.actor ?? 'import';
+  const { source, number } = sourceOf(reference);
+  const live = (column: 'origin_offer_number' | 'delivers_offer_number', value: string) =>
+    db
+      .prepare(`SELECT id, customer_id, number, origin_offer_number AS origin FROM invoices WHERE ${column} = ? AND status <> 'cancelled' ORDER BY id`)
+      .all(value) as { id: number; customer_id: number; number: string | null; origin: string }[];
+  const nameOf = (invoice: { id: number; number: string | null }) => invoice.number ?? `draft #${invoice.id}`;
+
+  const existing = live('origin_offer_number', reference)[0];
   if (existing) {
+    // Imported before the source was told, or before it could be: say it now.
+    reportBilled(db, source, number, existing.id, actor);
     return { invoiceId: existing.id, customerId: existing.customer_id, replayed: true };
+  }
+
+  const offer = kind === 'delivery' ? (transfer.origin.offer?.reference.trim() ?? null) : null;
+  if (offer !== null) {
+    const whole = live('origin_offer_number', offer)[0];
+    if (whole) {
+      // An order's lines never change, so a delivery of it is a part of what
+      // that invoice bills: nothing is left to bill, and MOD-17 should know.
+      reportBilled(db, source, number, whole.id, actor);
+      throw new DomainError(409, `${number} delivers offer ${offer}, which ${nameOf(whole)} already bills as a whole — cancel that invoice first to bill by delivery`);
+    }
+  }
+  if (kind === 'offer') {
+    const parts = live('delivers_offer_number', reference);
+    if (parts.length > 0) {
+      const named = parts.map((p) => `${sourceOf(p.origin).number} (${nameOf(p)})`).join(', ');
+      throw new DomainError(409, `Offer ${reference} is already being billed by delivery: ${named} — bill its other delivery notes instead`);
+    }
   }
 
   return db.transaction((): ImportResult => {
@@ -185,10 +243,14 @@ export function importTransfer(
       customerId,
       paymentTermsDays: ctx.paymentTermsDays ?? 14,
       note: transfer.note,
+      // The day of delivery is the day of supply (§ 14 Abs. 4 Nr. 6 UStG) and
+      // decides the VAT period; left out, the invoice date would stand for it.
+      deliveryDate: kind === 'delivery' && /^\d{4}-\d{2}-\d{2}$/.test(transfer.origin.issued_at ?? '') ? transfer.origin.issued_at : null,
       lines: transfer.lines.map(toInvoiceLine),
       createdAt: ctx.createdAt,
     });
-    db.prepare('UPDATE invoices SET origin_offer_number = ? WHERE id = ?').run(reference, invoiceId);
+    db.prepare('UPDATE invoices SET origin_offer_number = ?, delivers_offer_number = ? WHERE id = ?').run(reference, offer, invoiceId);
+    reportBilled(db, source, number, invoiceId, actor);
     // Re-read through the module's own accessor so a broken write fails loudly
     // here rather than at finalization.
     getCustomer(db, customerId);

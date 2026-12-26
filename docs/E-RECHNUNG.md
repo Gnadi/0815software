@@ -74,8 +74,11 @@ download nothing has left the module, so a file first fetched after an
 upgrade is rendered by the code of that day. The table refuses updates and
 deletions in the schema itself. The invoice screen lists what went out.
 
-The ZUGFeRD PDF always shows the invoice **as issued**: no payments, not
-marked cancelled. Its two halves must say the same thing, and the XML is the
+The plain PDF is kept the same way: for most customers it is the invoice.
+
+Both PDFs always show the invoice **as issued**: no payments, not marked
+cancelled. (What was paid since is `?view=account`, drawn anew and not kept.)
+For the ZUGFeRD file there is a second reason. Its two halves must say the same thing, and the XML is the
 invoice that was sent.
 
 ### Cancellations
@@ -410,13 +413,17 @@ if a customer needs it.
   by email: PS-03 carries no attachments, so with it wired, issuing tells
   the customer that the invoice was issued, and nothing more. With PS-06
   wired, the archive gets what the customer receives: the e-invoice in the
-  format set on the customer, the bytes every download serves, else the PDF.
+  format set on the customer, the bytes every download serves, else the PDF —
+  cancellations and credit notes too, and again until it has taken them.
   Delivering the file itself over a channel is a separate integration.
 - **Receiving.** With PS-15 wired (`READING_URL`), the Bills screen reads an
   incoming XRechnung, ZUGFeRD or ebInterface file into the bill form, lines
   included (MOD-04 README, *Read from the document*). The bill keeps the
-  file's SHA-256, not the file: keeping the received XML as it came, as
-  § 14b UStG and the GoBD require, is left to the mailbox or an archive.
+  file itself, byte for byte (`bill_documents`), as § 14b UStG and the GoBD
+  require of whoever receives it. A bill typed by hand has its original only
+  when somebody adds it. With PS-05 wired, MOD-04 also collects invoices from a
+  mailbox: they wait on the Bills screen until a person enters them (MOD-04
+  README, *From a mailbox*). Nothing is received over PEPPOL.
 - **UBL.** The PEPPOL UBL syntax is not written; it would be a new renderer
   over the same `EInvoiceModel`, as ebInterface is.
 - **Allowances, charges, discounts.** Lines carry no allowances or charges.
@@ -431,7 +438,8 @@ if a customer needs it.
   delivered, with their SHA-256, append-only (see *The invoice as issued*),
   but not signed, not timestamped by a third party and not copied to an
   archive outside the module's database; backups carry them. PS-06 archives,
-  when wired, the document in the customer's format. Revision-proof
+  when wired, the document in the customer's format, and lets nobody replace
+  or delete it until the statutory period is over. Revision-proof
   long-term storage is still open (`docs/PLATFORM-READINESS.md`, D2).
 - **Debtor master data for DATEV / BMD.** Only bookings are exported. The
   adviser creates or imports the personal accounts.

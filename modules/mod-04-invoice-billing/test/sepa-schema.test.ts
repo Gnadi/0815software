@@ -13,8 +13,10 @@ import { buildPain001, type SepaInstruction } from '../shared/sepa.js';
  * whether a bank will accept it. This one is the outside check, and the same
  * kind of check that found every real defect in PS-12.
  *
- * The schema is STUZZA's Austrian validation subset: a **stricter** subset of
- * ISO, so a file passing it passes the ISO original too.
+ * What the module writes today is `.09`, checked against the ISO schema of that
+ * version. The files of runs made before that are `.03`, and those are checked
+ * against STUZZA's Austrian validation subset: a **stricter** subset of ISO, so
+ * a file passing it passes the ISO original too.
  *
  * It carries its own target namespace (`ISO:pain.001.001.03:APC:STUZZA:…`)
  * rather than the ISO one, and the schema itself says why — the ISO namespace
@@ -38,6 +40,9 @@ const SEPA_NAMESPACE = 'ISO:pain.001.001.03:APC:STUZZA:payments:004';
 const NATIONAL_SCHEMA = 'pain.001.001.03-austrian-national.xsd';
 const NATIONAL_NAMESPACE = 'ISO:pain.001.001.03:APC:STUZZA:payments:004:N';
 const ISO_NAMESPACE = 'urn:iso:std:iso:20022:tech:xsd:pain.001.001.03';
+const CURRENT = 'pain.001.001.09';
+const CURRENT_NAMESPACE = `urn:iso:std:iso:20022:tech:xsd:${CURRENT}`;
+const OLD = 'pain.001.001.03';
 
 const HAVE_XMLLINT = ((): boolean => {
   try {
@@ -79,6 +84,8 @@ const base: SepaInstruction = {
   ],
 };
 
+const ADDRESS = { street: 'Beispielgasse 8/15', postcode: '1010', town: 'Wien', country: 'AT' };
+
 /** Every shape this module can put on the wire. */
 const FILES: [string, SepaInstruction][] = [
   ['an ordinary payment run', base],
@@ -91,6 +98,8 @@ const FILES: [string, SepaInstruction][] = [
       payments: [{ ...base.payments[0]!, purpose: 'TAXS', remittance: '0126-4711EG' }],
     },
   ],
+  ['a run to Switzerland, which carries the payer\'s address', { ...base, debtor_address: ADDRESS }],
+  ['the same with town and country alone', { ...base, debtor_address: { ...ADDRESS, street: null, postcode: null } }],
 ];
 
 const describeIf = HAVE_XMLLINT && existsSync(join(SCHEMA_DIR, SEPA_SCHEMA)) ? describe : describe.skip;
@@ -110,8 +119,19 @@ function validate(xml: string, schema: string, namespace: string): string | null
 }
 
 describeIf('the pain.001 this module produces', () => {
-  it.each(FILES)('%s passes the Austrian SEPA schema', (_name, instruction) => {
-    expect(validate(buildPain001(instruction), SEPA_SCHEMA, SEPA_NAMESPACE)).toBeNull();
+  it.each(FILES)('%s passes the ISO schema of pain.001.001.09', (_name, instruction) => {
+    expect(validate(buildPain001(instruction), `${CURRENT}.xsd`, ISO_NAMESPACE)).toBeNull();
+  });
+
+  it('the .09 schema refuses what .03 allowed, so a pass means something', () => {
+    // The two elements that moved, put back the old way.
+    const xml = buildPain001(base);
+    expect(validate(xml.replaceAll('BICFI>', 'BIC>'), `${CURRENT}.xsd`, ISO_NAMESPACE)).toContain("Element '{" + CURRENT_NAMESPACE + "}BIC'");
+    expect(validate(xml.replace(/\s*<\/?Dt>\s*/g, ''), `${CURRENT}.xsd`, ISO_NAMESPACE)).toContain('ReqdExctnDt');
+  });
+
+  it.each(FILES)('%s, made before the change, passes the Austrian SEPA schema', (_name, instruction) => {
+    expect(validate(buildPain001(instruction, OLD), SEPA_SCHEMA, SEPA_NAMESPACE)).toBeNull();
   });
 
   /**
@@ -123,7 +143,7 @@ describeIf('the pain.001 this module produces', () => {
    * absent. A SEPA credit transfer is simply not that product.
    */
   it('is correctly REJECTED by the national non-SEPA schema, on the service level', () => {
-    const problem = validate(buildPain001(base), NATIONAL_SCHEMA, NATIONAL_NAMESPACE);
+    const problem = validate(buildPain001(base, OLD), NATIONAL_SCHEMA, NATIONAL_NAMESPACE);
     expect(problem).not.toBeNull();
     expect(problem).toContain("The value 'SEPA' is not an element of the set {'NURG', 'SDVA', 'URGP'}");
   });
@@ -132,7 +152,8 @@ describeIf('the pain.001 this module produces', () => {
     // Without this the suite could pass while `buildPain001` threw, which is
     // exactly the trap a conditional test sets for itself.
     for (const [, instruction] of FILES) {
-      expect(buildPain001(instruction)).toContain(ISO_NAMESPACE);
+      expect(buildPain001(instruction)).toContain(CURRENT_NAMESPACE);
+      expect(buildPain001(instruction, OLD)).toContain(ISO_NAMESPACE);
     }
   });
 });

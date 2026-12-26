@@ -1,22 +1,27 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, type Catalogue } from './api';
 import { Board } from './components/Board';
 import { ContextBar } from './components/ContextBar';
 import { Login } from './components/Login';
+import { signedOut } from './session';
+import { useView, type Screens } from './view';
 import { WidgetBody } from './components/WidgetBody';
+import { Sheet } from './components/Sheet';
 import { WidgetPicker } from './components/WidgetPicker';
 import type { ActivityEvent, Board as BoardModel, PeerSummary, ShellContext, Widget, WidgetPlacement } from '../shared/types';
-import { FRAME_ALLOW, forgetOffline, isOffline, keepOffline, offlineUrl, readOffline, signOutOfModules } from './frame';
+import { forgetOffline, isOffline, keepOffline, offlineUrl, readOffline, signOutOfModules } from './frame';
+import { moduleNamed, useWanted } from './wanted';
 import { Account } from './components/Account';
 import { Inbox } from './components/Inbox';
+import { ModuleFrame } from './components/ModuleFrame';
 import { accountApi, disablePush, setBadge } from './account-api';
 
 /**
  * The Workspace shell.
  *
  * One screen: a bar with the boards and the shared context, a grid of widgets,
- * and a full-screen frame when a module is opened inside it. Navigation is
- * component state — no router, same as every other module in the catalogue.
+ * and a full-screen frame when a module is opened inside it (src/view.ts: Back
+ * closes it).
  *
  * The refresh rule is the one worth stating: changing the context re-fetches
  * every summary, because the context is the question every widget is answering.
@@ -34,6 +39,10 @@ import { accountApi, disablePush, setBadge } from './account-api';
  */
 const REFRESH_MS = 60_000;
 
+/** The board, or a module opened over it — with an address, so Back closes it and a reload opens it again. */
+type View = { name: 'board' } | { name: 'module'; id: string; path?: string };
+const SCREENS: Screens<View> = { board: [], module: ['id', 'path?'] };
+
 interface Embed {
   moduleId: string;
   label: string;
@@ -48,6 +57,7 @@ interface KeptOffline {
 }
 
 export function App() {
+  const { view, setView, restart } = useView<View>(SCREENS, { name: 'board' });
   const [ready, setReady] = useState(false);
   /** Started without a connection: no figures, only the modules that open from the browser's copy. */
   const [offline, setOffline] = useState(false);
@@ -62,6 +72,9 @@ export function App() {
   const [activeId, setActiveId] = useState<number | null>(null);
   const [context, setContext] = useState<ShellContext>({});
   const [summaries, setSummaries] = useState<PeerSummary[]>([]);
+  /** When the figures on screen were read, and whether the last try to renew them failed. */
+  const [figures, setFigures] = useState<{ at: string | null; stale: boolean }>({ at: null, stale: false });
+  const figuresAsked = useRef(0);
   const [activity, setActivity] = useState<ActivityEvent[]>([]);
   const [activityConfigured, setActivityConfigured] = useState(false);
   /** Does this board still hold a PS-01 identity to read the trail with? */
@@ -69,15 +82,18 @@ export function App() {
 
   const [picking, setPicking] = useState(false);
   const [embed, setEmbed] = useState<Embed | null>(null);
-  const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [toast, setToast] = useState<{ text: string; bad?: boolean; undo?: () => void } | null>(null);
+  const toastTimer = useRef<number>(undefined);
   /** The account page or "waiting for you", over the board. */
   const [sheet, setSheet] = useState<'account' | 'inbox' | null>(null);
   /** What waits for this person across the modules — the badge's number. */
   const [waiting, setWaiting] = useState<number | null>(null);
 
-  const say = useCallback((text: string, bad = false) => {
-    setToast({ text, bad });
-    setTimeout(() => setToast(null), bad ? 6000 : 3500);
+  const say = useCallback((text: string, bad = false, undo?: () => void) => {
+    setToast({ text, bad, undo });
+    // Or the timer of the message before would take this one away.
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), undo ? 12_000 : bad ? 6000 : 3500);
   }, []);
 
   const onAuthLost = useCallback(() => {
@@ -109,8 +125,20 @@ export function App() {
     // Both fail soft: the board renders with whatever arrived, and each widget
     // says for itself why it has nothing. A dashboard that refuses to draw
     // because one call failed is the failure mode this avoids.
+    const asked = ++figuresAsked.current;
     const [peerResult, activityResult] = await Promise.allSettled([api.summaries(), api.activity()]);
-    if (peerResult.status === 'fulfilled') setSummaries(peerResult.value.summaries);
+    // Asked again meanwhile, perhaps for another customer: the later answer counts.
+    if (asked !== figuresAsked.current) return;
+    if (peerResult.status === 'fulfilled') {
+      setSummaries(peerResult.value.summaries);
+      setFigures({ at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), stale: false });
+    } else if (peerResult.reason instanceof ApiError && peerResult.reason.status === 401) {
+      onAuthLost();
+      return;
+    } else {
+      // The old figures stay — and say how old they are.
+      setFigures((f) => ({ ...f, stale: true }));
+    }
     if (activityResult.status === 'fulfilled') {
       setActivity(activityResult.value.events);
       // Whether PS-07 is wired is the SERVER's answer. Deriving it on the
@@ -119,7 +147,7 @@ export function App() {
       setActivityConfigured(activityResult.value.configured);
       setActivityReadable(activityResult.value.readable);
     }
-  }, []);
+  }, [onAuthLost]);
 
   const boot = useCallback(async () => {
     try {
@@ -173,14 +201,15 @@ export function App() {
     // A shared phone must stop showing this person's notifications too.
     void disablePush()
       .catch(() => undefined)
-      .then(() => signOutOfModules(catalogue?.modules ?? []))
-      .then(() => api.logout())
-      .catch(() => undefined)
-      .then(() => {
+      .then(() => signedOut(api.logout))
+      .then(async (out) => {
+        if (!out) return;
+        await signOutOfModules(catalogue?.modules ?? []).catch(() => undefined);
         forgetOffline(OFFLINE_KEY);
+        restart();
         onAuthLost();
       });
-  }, [catalogue, onAuthLost]);
+  }, [catalogue, onAuthLost, restart]);
 
   /**
    * Keep the board current on its own.
@@ -280,13 +309,23 @@ export function App() {
     async (widgetId: number) => {
       if (!active) return;
       try {
+        const gone = active.widgets.find((w) => w.id === widgetId);
         await api.removeWidget(active.id, widgetId);
         await loadBoards();
+        if (!gone) return;
+        const { kind, module_id, widget_key, x, y, w, h } = gone;
+        say('REMOVED FROM THIS BOARD', false, () => {
+          setToast(null);
+          api
+            .addWidget(active.id, { kind, module_id, widget_key, x, y, w, h })
+            .then(loadBoards)
+            .catch((err: unknown) => guard(err, 'Could not put the widget back'));
+        });
       } catch (err) {
         guard(err, 'Could not remove the widget');
       }
     },
-    [active, guard, loadBoards],
+    [active, guard, loadBoards, say],
   );
 
   /**
@@ -296,25 +335,58 @@ export function App() {
    * The two cases are not a fallback but a real distinction: MOD-01, MOD-07 and
    * MOD-09 authenticate their own end users, so the Workspace has no identity to
    * hand them and must not pretend otherwise.
+   *
+   * After a tapped notification such a module takes this tab: the browser
+   * blocks a new one that no click in this page asked for.
    */
   const open = useCallback(
-    async (moduleId: string, path: string) => {
+    (moduleId: string, path: string, fromNotification = false) => {
       const module = moduleMap.get(moduleId);
       if (!module) return;
       if (!module.embeddable) {
-        if (module.publicUrl) window.open(`${module.publicUrl}${path}`, '_blank', 'noopener');
+        if (module.publicUrl && fromNotification) window.location.assign(`${module.publicUrl}${path}`);
+        else if (module.publicUrl) window.open(`${module.publicUrl}${path}`, '_blank', 'noopener');
         else say(`${module.label} has no public URL configured`, true);
         return;
       }
-      try {
-        const { url } = await api.embedUrl(moduleId, path);
-        setEmbed({ moduleId, label: module.label, url });
-      } catch (err) {
-        guard(err, `Could not open ${module.label}`);
-      }
+      setView({ name: 'module', id: moduleId, path });
     },
-    [guard, moduleMap, say],
+    [moduleMap, say, setView],
   );
+
+  // Every way into a module — a widget, Back and Forward, a reload — needs a
+  // ticket of its own: each works once.
+  const shown = useRef<View['name']>('board');
+  useEffect(() => {
+    if (!ready || offline) return;
+    if (view.name === 'board') {
+      // A module opened offline has no address, and stays when the connection is back.
+      if (shown.current === 'module') setEmbed(null);
+      shown.current = 'board';
+      return;
+    }
+    shown.current = 'module';
+    let current = true;
+    const label = moduleMap.get(view.id)?.label ?? view.id;
+    api
+      .embedUrl(view.id, view.path ?? '/')
+      .then(({ url }) => current && setEmbed({ moduleId: view.id, label, url }))
+      .catch((err: unknown) => {
+        if (!current) return;
+        setView({ name: 'board' });
+        guard(err, `Could not open ${label}`);
+      });
+    return () => {
+      current = false;
+    };
+  }, [view, ready, offline, moduleMap, guard, setView]);
+
+  const closeModule = useCallback(() => {
+    setEmbed(null);
+    setView({ name: 'board' });
+    // Whatever was done in there almost certainly changed a figure.
+    void loadWidgetData();
+  }, [loadWidgetData, setView]);
 
   const recount = useCallback(() => {
     accountApi
@@ -340,21 +412,15 @@ export function App() {
     };
   }, [ready, offline, recount]);
 
-  // A tapped notification opens the module it is about: `?open=<module>` on a
-  // cold start, a message from the service worker when the app was open.
-  useEffect(() => {
-    if (!ready) return;
-    const wanted = new URLSearchParams(window.location.search).get('open');
-    if (wanted) {
-      void open(wanted, '/');
-      window.history.replaceState(null, '', window.location.pathname);
-    }
-    const onMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'open' && typeof event.data.module === 'string') void open(event.data.module, '/');
-    };
-    navigator.serviceWorker?.addEventListener('message', onMessage);
-    return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
-  }, [ready, open]);
+  // A tapped notification opens the record it is about (src/wanted.ts).
+  useWanted(ready && !loggedOut, ({ module, path }) => {
+    const about = moduleNamed(catalogue?.modules ?? [], module);
+    if (!about) return;
+    setSheet(null);
+    if (!offline) return open(about.id, path, true);
+    const url = offlineUrl(about, path);
+    if (url) setEmbed({ moduleId: about.id, label: about.label, url });
+  });
 
   const runAction = useCallback(
     async (actionId: string, itemId: string) => {
@@ -375,7 +441,7 @@ export function App() {
   if (!ready && bootError) {
     return (
       <div className="boot mono">
-        <p className="boot__error">{bootError}</p>
+        <p className="boot__error" role="alert">{bootError}</p>
         <button className="btn btn--primary" onClick={() => void boot()}>
           TRY AGAIN
         </button>
@@ -421,7 +487,7 @@ export function App() {
                 CLOSE ✕
               </button>
             </div>
-            <iframe className="embed__frame" src={embed.url} title={embed.label} allow={FRAME_ALLOW} />
+            <ModuleFrame className="embed__frame" url={embed.url} title={embed.label} />
           </div>
         )}
       </div>
@@ -528,6 +594,13 @@ export function App() {
         </div>
       )}
 
+      {figures.stale && (
+        <div className="ws__notice mono" role="status">
+          <strong>{figures.at ? `FIGURES FROM ${figures.at}.` : 'NO FIGURES.'}</strong> The last refresh failed; the board
+          tries again every minute.
+        </div>
+      )}
+
       {active && (
         <Board
           widgets={active.widgets}
@@ -547,7 +620,7 @@ export function App() {
               activity={activity}
               activityConfigured={activityConfigured}
               activityReadable={activityReadable}
-              onOpen={(moduleId, path) => void open(moduleId, path)}
+              onOpen={(moduleId, path) => open(moduleId, path)}
               onAction={runAction}
             />
           )}
@@ -564,31 +637,31 @@ export function App() {
       )}
 
       {embed && (
-        <div className="embed">
+        <Sheet
+          className="embed"
+          label={embed.label}
+          onClose={closeModule}
+        >
           <div className="embed__bar mono">
             <span>{embed.label.toUpperCase()}</span>
             <span className="ws__spacer" />
             <button
               className="ws__tab mono"
-              onClick={() => {
-                setEmbed(null);
-                // Whatever was done in there almost certainly changed a figure.
-                void loadWidgetData();
-              }}
+              onClick={closeModule}
             >
               CLOSE ✕
             </button>
           </div>
-          <iframe className="embed__frame" src={embed.url} title={embed.label} allow={FRAME_ALLOW} />
-        </div>
+          <ModuleFrame className="embed__frame" url={embed.url} title={embed.label} />
+        </Sheet>
       )}
 
       {sheet === 'account' && <Account onClose={() => setSheet(null)} onSignInAgain={signOut} />}
       {sheet === 'inbox' && (
         <Inbox
-          onOpen={(moduleId) => {
+          onOpen={(moduleId, path) => {
             setSheet(null);
-            void open(moduleId, '/');
+            open(moduleId, path);
           }}
           onClose={() => {
             setSheet(null);
@@ -596,7 +669,16 @@ export function App() {
           }}
         />
       )}
-      {toast && <div className={`toast mono${toast.bad ? ' toast--bad' : ''}`}>{toast.text}</div>}
+      {toast && (
+        <div className={`toast mono${toast.bad ? ' toast--bad' : ''}`} role={toast.bad ? 'alert' : 'status'}>
+          {toast.text}
+          {toast.undo && (
+            <button type="button" className="toast__undo" autoFocus onClick={toast.undo}>
+              UNDO
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

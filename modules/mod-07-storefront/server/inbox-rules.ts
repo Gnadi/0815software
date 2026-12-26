@@ -10,9 +10,11 @@ import { consume } from './watch.js';
  * from PS-01: it is `ORDER_NOTIFY_RECIPIENTS`, the addresses the operator
  * names.
  *
- *  - Waits for them: orders placed and not yet confirmed.
+ *  - Waits for them: orders placed and not yet confirmed, and withdrawals
+ *    nobody has handled (the money is due back within 14 days).
  *  - Notified: every new order, now — also at night, which the business
- *    asked for (an order is a customer waiting), so through quiet hours.
+ *    asked for (an order is a customer waiting), so through quiet hours;
+ *    every withdrawal, now, but not at night.
  */
 
 export function collectInbox(db: Database.Database, person: string, _level: AccessLevel, recipients: readonly string[]): { count: number; items: InboxItem[] } {
@@ -27,8 +29,12 @@ export function collectInbox(db: Database.Database, person: string, _level: Acce
     detail: `${o.ref} · ${o.customer_name}`,
     tone: 'neutral',
     at: o.created_at,
-    href: `/admin/orders/${o.id}`,
+    href: `/admin#order?id=${o.id}`,
   }));
+  const open = db.prepare('SELECT id, order_ref, name, received_at FROM withdrawals WHERE handled_at IS NULL ORDER BY id').all() as { id: number; order_ref: string; name: string; received_at: string }[];
+  for (const w of open) {
+    items.push({ id: `withdrawal-${w.id}`, kind: 'withdrawal', title: 'A customer withdrew from an order', detail: `${w.order_ref} · ${w.name}`, tone: 'warn', at: w.received_at, href: '/admin#withdrawals' });
+  }
   return { count: items.length, items };
 }
 
@@ -46,8 +52,20 @@ export function watchShop(db: Database.Database, people: People, recipients: rea
       recipients: [...recipients],
       title: 'A new shop order',
       detail: `${o.ref} · ${o.customer_name} · ${o.items ?? 0} item(s)`,
-      href: `/admin/orders/${ev.order_id}`,
+      href: `/admin#order?id=${ev.order_id}`,
       key: `order:${ev.id}`,
+    });
+  });
+  consume<{ id: number; order_ref: string; name: string }>(db, 'withdrawals', 'withdrawals', (w) => {
+    people.notify({
+      kind: 'withdrawal',
+      category: 'assignments',
+      urgency: 'now',
+      recipients: [...recipients],
+      title: 'A customer withdrew from an order',
+      detail: `${w.order_ref} · ${w.name}`,
+      href: '/admin#withdrawals',
+      key: `withdrawal:${w.id}`,
     });
   });
 }

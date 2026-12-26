@@ -8,6 +8,7 @@ import {
   type SummaryContext,
   type SummaryItem,
 } from '../shared/summary.js';
+import { businessDate } from './business-date.js';
 import { listApplications } from './applications.js';
 import { listPrograms } from './programs.js';
 import type { ApplicationRow, ProgramRow } from '../shared/types.js';
@@ -48,7 +49,7 @@ function applicationItem(app: ApplicationRow): SummaryItem {
     badge: app.status.replace(/_/g, ' ').toUpperCase(),
     tone: app.status === 'approved' ? 'good' : app.status === 'rejected' ? 'bad' : 'warn',
     at: app.submission_date ?? app.created_at,
-    href: `/applications/${app.id}`,
+    href: `/#application?id=${app.id}`,
   };
 }
 
@@ -60,7 +61,7 @@ function programItem(program: ProgramRow): SummaryItem {
     badge: program.application_deadline ? `DUE ${program.application_deadline}` : 'ROLLING',
     tone: 'warn',
     at: program.application_deadline,
-    href: `/programs/${program.id}`,
+    href: `/#program?id=${program.id}`,
   };
 }
 
@@ -87,16 +88,17 @@ export function moduleSummary(
 
   const open = applications.filter(isOpen);
   const approved = applications.filter((a) => a.status === 'approved');
-  const awaitingMoney = approved.filter((a) => !a.fully_disbursed);
+  const awaitingMoney = approved.filter((a) => (a.remaining_cents ?? 0) > 0);
 
   const requested = open.reduce((acc, a) => acc + a.requested_amount_cents, 0);
-  const secured = approved.reduce((acc, a) => acc + (a.approved_amount_cents ?? 0), 0);
+  const secured = approved.reduce((acc, a) => acc + (a.granted_cents ?? 0), 0);
   const outstanding = approved.reduce((acc, a) => acc + (a.remaining_cents ?? 0), 0);
 
-  // A deadline that has passed is not a deadline to chase. Programs are the
-  // module's own filter of what is still open, so this only sorts them.
+  // A deadline that has passed is not a deadline to chase — and a program left
+  // open after it would push the coming ones off the list.
+  const today = businessDate(now());
   const deadlines = listPrograms(db)
-    .filter((p) => p.status === 'open' && p.application_deadline !== null)
+    .filter((p) => p.status === 'open' && p.application_deadline !== null && p.application_deadline >= today)
     .sort((a, b) => (a.application_deadline ?? '9999').localeCompare(b.application_deadline ?? '9999'));
 
   return {
@@ -110,7 +112,7 @@ export function moduleSummary(
         value: String(open.length),
         unit: 'undecided',
         tone: 'neutral',
-        href: '/applications',
+        href: '/#applications',
       },
       {
         key: 'requested',
@@ -118,7 +120,7 @@ export function moduleSummary(
         value: fmtEur(requested),
         unit: null,
         tone: 'neutral',
-        href: '/applications',
+        href: '/#applications',
       },
       {
         key: 'secured',
@@ -126,7 +128,7 @@ export function moduleSummary(
         value: fmtEur(secured),
         unit: null,
         tone: secured > 0 ? 'good' : 'neutral',
-        href: '/applications?status=approved',
+        href: '/#applications?status=approved',
       },
       {
         key: 'outstanding',
@@ -134,7 +136,7 @@ export function moduleSummary(
         value: fmtEur(outstanding),
         unit: `${awaitingMoney.length} grants`,
         tone: outstanding > 0 ? 'warn' : 'good',
-        href: '/applications?status=approved',
+        href: '/#applications?status=approved',
       },
     ],
     lists: [
@@ -145,13 +147,13 @@ export function moduleSummary(
         key: 'applications_in_play',
         label: 'Applications in play',
         items: open.slice(0, LIST_LIMIT).map(applicationItem),
-        href: '/applications',
+        href: '/#applications',
       },
       {
         key: 'upcoming_deadlines',
         label: 'Deadlines coming up',
         items: deadlines.slice(0, LIST_LIMIT).map(programItem),
-        href: '/programs',
+        href: '/#deadlines',
       },
     ],
     context: { supported: SUPPORTED, applied },

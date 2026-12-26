@@ -75,16 +75,16 @@ export function DocumentsView({ onOpen, onAuthLost }: Props) {
         </p>
       </div>
 
-      {error && <div className="page__error mono">{error}</div>}
+      {error && <div className="page__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search titles and contents"
           className="field__input toolbar__search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search titles and contents…"
         />
-        <select className="field__input toolbar__select" value={tag} onChange={(e) => setTag(e.target.value)}>
+        <select aria-label="Tag" className="field__input toolbar__select" value={tag} onChange={(e) => setTag(e.target.value)}>
           <option value="">All tags</option>
           {tags.map((t) => (
             <option key={t} value={t}>
@@ -129,7 +129,7 @@ export function DocumentsView({ onOpen, onAuthLost }: Props) {
             {documents.map((d) => (
               <tr key={d.id} className="table__row-link" onClick={() => onOpen(d.id)}>
                 <td>
-                  {d.title}
+                  <button type="button" className="linklike">{d.title}</button>
                   {'snippet' in d && d.snippet && (
                     <div className="detail__hint">
                       <Snippet text={d.snippet} />

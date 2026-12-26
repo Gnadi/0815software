@@ -10,7 +10,8 @@
     "provision": "node provision.mjs",
     "smoke": "node smoke.mjs",
     "predeploy": "node smoke-stack.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

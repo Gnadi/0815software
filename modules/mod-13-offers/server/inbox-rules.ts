@@ -58,7 +58,7 @@ export function collectInbox(db: Database.Database, person: string, _level: Acce
       detail: `${o.number} · ${o.customer} · ${o.title} · valid until ${o.valid_until}`,
       tone: 'warn',
       at: o.valid_until,
-      href: `/offers/${o.id}`,
+      href: `/#offer?id=${o.id}`,
     }));
   return { count: items.length, items };
 }
@@ -78,7 +78,7 @@ export function watchOffers(db: Database.Database, people: People, nowMs: number
       actor: ev.actor,
       title: accepted ? 'A customer accepted your offer' : 'A customer declined your offer',
       detail: `${o.number} · ${o.customer} · ${o.title}${ev.note ? ` · ${ev.note}` : ''}`,
-      href: `/offers/${ev.offer_id}`,
+      href: `/#offer?id=${ev.offer_id}`,
       key: `${ev.event}:${ev.id}`,
     });
   });
@@ -91,7 +91,7 @@ export function watchOffers(db: Database.Database, people: People, nowMs: number
       recipients: [o.sender],
       title: 'An offer of yours expires soon without an answer',
       detail: `${o.number} · ${o.customer} · ${o.title} · valid until ${o.valid_until}`,
-      href: `/offers/${o.id}`,
+      href: `/#offer?id=${o.id}`,
       key: `expiring:${o.id}:${o.valid_until}`,
     });
   }

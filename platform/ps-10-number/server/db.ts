@@ -31,13 +31,47 @@ export const MIGRATIONS: Migration[] = [
     `);
     },
   },
+  {
+    id: 2,
+    name: 'allocations',
+    up(db) {
+      db.exec(`
+      -- Every number given out: to whom, when, for which document. Append-only.
+      -- doc_key is what the caller calls that document; asking again for it
+      -- (the first answer was lost) returns this row instead of a new number.
+      CREATE TABLE IF NOT EXISTS allocations (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        scope         TEXT NOT NULL,
+        period_key    TEXT NOT NULL,
+        value         INTEGER NOT NULL,
+        formatted     TEXT NOT NULL,
+        doc_key       TEXT,
+        -- Set when the caller had numbered further than this counter knew:
+        -- the numbers from here up to value - 1 were its own.
+        skipped_from  INTEGER,
+        caller        TEXT NOT NULL,
+        allocated_at  TEXT NOT NULL,
+        UNIQUE (scope, period_key, value)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_allocations_key ON allocations (scope, caller, doc_key) WHERE doc_key IS NOT NULL;
+      CREATE TRIGGER IF NOT EXISTS allocations_no_update BEFORE UPDATE ON allocations
+        BEGIN SELECT RAISE(ABORT, 'allocations are append-only'); END;
+      CREATE TRIGGER IF NOT EXISTS allocations_no_delete BEFORE DELETE ON allocations
+        BEGIN SELECT RAISE(ABORT, 'allocations are append-only'); END;
+    `);
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
   db.pragma('foreign_keys = ON');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
   runMigrations(db, MIGRATIONS);
   return db;
 }

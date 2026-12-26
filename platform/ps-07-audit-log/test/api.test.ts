@@ -4,6 +4,7 @@ import type { Express } from 'express';
 import Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { withTheFile } from './with-the-file.js';
 import type { AuthConfig } from '../server/auth.js';
 import { serviceCaller } from '../server/callers.js';
 
@@ -72,8 +73,9 @@ describe('hash chain integrity', () => {
   it('detects tampering with a past event', async () => {
     await emit();
     await emit({ action: 'thing.updated' });
-    // Tamper directly in the DB — the audit service would never do this.
-    db.prepare("UPDATE audit_events SET action = 'thing.forged' WHERE id = 1").run();
+    // Tamper directly in the DB — the audit service would never do this, and its triggers refuse it.
+    expect(() => db.exec("UPDATE audit_events SET action = 'thing.forged'")).toThrow('append-only');
+    withTheFile(db).prepare("UPDATE audit_events SET action = 'thing.forged' WHERE id = 1").run();
 
     const t = await token();
     const verify = await request(app).get('/api/verify').set(as(t));
@@ -103,9 +105,9 @@ describe('identity seam', () => {
   it('accepts a PS-01-verified token when IDENTITY_URL is set', async () => {
     const identityFetch = async (_url: string, init?: { body?: string }) => {
       const tok = init?.body ? (JSON.parse(init.body).token as string) : '';
-      return { ok: true, status: 200, json: async () => ({ valid: tok === 'ps01-good', permissions: ['platform:admin'] }) };
+      return { ok: true, status: 200, json: async () => ({ valid: tok === 'ps01-good', org_slug: 'acme', permissions: ['platform:admin'] }) };
     };
-    const seamApp = createApp({ db, auth: { ...auth, identityUrl: 'http://identity.test' }, now: () => clock, identityFetch });
+    const seamApp = createApp({ db, auth: { ...auth, identityUrl: 'http://identity.test', identityOrg: 'acme' }, now: () => clock, identityFetch });
     expect((await request(seamApp).get('/api/events').set(as('ps01-good'))).status).toBe(200);
     expect((await request(seamApp).get('/api/events').set(as('ps01-bad'))).status).toBe(401);
   });

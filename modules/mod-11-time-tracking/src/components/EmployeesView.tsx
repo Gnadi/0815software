@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Employee, LeaveEntitlement } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { useBusy } from '../busy';
 import { Can } from '../access';
 import { fmtHm } from '../format';
+import { parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { fmtWorkDays, WorkSchedulePanel } from './WorkSchedulePanel';
+import { fmtDate } from '../when';
 
 interface Props {
   onAuthLost: () => void;
@@ -14,6 +18,7 @@ export function EmployeesView({ onAuthLost }: Props) {
   const [error, setError] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [leftOn, setLeftOn] = useState('');
   const [ledgerFor, setLedgerFor] = useState<Employee | null>(null);
   const [scheduleFor, setScheduleFor] = useState<Employee | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
@@ -32,18 +37,32 @@ export function EmployeesView({ onAuthLost }: Props) {
     void load();
   }, [load]);
 
+  const { busy, once } = useBusy();
+
   async function save() {
     setError('');
     try {
       const values = { name, email: email || null };
-      if (editing) await api.updateEmployee(editing, values);
+      if (editing) await api.updateEmployee(editing, { ...values, left_on: leftOn || null });
       else await api.createEmployee(values);
       setName('');
       setEmail('');
+      setLeftOn('');
       setEditing(null);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save');
+    }
+  }
+
+  async function erase(emp: Employee) {
+    if (!confirm(`Erase ${emp.name} for good? Name, address, notes, receipts and bank account go; hours and amounts stay under "Former employee ${emp.id}".`)) return;
+    setError('');
+    try {
+      await api.eraseEmployee(emp.id);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to erase');
     }
   }
 
@@ -72,23 +91,29 @@ export function EmployeesView({ onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <Can level="manage">
         <div className="editbar">
-          <input
+          <input aria-label="Full name"
             className="field__input"
             placeholder="Full name"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-          <input
+          <input aria-label="Email (optional)"
             className="field__input"
             placeholder="email@example.com (optional)"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />
-          <button className="btn btn--primary" onClick={() => void save()} disabled={!name.trim()}>
+          {editing && (
+            <label className="field__label" title="The flexitime account, reminders and leave end with this day">
+              Last day{' '}
+              <input className="field__input field__input--narrow" type="date" value={leftOn} onChange={(e) => setLeftOn(e.target.value)} />
+            </label>
+          )}
+          <button className="btn btn--primary" onClick={() => void once(save)} disabled={!name.trim() || busy}>
             {editing ? 'SAVE' : 'ADD'}
           </button>
           {editing && (
@@ -98,6 +123,7 @@ export function EmployeesView({ onAuthLost }: Props) {
                 setEditing(null);
                 setName('');
                 setEmail('');
+                setLeftOn('');
               }}
             >
               CANCEL
@@ -120,7 +146,10 @@ export function EmployeesView({ onAuthLost }: Props) {
           <tbody>
             {employees?.map((emp) => (
               <tr key={emp.id}>
-                <td>{emp.name}</td>
+                <td>
+                  {emp.name}
+                  {emp.left_on && <span className="table__id"> · last day {emp.left_on}</span>}
+                </td>
                 <td className="mono">{emp.email ?? '—'}</td>
                 <td className="mono">
                   {fmtWorkDays(emp.work_days)}
@@ -136,6 +165,7 @@ export function EmployeesView({ onAuthLost }: Props) {
                           setEditing(emp.id);
                           setName(emp.name);
                           setEmail(emp.email ?? '');
+                          setLeftOn(emp.left_on ?? '');
                         }}
                       >
                         EDIT
@@ -156,6 +186,11 @@ export function EmployeesView({ onAuthLost }: Props) {
                       >
                         DELETE
                       </button>
+                      {emp.name !== `Former employee ${emp.id}` && (
+                        <button className="rowbtn rowbtn--danger" onClick={() => void erase(emp)} title="Art. 17 GDPR, once the retention period is over">
+                          ERASE PERSON
+                        </button>
+                      )}
                     </Can>
                   </div>
                 </td>
@@ -190,10 +225,16 @@ function EntitlementLedger({ employee, onError }: { employee: Employee; onError:
   const [days, setDays] = useState('');
   const [note, setNote] = useState('');
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
-      setRows((await api.entitlements(employee.id, year)).entitlements);
+      const { entitlements } = await api.entitlements(employee.id, year);
+      if (asked !== latest.current) return;
+      setRows(entitlements);
     } catch (err) {
+      if (asked !== latest.current) return;
       onError(err instanceof Error ? err.message : 'Failed to load');
     }
   }, [employee.id, year, onError]);
@@ -204,7 +245,7 @@ function EntitlementLedger({ employee, onError }: { employee: Employee; onError:
 
   async function add() {
     try {
-      await api.addEntitlement(employee.id, { year, kind, days: Number(days.replace(',', '.')), note: note || null });
+      await api.addEntitlement(employee.id, { year, kind, days: parseDecimal(days) ?? NaN, note: note || null });
       setDays('');
       setNote('');
       await load();
@@ -218,7 +259,7 @@ function EntitlementLedger({ employee, onError }: { employee: Employee; onError:
     <>
       <div className="section-title mono">
         VACATION ENTITLEMENT · {employee.name.toUpperCase()} ·{' '}
-        <select className="field__input field__input--narrow" value={year} onChange={(e) => setYear(Number(e.target.value))}>
+        <select aria-label="Year" className="field__input field__input--narrow" value={year} onChange={(e) => setYear(Number(e.target.value))}>
           {[year - 1, year, year + 1].map((y) => (
             <option key={y} value={y}>
               {y}
@@ -229,13 +270,13 @@ function EntitlementLedger({ employee, onError }: { employee: Employee; onError:
       </div>
       <Can level="manage">
         <div className="editbar">
-          <select className="field__input field__input--narrow" value={kind} onChange={(e) => setKind(e.target.value as LeaveEntitlement['kind'])}>
+          <select aria-label="Kind of entry" className="field__input field__input--narrow" value={kind} onChange={(e) => setKind(e.target.value as LeaveEntitlement['kind'])}>
             <option value="allowance">Annual allowance</option>
             <option value="carryover">Carried over</option>
             <option value="adjustment">Correction (±)</option>
           </select>
-          <input className="field__input field__input--narrow" placeholder="Days, e.g. 25 or 2.5" value={days} onChange={(e) => setDays(e.target.value)} />
-          <input className="field__input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <DecimalInput aria-label="Days" signed className="field__input field__input--narrow" placeholder="Days, e.g. 25 or 2,5" value={days} onText={setDays} />
+          <input aria-label="Note (optional)" className="field__input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
           <button className="btn btn--primary" onClick={() => void add()} disabled={days.trim() === ''}>
             ADD
           </button>
@@ -253,7 +294,7 @@ function EntitlementLedger({ employee, onError }: { employee: Employee; onError:
             )}
             {rows.map((r) => (
               <tr key={r.id}>
-                <td className="mono table__id">{r.created_at.slice(0, 10)}</td>
+                <td className="mono table__id">{fmtDate(r.created_at)}</td>
                 <td className="mono">{r.kind.toUpperCase()}</td>
                 <td className="mono">{r.days > 0 ? `+${r.days}` : r.days}</td>
                 <td className="cell-note">{r.note}</td>

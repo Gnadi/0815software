@@ -47,7 +47,7 @@ export function reqText(body: Record<string, unknown>, field: string, max = 200)
   return trimmed;
 }
 
-const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@.]+\.[^\s@]+$/;
 
 export function reqEmail(body: Record<string, unknown>, field = 'email'): string {
   const value = reqText(body, field, 320).toLowerCase();

@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { OrderDetail as Detail } from '../../shared/types';
+import type { DeliveryNote, OrderDetail as Detail } from '../../shared/types';
 import { Can, useCan } from '../access';
 import { api, ApiError, deliveryNotePdfUrl, fmtEur, fmtQty, orderPdfUrl } from '../api';
+import { parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { STATUS_BADGE, STATUS_LABEL } from './OrdersView';
+import { Modal } from './Modal';
+import { fmtDate, fmtDateTime } from '../when';
 
 /**
  * One order: what was ordered, what has been delivered (derived from the
  * delivery notes), and the next delivery. A delivery note is written once and
- * never changed; what is still open is whatever the notes do not cover.
+ * never changed, only cancelled; what is still open is whatever the valid ones
+ * do not cover.
  */
 
 interface Props {
@@ -16,6 +21,9 @@ interface Props {
   onAuthLost: () => void;
 }
 
+/** New for every form shown: sent twice, the same delivery is written once. `randomUUID` needs HTTPS, this does not. */
+const newKey = (): string => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
 export function OrderDetail({ id, onBack, onAuthLost }: Props) {
   const [order, setOrder] = useState<Detail | null>(null);
   const [error, setError] = useState('');
@@ -23,7 +31,8 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
   const [quantities, setQuantities] = useState<Record<number, string>>({});
   const [deliveredOn, setDeliveredOn] = useState('');
   const [note, setNote] = useState('');
-  const [cancelling, setCancelling] = useState(false);
+  const [requestKey, setRequestKey] = useState(newKey);
+  const [cancelling, setCancelling] = useState<'order' | DeliveryNote | null>(null);
   const [reason, setReason] = useState('');
   const canEdit = useCan('edit');
 
@@ -66,16 +75,17 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
   function deliver(event: FormEvent) {
     event.preventDefault();
     const lines = Object.entries(quantities)
-      .filter(([, q]) => q.trim() !== '' && Number(q.replace(',', '.')) > 0)
-      .map(([lineId, q]) => ({ order_line_id: Number(lineId), quantity: Number(q.replace(',', '.')) }));
+      .map(([lineId, q]) => ({ order_line_id: Number(lineId), quantity: q.trim() === '' ? 0 : (parseDecimal(q) ?? NaN) }))
+      .filter((line) => line.quantity !== 0);
     void run(async () => {
-      await api.deliver(id, { delivered_on: deliveredOn || undefined, note: note || undefined, lines });
+      await api.deliver(id, { delivered_on: deliveredOn || undefined, note: note || undefined, request_key: requestKey, lines });
+      setRequestKey(newKey());
       setDeliveredOn('');
       setNote('');
     });
   }
 
-  if (!order) return error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (!order) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
   const deliverable = order.status === 'open' || order.status === 'partially_delivered';
 
   return (
@@ -101,7 +111,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
           </a>
           {deliverable && (
             <Can level="manage">
-              <button className="btn btn--ghost" disabled={busy} onClick={() => setCancelling(true)}>
+              <button className="btn btn--ghost" disabled={busy} onClick={() => { setReason(''); setCancelling('order'); }}>
                 CANCEL REST
               </button>
             </Can>
@@ -109,18 +119,26 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {order.status === 'cancelled' && (
-        <div className="resource__error mono">
-          CANCELLED {order.cancelled_at?.slice(0, 10)} — {order.cancel_reason}. Delivery notes already written stay valid.
+        <div className="resource__error mono" role="alert">
+          CANCELLED {fmtDate(order.cancelled_at)} — {order.cancel_reason}. Delivery notes already written stay valid.
         </div>
       )}
 
       {order.reservation && (
-        <div className={`mono ${order.reservation.status === 'reserved' || order.reservation.status === 'released' ? 'totals__row' : 'resource__error'}`}>
+        <div className={`mono ${order.reservation.status === 'reserved' || order.reservation.status === 'released' ? 'stockline' : 'resource__error'}`}>
           STOCK {order.reservation.status.toUpperCase()}
           {order.reservation.note && <> — {order.reservation.note}</>}
-          <span className="table__id"> · {order.reservation.at.slice(0, 16).replace('T', ' ')}</span>
+          <span className="table__id"> · {fmtDateTime(order.reservation.at)}</span>
+          {order.status === 'cancelled' && order.reservation.status !== 'released' && (
+            <Can>
+              {' '}
+              <button type="button" className="rowbtn mono" disabled={busy} onClick={() => void run(() => api.reserveStock(order.id))}>
+                RELEASE AGAIN
+              </button>
+            </Can>
+          )}
           {(order.reservation.status === 'short' || order.reservation.status === 'failed') && deliverable && (
             <Can>
               {' '}
@@ -192,11 +210,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
                   {deliverable && (
                     <td className="table__num">
                       {l.remaining_quantity > 0 && (
-                        <input
-                          className="field__input receive-input"
-                          value={quantities[l.id] ?? ''}
-                          onChange={(e) => setQuantities({ ...quantities, [l.id]: e.target.value })}
-                        />
+                        <DecimalInput aria-label={`Deliver now: ${l.description}`} className="field__input receive-input" value={quantities[l.id] ?? ''} onText={(q) => setQuantities({ ...quantities, [l.id]: q })} />
                       )}
                     </td>
                   )}
@@ -249,15 +263,31 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
             )}
             {order.delivery_notes.map((n) => (
               <tr key={n.id}>
-                <td className="mono">{n.number}</td>
+                <td className="mono">
+                  {n.number}
+                  {n.cancelled_at && <div className="qty-neg">CANCELLED — {n.cancel_reason} ({n.cancelled_by})</div>}
+                </td>
                 <td className="mono table__id">{n.delivered_on}</td>
                 <td className="note-cell">{n.lines.map((l) => `${fmtQty(l.quantity)} × ${l.description}`).join(' · ')}</td>
                 <td className="table__id">{n.created_by}</td>
                 <td className="mono">
-                  {n.stock_status === 'booked' && `BOOKED · ${n.stock_warehouse}`}
-                  {n.stock_status === 'failed' && <span className="qty-neg" title={n.stock_error ?? ''}>FAILED — {n.stock_error}</span>}
+                  {n.cancelled_at !== null && n.stock_status !== null && (
+                    n.stock_returned_at !== null ? (n.stock_status === 'booked' ? `BOOKED BACK · ${n.stock_warehouse}` : '—') : (
+                      <>
+                        <span className="qty-neg">NOT BOOKED BACK{n.stock_return_error && ` — ${n.stock_return_error}`}</span>
+                        <Can>
+                          {' '}
+                          <button type="button" className="rowbtn mono" disabled={busy} onClick={() => void run(() => api.bookStock(n.id))}>
+                            BOOK BACK
+                          </button>
+                        </Can>
+                      </>
+                    )
+                  )}
+                  {n.cancelled_at === null && n.stock_status === 'booked' && `BOOKED · ${n.stock_warehouse}`}
+                  {n.cancelled_at === null && n.stock_status === 'failed' && <span className="qty-neg" title={n.stock_error ?? ''}>FAILED — {n.stock_error}</span>}
                   {n.stock_status === null && (n.lines.some((l) => l.sku) ? 'NOT BOOKED' : '—')}
-                  {n.stock_status !== 'booked' && n.lines.some((l) => l.sku) && (
+                  {n.cancelled_at === null && n.stock_status !== 'booked' && n.lines.some((l) => l.sku) && (
                     <Can>
                       {' '}
                       <button type="button" className="rowbtn mono" disabled={busy} onClick={() => void run(() => api.bookStock(n.id))}>
@@ -266,11 +296,18 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
                     </Can>
                   )}
                 </td>
-                <td className="mono">{n.invoiced_at ? `${n.invoice_reference} · ${n.invoiced_at.slice(0, 10)}` : 'NOT YET — bill it in MOD-04 by its number'}</td>
+                <td className="mono">{n.invoiced_at ? `${n.invoice_reference} · ${fmtDate(n.invoiced_at)}` : n.cancelled_at ? '—' : 'NOT YET — bill it in MOD-04 by its number'}</td>
                 <td className="table__rowactions">
                   <a className="rowbtn mono" href={deliveryNotePdfUrl(n.id)} target="_blank" rel="noreferrer">
                     PDF ↓
                   </a>
+                  {n.cancelled_at === null && (
+                    <Can level="manage">
+                      <button type="button" className="rowbtn mono" disabled={busy} onClick={() => { setReason(''); setCancelling(n); }}>
+                        CANCEL
+                      </button>
+                    </Can>
+                  )}
                 </td>
               </tr>
             ))}
@@ -284,7 +321,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
           <tbody>
             {order.events.map((e) => (
               <tr key={e.id}>
-                <td className="mono table__id">{e.at.slice(0, 16).replace('T', ' ')}</td>
+                <td className="mono table__id">{fmtDateTime(e.at)}</td>
                 <td className="mono">{e.type.toUpperCase()}</td>
                 <td className="note-cell">{e.detail}</td>
                 <td className="table__id">{e.actor}</td>
@@ -295,18 +332,21 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
       </div>
 
       {cancelling && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setCancelling(false)} />
+        <Modal onClose={() => setCancelling(null)}>
           <form
             className="modal__card"
             onSubmit={(e) => {
               e.preventDefault();
-              void run(() => api.cancelOrder(order.id, reason)).then(() => setCancelling(false));
+              void run(async () => (cancelling === 'order' ? api.cancelOrder(order.id, reason) : api.cancelDelivery(cancelling.id, reason))).then(() => setCancelling(null));
             }}
           >
-            <div className="modal__eyebrow mono">CANCEL {order.number}</div>
-            <h2 className="modal__title">Cancel what is still open</h2>
-            <p className="resource__desc">Nothing more is delivered on this order. Delivery notes already written stay, and can still be billed.</p>
+            <div className="modal__eyebrow mono">CANCEL {cancelling === 'order' ? order.number : cancelling.number}</div>
+            <h2 className="modal__title">{cancelling === 'order' ? 'Cancel what is still open' : 'Cancel this delivery note'}</h2>
+            <p className="resource__desc">
+              {cancelling === 'order'
+                ? 'Nothing more is delivered on this order. Delivery notes already written stay, and can still be billed.'
+                : 'For a note written twice or with wrong quantities. It keeps its number, marked as cancelled; its quantities are open again and go back into stock. Billed already, its invoice goes first.'}
+            </p>
             <label className="field">
               <span className="field__label mono">
                 REASON <span className="field__req">*</span>
@@ -314,15 +354,15 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
               <input className="field__input" value={reason} autoFocus onChange={(e) => setReason(e.target.value)} />
             </label>
             <div className="modal__actions">
-              <button className="btn btn--ghost" type="button" onClick={() => setCancelling(false)}>
-                KEEP ORDER
+              <button className="btn btn--ghost" type="button" onClick={() => setCancelling(null)}>
+                {cancelling === 'order' ? 'KEEP ORDER' : 'KEEP NOTE'}
               </button>
               <button className="btn btn--primary" type="submit" disabled={busy || reason.trim() === ''}>
-                CANCEL REST →
+                {cancelling === 'order' ? 'CANCEL REST →' : 'CANCEL NOTE →'}
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

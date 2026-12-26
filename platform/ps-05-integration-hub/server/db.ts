@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
 import { runMigrations, type Migration } from './migrations.js';
-import { gatewaySchema } from './gateway.js';
+import { gatewaySchema, gatewayWriteSchema } from './gateway.js';
 import { browserSchema, signInSchema } from './browser.js';
 
 /**
@@ -161,13 +162,38 @@ export const MIGRATIONS: Migration[] = [
       db.exec(signInSchema);
     },
   },
+  {
+    id: 8,
+    name: 'revoked-without-credentials',
+    // Revoking used to keep the credentials (server/app.ts, DELETE /api/connections/:id).
+    up(db) {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'connections'").get()) return;
+      db.exec("UPDATE connections SET credentials_encrypted = '' WHERE status = 'disconnected'");
+    },
+  },
+  {
+    id: 9,
+    name: 'gateway-writes-once',
+    // How each write with a key ended (server/gateway.ts).
+    up(db) {
+      db.exec(gatewayWriteSchema);
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
   db.pragma('foreign_keys = ON');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
   runMigrations(db, MIGRATIONS);
+  appendOnly(db, {
+    connection_events: { goesWith: ['connections', 'connection_id'] },
+    gateway_events: {},
+  });
   return db;
 }

@@ -1,5 +1,6 @@
 import { transferLineNet } from './transfer.js';
 import type { Totals } from './types.js';
+import { vatOnNet } from './vat.js';
 
 /**
  * The money rules, the same as the document transfer's (shared/transfer.ts):
@@ -20,7 +21,7 @@ export function totalsOf(lines: { net_cents: number; vat_rate: number }[]): Tota
   let vat = 0;
   for (const [rate, base] of baseByRate) {
     net += base;
-    vat += Math.round((base * rate) / 100);
+    vat += vatOnNet(base, rate);
   }
   return { net_cents: net, vat_cents: vat, gross_cents: net + vat };
 }

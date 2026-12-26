@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { CustomerProfile } from '../shared/types';
-import { api, ApiError } from './api';
+import { api } from './api';
 import { Account } from './components/Account';
 import { DocumentsList } from './components/DocumentsList';
 import { Login } from './components/Login';
 import { OrderDetail } from './components/OrderDetail';
 import { OrdersList } from './components/OrdersList';
+import { NotRunning, SignInAgain, useSession } from './session';
+import { useView, type Screens } from './view';
 
 export type View =
   | { name: 'orders' }
@@ -19,43 +21,40 @@ const NAV: { view: View; label: string }[] = [
   { view: { name: 'account' }, label: 'Account' },
 ];
 
+/** Every screen, and what its address carries (src/view.ts). */
+const SCREENS: Screens<View> = {
+  orders: [],
+  order: ['id'],
+  documents: [],
+  account: [],
+};
+
 export function App() {
   const [customer, setCustomer] = useState<CustomerProfile | null>(null);
-  const [loggedOut, setLoggedOut] = useState(false);
-  const [view, setView] = useState<View>({ name: 'orders' });
+  const { view, setView, go, restart } = useView<View>(SCREENS, { name: 'orders' });
 
-  const loadProfile = useCallback(async () => {
-    try {
-      const { customer: profile } = await api.me();
-      setCustomer(profile);
-      setLoggedOut(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
-      else throw err;
-    }
-  }, []);
+  const session = useSession(async () => {
+    const { customer: profile } = await api.me();
+    setCustomer(profile);
+    return profile.email;
+  }, restart);
+  const { onAuthLost } = session;
 
-  useEffect(() => {
-    void loadProfile();
-  }, [loadProfile]);
-
-  const onAuthLost = useCallback(() => {
-    setCustomer(null);
-    setView({ name: 'orders' });
-    setLoggedOut(true);
-  }, []);
-
-  if (loggedOut) {
-    return <Login onSuccess={() => void loadProfile()} />;
-  }
-  if (!customer) {
-    return <div className="boot mono">LOADING…</div>;
+  if (!session.running || !customer) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
   }
 
   const activeNav = view.name === 'order' ? 'orders' : view.name;
 
   return (
     <div className="shell">
+      <SignInAgain session={session}>
+        <Login onSuccess={session.start} />
+      </SignInAgain>
       <aside className="sidebar">
         <div className="sidebar__brand mono">
           <span className="sidebar__num">MOD-01</span>
@@ -66,7 +65,7 @@ export function App() {
             <button
               key={target.name}
               className={`sidebar__item mono ${target.name === activeNav ? 'is-active' : ''}`}
-              onClick={() => setView(target)}
+              onClick={() => go(target)}
             >
               {label}
             </button>
@@ -78,7 +77,7 @@ export function App() {
           <button
             className="sidebar__logout mono"
             onClick={() => {
-              void api.logout().then(onAuthLost);
+              void session.signOut(api.logout);
             }}
           >
             LOG OUT ↗

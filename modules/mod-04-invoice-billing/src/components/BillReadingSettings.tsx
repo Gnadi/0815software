@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { BillReadingSettings as Settings } from '../../shared/types';
 import { api, type BillReadingState } from '../api';
 import { useCan } from '../access';
+import { fmtDateTime } from '../when';
 
 /**
  * Which model may read supplier invoices (server/bill-reading.ts). E-invoices
@@ -52,7 +53,7 @@ export function BillReadingSettings({ onError }: { onError: (err: unknown) => vo
         {state.available
           ? 'PS-15 reads e-invoices (XRechnung, ZUGFeRD, ebInterface) exactly and printed PDFs from their labels. A model, through PS-04, reads what has no text layer — the invoice is then sent to that provider.'
           : 'Not connected: set READING_URL to PS-15 Document Reading to read bills from their documents. Bills are typed until then.'}
-        {state.updated_at && ` · Last changed ${state.updated_at.slice(0, 16).replace('T', ' ')} by ${state.updated_by}`}
+        {state.updated_at && ` · Last changed ${fmtDateTime(state.updated_at)} by ${state.updated_by}`}
       </p>
       <div className="editor__meta">
         <label className="field" style={{ gridColumn: '1 / -1' }}>

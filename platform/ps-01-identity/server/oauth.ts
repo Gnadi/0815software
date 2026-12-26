@@ -55,8 +55,13 @@ export function isAllowedRedirect(
   selfBaseUrl: string,
 ): boolean {
   // A relative path is same-site by construction. "//host" is protocol-relative
-  // — an absolute URL in disguise — and must not slip through.
-  if (redirectUri.startsWith('/') && !redirectUri.startsWith('//')) return true;
+  // — an absolute URL in disguise — and must not slip through. Neither may
+  // "/\\host", which browsers read as "//host", nor "/\t/host": they drop tabs
+  // and line breaks before they parse. The same rule as the modules'
+  // isRedeemPath (handoff.ts).
+  if (redirectUri.startsWith('/')) {
+    return !redirectUri.startsWith('//') && !redirectUri.includes('\\') && !/[\u0000-\u001F\u007F]/.test(redirectUri);
+  }
 
   let target: URL;
   try {

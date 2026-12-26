@@ -1,7 +1,4 @@
-/** "2026-07-09" from an ISO timestamp or date. */
-export function fmtDate(iso: string): string {
-  return iso.slice(0, 10);
-}
+export { fmtDate } from './when';
 
 /** "in 12 days" / "today" / "5 days ago" for the onboarding view. */
 export function fmtRelativeDays(days: number): string {

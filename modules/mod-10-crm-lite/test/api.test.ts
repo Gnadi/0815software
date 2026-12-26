@@ -306,6 +306,26 @@ describe('activity log', () => {
   });
 });
 
+describe('deleting what activities hang on', () => {
+  it('takes the activities noted on it alone, and keeps those noted elsewhere too', async () => {
+    const company = (await request(app).post('/api/companies').set('Cookie', cookie).send({ name: 'Deletion GmbH' }).expect(201)).body;
+    const contact = (await request(app).post('/api/contacts').set('Cookie', cookie).send({ name: 'Eva Weg', company_id: company.id }).expect(201)).body;
+    const deal = (await request(app).post('/api/deals').set('Cookie', cookie).send({ title: 'Gone soon', company_id: company.id, value_cents: 100 }).expect(201)).body;
+    const note = async (subject: string, on: object) => void (await request(app).post('/api/activities').set('Cookie', cookie).send({ type: 'note', subject, ...on }).expect(201));
+    await note('contact only', { contact_id: contact.id });
+    await note('both', { contact_id: contact.id, deal_id: deal.id });
+    await note('deal only', { deal_id: deal.id });
+    const left = async () => ((await request(app).get(`/api/deals/${deal.id}`).set('Cookie', cookie).expect(200)).body.activities as { subject: string; contact_id: number | null }[]).map((a) => [a.subject, a.contact_id]).sort();
+
+    await request(app).delete(`/api/contacts/${contact.id}`).set('Cookie', cookie).expect(200);
+    expect(await left()).toEqual([['both', null], ['deal only', null]]);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM activities WHERE subject = 'contact only'").get()).toEqual({ n: 0 });
+
+    await request(app).delete(`/api/deals/${deal.id}`).set('Cookie', cookie).expect(200);
+    await request(app).get(`/api/deals/${deal.id}`).set('Cookie', cookie).expect(404);
+  });
+});
+
 describe('follow-ups', () => {
   it('derives open + overdue and records the done toggle', async () => {
     const deal = await freshDeal();

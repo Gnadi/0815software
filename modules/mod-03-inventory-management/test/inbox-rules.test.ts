@@ -7,7 +7,6 @@ let db: Database.Database;
 let sent: PersonEvent[];
 const people: People = { enabled: true, notify: (e) => void sent.push(e), flush: async () => {} };
 const T = '2026-11-09T09:00:00Z';
-const NOW = Date.parse(T);
 import { collectInbox, watchInventory } from '../server/inbox-rules.js';
 
 /** MOD-03's notification rules: an article falling below its reorder point, and a count that disagreed. */

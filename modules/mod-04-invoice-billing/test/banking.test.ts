@@ -4,7 +4,7 @@ import type { Express } from 'express';
 import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { noopPlatform, type BankOrderResult, type PaymentRunSubmission, type PlatformHooks } from '../server/platform.js';
+import { noopPlatform, PaymentNotSentError, type BankOrderResult, type PaymentRunSubmission, type PlatformHooks } from '../server/platform.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
 import type { BillRow, Creditor, PaymentRunDetail } from '../shared/types.js';
@@ -61,6 +61,9 @@ function stubBanking(reply: (run: PaymentRunSubmission) => BankOrderResult): {
     },
     async bankOrderStatus(orderId) {
       return orders.get(orderId) ?? null;
+    },
+    async findBankOrder() {
+      return [...orders.values()].at(-1) ?? undefined;
     },
   };
   return { hooks, sent, orders };
@@ -281,6 +284,10 @@ describe('when the bank refuses the file', () => {
     // Nobody acted on the file, so the bills are payable again — and a new run
     // gets a new MsgId, which is what the bank's duplicate check requires.
     expect((await billRow(billId)).status).toBe('open');
+
+    // And saying it was executed after all pays nothing.
+    await request(app).post(`/api/payment-runs/${run.id}/mark-executed`).set('Cookie', cookie).send({}).expect(409);
+    expect((await billRow(billId)).status).toBe('open');
   });
 
   /**
@@ -357,7 +364,7 @@ describe('when the conversation with the bank breaks', () => {
     const hooks: PlatformHooks = {
       ...noopPlatform,
       async submitPaymentRun() {
-        throw new Error('connect ECONNREFUSED');
+        throw new PaymentNotSentError('the bank service cannot be reached (connect ECONNREFUSED)');
       },
     };
     await boot({ hooks, configured: true });
@@ -367,8 +374,156 @@ describe('when the conversation with the bank breaks', () => {
     // error swallowed into a warning would leave an operator believing a
     // payment was sent.
     const res = await submit(run.id);
-    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(res.status).toBe(502);
+    expect(res.body.error).toMatch(/not sent: .*cannot be reached/);
     expect((await runDetail(run.id)).status).toBe('created');
+  });
+
+  /** PS-12 as seen when its answer never comes: the request is out, then an error. */
+  function noAnswer(found: () => BankOrderResult | undefined): PlatformHooks {
+    return {
+      ...noopPlatform,
+      async submitPaymentRun() {
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      },
+      findBankOrder: async () => found(),
+    };
+  }
+  const post = (id: number, action: string) => request(app).post(`/api/payment-runs/${id}/${action}`).set('Cookie', cookie).send({});
+
+  it('a timeout is not "not sent": the run stays with the bank and cannot be discarded or sent again', async () => {
+    await boot({ hooks: noAnswer(() => ({ orderId: 'ord_late', status: 'accepted', message: null })) });
+    const run = await makeRun();
+    const res = await submit(run.id).expect(200);
+    expect(res.body).toMatchObject({ status: 'submitted', bank_status: 'unknown', banking_order_id: null });
+    expect((await billRow(run.items[0]!.bill_id)).status).toBe('scheduled');
+    await post(run.id, 'discard').expect(409);
+    await submit(run.id).expect(409);
+
+    // Asking again finds the order by the file's own MsgId.
+    expect((await post(run.id, 'refresh').expect(200)).body).toMatchObject({ bank_status: 'accepted', banking_order_id: 'ord_late' });
+  });
+
+  it('goes back to "ready" once the bank service says it never got the file', async () => {
+    await boot({ hooks: noAnswer(() => undefined) });
+    const run = await makeRun();
+    await submit(run.id).expect(200);
+    expect((await post(run.id, 'refresh').expect(200)).body).toMatchObject({ status: 'created', bank_status: null });
+  });
+
+  it('a person who asked the bank can release a run with an unknown outcome — and only such a run', async () => {
+    await boot({ hooks: noAnswer(() => undefined) });
+    const run = await makeRun();
+    await post(run.id, 'release').expect(409);
+    await submit(run.id).expect(200);
+    await post(run.id, 'release').expect(200);
+    expect((await runDetail(run.id)).status).toBe('discarded');
+    expect((await billRow(run.items[0]!.bill_id)).status).toBe('open');
+
+    const sent = stubBanking(accepted);
+    await boot({ hooks: sent.hooks });
+    const taken = await makeRun();
+    await submit(taken.id).expect(200);
+    await post(taken.id, 'release').expect(409);
+  });
+
+  it('while the bank is still answering, nothing else can happen to the run', async () => {
+    let answer: (order: BankOrderResult) => void = () => {};
+    let calls = 0;
+    await boot({
+      hooks: {
+        ...noopPlatform,
+        submitPaymentRun: () => {
+          calls += 1;
+          return new Promise((resolve) => (answer = resolve));
+        },
+      },
+      configured: true,
+    });
+    const run = await makeRun();
+    const first = submit(run.id).then((r) => r);
+    await expect.poll(() => calls).toBe(1);
+    // Discarding here released the bills of a file on its way to the bank.
+    await post(run.id, 'discard').expect(409);
+    await post(run.id, 'release').expect(409);
+    await submit(run.id).expect(409);
+    expect((await post(run.id, 'refresh').expect(200)).body.status).toBe('submitted');
+    answer(accepted());
+    expect((await first).body.bank_status).toBe('accepted');
+    expect(calls).toBe(1);
+  });
+});
+
+// ── When the bank refuses part of the file ───────────────────────────
+
+describe('a partly executed file', () => {
+  async function runOfThree(): Promise<PaymentRunDetail> {
+    const ids = [];
+    for (const n of [1, 2, 3]) ids.push((await addBill({ reference: `R-${n}` })).id);
+    return (await request(app).post('/api/payment-runs').set('Cookie', cookie).send({ bill_ids: ids }).expect(201)).body as PaymentRunDetail;
+  }
+  const refresh = async (id: number) =>
+    (await request(app).post(`/api/payment-runs/${id}/refresh`).set('Cookie', cookie).send({}).expect(200)).body as PaymentRunDetail;
+  const statuses = (run: PaymentRunDetail) => Promise.all(run.items.map(async (i) => (await billRow(i.bill_id)).status));
+
+  it('releases the refused bill and no other, and settles the rest when the bank does', async () => {
+    const stub = stubBanking(accepted);
+    await boot({ hooks: stub.hooks });
+    const run = await runOfThree();
+    await submit(run.id).expect(200);
+
+    const refused = { end_to_end_id: run.items[1]!.end_to_end_id, status: 'rejected' as const, reason: 'account closed' };
+    stub.orders.set('ord_abc', { orderId: 'ord_abc', status: 'partial', message: '1 of 3', transfers: [refused], otherTransfers: 'open' });
+    const after = await refresh(run.id);
+    // Used to be ['open', 'open', 'open'] — two suppliers paid a second time.
+    expect(await statuses(run)).toEqual(['scheduled', 'open', 'scheduled']);
+    expect(after.status).toBe('submitted');
+    expect(after.items.map((i) => [i.bank_status, i.bank_message])).toEqual([[null, null], ['rejected', 'account closed'], [null, null]]);
+
+    // The released bill may go into a new run, and the old one no longer touches it.
+    await request(app).post('/api/payment-runs').set('Cookie', cookie).send({ bill_ids: [run.items[1]!.bill_id] }).expect(201);
+    stub.orders.set('ord_abc', { orderId: 'ord_abc', status: 'partial', message: '1 of 3', transfers: [refused], otherTransfers: 'settled' });
+    expect((await refresh(run.id)).status).toBe('executed');
+    expect(await statuses(run)).toEqual(['paid', 'scheduled', 'paid']);
+  });
+
+  it('a person marking the run executed does not pay the refused bill', async () => {
+    const stub = stubBanking(accepted);
+    await boot({ hooks: stub.hooks });
+    const run = await runOfThree();
+    await submit(run.id).expect(200);
+    const refused = { end_to_end_id: run.items[0]!.end_to_end_id, status: 'rejected' as const, reason: null };
+    stub.orders.set('ord_abc', { orderId: 'ord_abc', status: 'partial', message: null, transfers: [refused], otherTransfers: 'open' });
+    await refresh(run.id);
+    await request(app).post(`/api/payment-runs/${run.id}/mark-executed`).set('Cookie', cookie).send({}).expect(200);
+    expect(await statuses(run)).toEqual(['open', 'paid', 'paid']);
+  });
+
+  it('takes "paid" back when the bank refuses what a person had marked executed', async () => {
+    const stub = stubBanking(accepted);
+    await boot({ hooks: stub.hooks });
+    const run = await runOfThree();
+    await submit(run.id).expect(200);
+    await request(app).post(`/api/payment-runs/${run.id}/mark-executed`).set('Cookie', cookie).send({}).expect(200);
+    expect(await statuses(run)).toEqual(['paid', 'paid', 'paid']);
+    stub.orders.set('ord_abc', { orderId: 'ord_abc', status: 'rejected', message: 'no funds' });
+    expect((await refresh(run.id)).status).toBe('rejected');
+    expect(await statuses(run)).toEqual(['open', 'open', 'open']);
+  });
+
+  it('releases nothing when the bank’s id fits several transfers', async () => {
+    const stub = stubBanking(accepted);
+    await boot({ hooks: stub.hooks });
+    const run = await runOfThree();
+    db.prepare("UPDATE payment_run_items SET end_to_end_id = 'SAME' WHERE position < 3").run();
+    await submit(run.id).expect(200);
+    stub.orders.set('ord_abc', {
+      orderId: 'ord_abc', status: 'partial', message: null, otherTransfers: 'open',
+      transfers: [{ end_to_end_id: 'SAME', status: 'rejected', reason: null }],
+    });
+    const after = await refresh(run.id);
+    expect(await statuses(run)).toEqual(['scheduled', 'scheduled', 'scheduled']);
+    expect(after.items.map((i) => i.bank_status)).toEqual(['contested', 'contested', null]);
   });
 });
 

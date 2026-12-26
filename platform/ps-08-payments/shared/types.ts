@@ -43,6 +43,11 @@ export interface PaymentIntent {
   currency: string;
   status: IntentStatus;
   amount_refunded_minor: number;
+  /** Refunds asked for whose outcome the provider has not told yet. */
+  amount_refund_pending_minor: number;
+  /** The provider's page the customer pays on — null when there is nothing (left) to do there. */
+  checkout_url: string | null;
+  checkout_expires_at: string | null;
   created_at: string;
 }
 

@@ -5,6 +5,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { rewriteHistory } from './rewrite-history.js';
 import { seed } from '../server/seed.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { getEmployee, getProject, listEmployees, listProjects } from '../server/tracking.js';
@@ -31,9 +32,9 @@ let anna: number;
 beforeAll(async () => {
   db = openDb(':memory:');
   seed(db);
-  db.exec(
+  rewriteHistory(db, () => db.exec(
     'DELETE FROM leave_events; DELETE FROM leave_requests; DELETE FROM expense_claim_events; DELETE FROM expense_claim_items; DELETE FROM expense_claims; DELETE FROM expense_files; DELETE FROM expense_receipts; DELETE FROM expense_mileage; DELETE FROM expense_trips;',
-  );
+  ));
   const id = (email: string) => (db.prepare('SELECT id FROM employees WHERE email = ?').get(email) as { id: number }).id;
   anna = id('anna@0815software.example');
   const bob = id('bob@0815software.example');

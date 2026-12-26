@@ -153,6 +153,11 @@ describe('reading a supplier invoice into the bill form', () => {
     expect(p).toMatchObject({ amount_cents: 70_000, remittance: 'Kd 4711 / R-2026-118' });
   });
 
+  it('says which fields a model or a guess gave, so the form can mark them', async () => {
+    answer = () => extraction({}, { source: 'model', provider: 'local', confidence: { supplier_name: 'guess', iban: 'model', gross_cents: 'model', invoice_number: 'found', due_date: 'exact', payable_cents: 'doubtful' } });
+    expect(((await read().expect(200)).body.proposal as BillProposal).check).toEqual({ supplier: 'guess', iban: 'model', amount: 'doubtful' });
+  });
+
   it('PS-15\'s refusals reach the person as they are; an outage is a 502; a viewer cannot read bills in', async () => {
     answer = () => {
       throw new OfferFetchError(422, 'This PDF has no readable text layer (a scan?) — reading it takes a vision model');

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AppConfig, Dashboard as DashboardData } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { fmtDateTime } from '../when';
 
 interface Props {
   config: AppConfig;
@@ -33,13 +34,13 @@ export function Dashboard({ config, onAuthLost }: Props) {
           <h1 className="resource__title">SLA dashboard</h1>
           <p className="resource__desc">
             Everything here is derived: a ticket is counted as breached when its first-response or resolution
-            leg is past due, and at-risk once {config.at_risk_minutes} minutes of its clock are left. Closed tickets
-            are excluded. A ticket waiting on the requester counts as paused when the policy stops the clock for it.
+            leg is past due, and at-risk once {config.at_risk_minutes} minutes of its clock are left. Resolved and
+            closed tickets are excluded. A ticket waiting on the requester counts as paused when the policy stops the clock for it.
           </p>
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {data && (
         <>
@@ -116,7 +117,7 @@ export function Dashboard({ config, onAuthLost }: Props) {
                     .map((r) => (
                       <div className="event" key={r.id}>
                         <div className="event__meta">
-                          <span className="event__when mono">{r.created_at.slice(0, 16).replace('T', ' ')}</span>
+                          <span className="event__when mono">{fmtDateTime(r.created_at)}</span>
                           <span className="event__actor mono">
                             {r.ref} · {'★'.repeat(r.score)}
                           </span>

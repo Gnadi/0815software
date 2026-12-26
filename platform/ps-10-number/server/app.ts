@@ -4,23 +4,24 @@ import {
   admitService,
   checkCredentials,
   clearedCookie,
-  COOKIE_NAME,
   createToken,
   parseBearer,
-  parseCookies,
   SERVICE_HEADER,
   sessionCookie,
   verifyIdentityToken,
   verifyToken,
   type AuthConfig,
   type SeamFetch,
+  sessionCookieOf,
 } from './auth.js';
-import { DomainError, fail, reqText } from './errors.js';
+import { DomainError, fail, optionalInt, pageParams, reqText } from './errors.js';
+import type { ServiceCaller } from './callers.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
 import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
-import { configure, getConfig, listConfigs, next, peek } from './numbering.js';
+import { configure, getConfig, listAllocations, listConfigs, next, peek } from './numbering.js';
 
 export interface AppOptions {
   db: Database.Database;
@@ -35,6 +36,16 @@ export interface AppOptions {
 
 function body(req: Request): Record<string, unknown> {
   return (req.body ?? {}) as Record<string, unknown>;
+}
+
+/** A calendar day that exists: "2026-02-30" would silently become 2 March. */
+function reqDate(b: Record<string, unknown>, field: string): string {
+  const value = reqText(b, field, 10);
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T12:00:00Z`) : null;
+  if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
+    throw new DomainError(422, 'Validation failed', [{ field, message: 'must be a date, YYYY-MM-DD' }]);
+  }
+  return value;
 }
 
 export function createApp(opts: AppOptions): express.Express {
@@ -57,7 +68,7 @@ export function createApp(opts: AppOptions): express.Express {
   const requireCaller =
     (scope: string) =>
     (req: Request, res: Response, next: NextFunction): void => {
-      const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+      const token = parseBearer(req.headers.authorization) ?? sessionCookieOf(req);
       if (token && verifyToken(auth, token)) {
         next();
         return;
@@ -74,7 +85,7 @@ export function createApp(opts: AppOptions): express.Express {
       }
       if (token && auth.identityUrl) {
         const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-        void verifyIdentityToken(auth.identityUrl, token, doFetch)
+        void verifyIdentityToken(auth.identityUrl, auth.identityOrg, token, doFetch)
           .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
           .catch(() => res.status(401).json({ error: 'Authentication required' }));
         return;
@@ -120,8 +131,12 @@ export function createApp(opts: AppOptions): express.Express {
 
   // Allocate the next number for a scope (atomic, gapless).
   app.post('/api/next', requireCaller('next'), (req, res) => {
-    const scope = reqText(body(req), 'scope', 120);
-    res.status(201).json(next(db, scope, now()));
+    const b = body(req);
+    const scope = reqText(b, 'scope', 120);
+    const date = b.date === undefined || b.date === null ? undefined : reqDate(b, 'date');
+    const key = b.key === undefined || b.key === null ? undefined : reqText(b, 'key', 200);
+    const usedThrough = optionalInt(b, 'used_through', 0, 999_999_999);
+    res.status(201).json(next(db, scope, { date, key, usedThrough, caller: (res.locals.caller as ServiceCaller | undefined)?.id ?? 'admin', now: now() }));
   });
 
   // Configure a scope's format + period.
@@ -142,6 +157,12 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ config: config ?? null, current: peek(db, scope, now()) });
   });
 
+  // Every number given out, with the document and the module it was for.
+  app.get('/api/sequences/:scope/allocations', requireCaller('sequences'), (req, res) => {
+    const page = pageParams(req.query as Record<string, unknown>);
+    res.json({ ...listAllocations(db, req.params.scope as string, page), ...page });
+  });
+
   app.use((err: unknown, _req: Request, res: Response, nextFn: NextFunction) => {
     if (res.headersSent) {
       nextFn(err);
@@ -149,6 +170,11 @@ export function createApp(opts: AppOptions): express.Express {
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

@@ -115,7 +115,7 @@ export function DealDetailView({
         </Can>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="detail-grid">
         <div>
@@ -134,7 +134,7 @@ export function DealDetailView({
                         ? `Reopened ${labelFor(config, e.from_stage)} → ${labelFor(config, e.to_stage)}`
                         : `${labelFor(config, e.from_stage)} → ${labelFor(config, e.to_stage)}`}
                   </span>
-                  <span className="tl-item__time mono">{fmtDateTime(e.created_at)}</span>
+                  <span className="tl-item__time mono">{fmtDateTime(e.created_at)}{e.actor && ` · ${e.actor}`}</span>
                 </div>
                 {e.note && <div className="tl-item__body">{e.note}</div>}
               </div>

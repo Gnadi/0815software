@@ -1,6 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { isCalendarDay, requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { weekStartOf } from '../shared/time.js';
 import type { FieldError } from '../shared/types.js';
@@ -17,8 +18,14 @@ import {
   revokeCookie,
   sessionRoutes,
   type SessionCheck,
+  usesDefaultCredentials,
 } from './auth.js';
-import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
+import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
+import { mountChangeLog } from './change-log.js';
+import { lastDayFromDirectory } from './directory-peer.js';
+import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
 import { exportRange } from './csv.js';
@@ -26,7 +33,7 @@ import { importTransfer } from './transfer-import.js';
 import { noopPlatform, OfferFetchError, type PlatformHooks } from './platform.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import { EXPORT_PROFILES, getProfile } from './export-profiles.js';
-import { assertMayRecordFor, employeeOf } from './ownership.js';
+import { assertMayRecordFor, assertMaySee, assertNotSelf, employeeOf } from './ownership.js';
 import { discardTimer, readTimerSettings, runningTimer, runningTimers, startTimer, stopTimer, timerSettingsStamp, updateTimer, validateTimerSettings, writeTimerSettings, type TimerInput } from './timer.js';
 import { dueReminders, listReminders, runReminders } from './reminders.js';
 import { myOverview } from './my-area.js';
@@ -35,6 +42,7 @@ import {
   claimDetail,
   claimHandedOver,
   claimPaidByInvoicing,
+  claimPaymentReturned,
   claimsToHandOver,
   claimTransfer,
   createMileage,
@@ -71,12 +79,16 @@ import {
   validateExpenseSettings,
   withdrawClaim,
   writeExpenseSettings,
+  clientId,
 } from './expenses.js';
+import type { Employee } from '../shared/types.js';
 import { fmtEuro, sendExpenseMail, tellEmployee } from './expense-platform.js';
 import { CLAIM_STATUSES, type ClaimStatus } from '../shared/expense-types.js';
 import { maskIban } from '../shared/iban.js';
 import { localDateOf } from '../shared/expenses.js';
 import {
+  certifyRequest,
+  correctRequest,
   addEntitlement,
   balance,
   calendar,
@@ -95,13 +107,14 @@ import {
   type Viewer,
 } from './leave.js';
 import { FLEX_KINDS, LEAVE_STATUSES, LEAVE_TYPES, TASK_STATUSES, type FlexKind, type LeaveStatus, type LeaveType, type TaskStatus } from '../shared/types.js';
-import { addSchedule, listSchedules } from './schedules.js';
+import { addSchedule, listSchedules, removeSchedule, scheduleCorrections } from './schedules.js';
 import { board, createMilestone, deleteMilestone, getBoardTask, moveTask, planTask, portfolio, taskEvents, tasksOf, updateMilestone } from './planning.js';
 import { addFlexEntry, flexAccount, flexDays, flexMonthCsv, flexOverview, listFlexEntries, monthEnd } from './flextime.js';
 import {
   approveTimesheet,
   createEmployee,
   createEntry,
+  entryOfClient,
   createProject,
   createTask,
   daySheet,
@@ -118,7 +131,9 @@ import {
   listTimesheets,
   rangeSummary,
   rejectTimesheet,
+  entryChanges,
   submitTimesheet,
+  withdrawTimesheet,
   timesheetDetail,
   todayIso,
   updateEmployee,
@@ -129,6 +144,7 @@ import {
   type EntryInput,
   type ProjectInput,
 } from './tracking.js';
+import { eraseEmployee } from './erase.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
 import { MODULE_SLUG as INBOX_MODULE } from './access.js';
@@ -165,10 +181,8 @@ function optText(raw: unknown, field: string, errors: FieldError[], maxLength = 
   return raw;
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 function reqDate(raw: unknown, field: string, errors: FieldError[]): string {
-  if (typeof raw !== 'string' || !DATE_RE.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) {
+  if (!isCalendarDay(raw)) {
     errors.push({ field, message: `${field} must be a date in YYYY-MM-DD format` });
     return '';
   }
@@ -197,7 +211,9 @@ function validateProject(input: Record<string, unknown>): ProjectInput {
   if (name === '' || name.length > 160) errors.push({ field: 'name', message: 'Name is required (max 160 characters)' });
   const client = optText(input.client, 'client', errors, 160);
   const billableDefault = optBool(input.billable_default, 'billable_default', errors) ?? true;
-  const rateCents = reqCents(input.rate_cents ?? 0, 'rate_cents', errors);
+  const rateCents = input.rate_cents === undefined || input.rate_cents === null ? undefined : reqCents(input.rate_cents, 'rate_cents', errors);
+  // From when a changed rate holds; hours before that day keep theirs.
+  const rateValidFrom = input.rate_valid_from === undefined || input.rate_valid_from === null || input.rate_valid_from === '' ? undefined : reqDate(input.rate_valid_from, 'rate_valid_from', errors);
   const active = optBool(input.active, 'active', errors) ?? true;
   // Budget in minutes; absent keeps it, null clears it.
   let budgetMinutes: number | null | undefined;
@@ -208,7 +224,7 @@ function validateProject(input: Record<string, unknown>): ProjectInput {
     else budgetMinutes = b;
   }
   if (errors.length > 0) fail(errors);
-  return { name, client, billableDefault, rateCents, active, budgetMinutes };
+  return { name, client, billableDefault, rateCents, rateValidFrom, active, budgetMinutes };
 }
 
 function validateEmployee(input: Record<string, unknown>): EmployeeInput {
@@ -216,11 +232,12 @@ function validateEmployee(input: Record<string, unknown>): EmployeeInput {
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   if (name === '' || name.length > 160) errors.push({ field: 'name', message: 'Name is required (max 160 characters)' });
   const email = optText(input.email, 'email', errors, 160);
-  if (email !== null && !/^\S+@\S+\.\S+$/.test(email)) {
+  if (email !== null && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(email)) {
     errors.push({ field: 'email', message: 'Email must look like an email address' });
   }
+  const leftOn = input.left_on === undefined ? undefined : input.left_on === null || input.left_on === '' ? null : reqDate(input.left_on, 'left_on', errors);
   if (errors.length > 0) fail(errors);
-  return { name, email };
+  return { name, email, leftOn };
 }
 
 function validateEntry(input: Record<string, unknown>): EntryInput {
@@ -248,8 +265,9 @@ function validateEntry(input: Record<string, unknown>): EntryInput {
   }
   const billable = optBool(input.billable, 'billable', errors);
   const note = optText(input.note, 'note', errors, 500);
+  const cid = clientId(input, errors);
   if (errors.length > 0) fail(errors);
-  return { employeeId, projectId, taskId, entryDate, minutes, billable, note };
+  return { employeeId, projectId, taskId, entryDate, minutes, billable, note, clientId: cid };
 }
 
 export interface AppOptions {
@@ -269,12 +287,12 @@ export interface AppOptions {
    */
   checkSession?: SessionCheck | null;
   /**
-   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
+   * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /**
    * The shell origins allowed to embed this module and to sign users into it
    * (SHELL_ORIGIN). Empty — the default — leaves the handoff routes unmounted
@@ -330,7 +348,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // advertising them would send people at a password that cannot work. The org
   // slug is deployment configuration, not a secret.
   app.get('/api/auth-mode', (_req, res) => {
-    res.json(loginMode);
+    res.json({ ...loginMode, defaultCredentials: usesDefaultCredentials(auth) });
   });
 
   app.post('/api/login', async (req, res) => {
@@ -380,9 +398,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // Authenticated with the platform machine token, NOT a staff session: the
   // caller is another service in the same stack. With no token configured
   // every route below is closed, which is the standalone default.
-  function requireServiceToken(req: Request): void {
-    const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !safeServiceTokenEqual(provided, serviceToken)) {
+  function requireServiceToken(req: Request, scope: PeerScope): void {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], scope)) {
       throw new DomainError(401, 'Service token required');
     }
   }
@@ -390,6 +407,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
+
   app.get('/api/inbox', inboxHandler(serviceToken, INBOX_MODULE, (person, level) => collectInbox(db, person, level)));
 
   app.get('/api/summary', (req, res, next) => {
@@ -405,7 +425,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       next();
       return;
     }
-        requireServiceToken(req);
+        requireServiceToken(req, 'read');
     res.json(moduleSummary(db, parseSummaryContext(req.query as Record<string, unknown>)));
   });
 
@@ -413,26 +433,46 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // It takes approved claims over as bills to pay by bank transfer, and says
   // when it has and when they are paid (shared/expense-transfer.ts).
   app.get('/api/transfer/expense-claims', (req, res) => {
-    requireServiceToken(req);
+    requireServiceToken(req, 'transfer');
     res.json({ claims: claimsToHandOver(db) });
   });
 
   app.get('/api/transfer/expense-claims/:number', (req, res) => {
-    requireServiceToken(req);
+    requireServiceToken(req, 'transfer');
     res.json(claimTransfer(db, req.params.number));
   });
 
   app.post('/api/transfer/expense-claims/:number/handed-over', (req, res) => {
-    requireServiceToken(req);
+    requireServiceToken(req, 'transfer');
     res.json(claimHandedOver(db, req.params.number, body(req)));
   });
 
   app.post('/api/transfer/expense-claims/:number/paid', async (req, res) => {
-    requireServiceToken(req);
+    requireServiceToken(req, 'transfer');
     const result = claimPaidByInvoicing(db, req.params.number, body(req));
     const claim = db.prepare('SELECT id FROM expense_claims WHERE number = ?').get(req.params.number) as { id: number };
     await tellEmployee(db, platform, claim.id, 'paid');
     res.json(result);
+  });
+
+  app.post('/api/transfer/expense-claims/:number/payment-returned', async (req, res) => {
+    requireServiceToken(req, 'transfer');
+    const result = claimPaymentReturned(db, req.params.number, body(req));
+    if (result.returned) {
+      const claim = db.prepare('SELECT id FROM expense_claims WHERE number = ?').get(req.params.number) as { id: number };
+      await tellEmployee(db, platform, claim.id, 'returned');
+    }
+    res.json(result);
+  });
+
+  // ── The last working day, from the directory (server/directory-peer.ts) ─
+  // A scope of its own: whoever hands expense claims over ends nobody's
+  // employment, and the directory reads no claims.
+  app.put('/api/directory/last-day', (req, res) => {
+    requireServiceToken(req, 'employment');
+    const { status, body: answer, event } = lastDayFromDirectory(db, body(req));
+    if (event) void platform.audit(event);
+    res.status(status).json(answer);
   });
 
   // ── Shell handoff ────────────────────────────────────────────────────
@@ -441,7 +481,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // destination is signed into the ticket rather than passed alongside it.
   if (handoff) {
     app.post('/api/session/handoff', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, path, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -452,7 +492,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     });
 
     app.post('/api/session/issue', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -490,6 +530,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth) });
   // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
@@ -567,7 +609,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.put('/api/projects/:id', (req, res) => {
-    updateProject(db, Number(req.params.id), validateProject(body(req)));
+    updateProject(db, Number(req.params.id), validateProject(body(req)), actorOf(res, auth));
     res.json(getProject(db, Number(req.params.id)));
   });
 
@@ -685,8 +727,21 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   // ── Employees ────────────────────────────────────────────────────────
+  /** Everyone's name and work days — a colleague's contract hours and last day are theirs and the office's. */
+  const shownEmployee = (res: Response) => {
+    const { actor, access } = viewerOf(res);
+    const own = employeeOf(db, actor);
+    return (e: Employee): Employee => (access === 'manage' || e.id === own ? e : { ...e, weekly_minutes: null, left_on: null });
+  };
+  /** Before any row of one person's hours is read (server/ownership.ts). */
+  const mayRead = (res: Response, employeeId: number): number => {
+    getEmployee(db, employeeId);
+    assertMaySee(db, actorOf(res, auth), accessOf(res), employeeId);
+    return employeeId;
+  };
+
   app.get('/api/employees', (_req, res) => {
-    res.json({ employees: listEmployees(db) });
+    res.json({ employees: listEmployees(db).map(shownEmployee(res)) });
   });
 
   app.post('/api/employees', (req, res) => {
@@ -695,17 +750,25 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.get('/api/employees/:id', (req, res) => {
-    res.json(getEmployee(db, Number(req.params.id)));
+    res.json(shownEmployee(res)(getEmployee(db, Number(req.params.id))));
   });
 
   app.put('/api/employees/:id', (req, res) => {
-    updateEmployee(db, Number(req.params.id), validateEmployee(body(req)));
+    updateEmployee(db, Number(req.params.id), validateEmployee(body(req)), actorOf(res, auth));
     res.json(getEmployee(db, Number(req.params.id)));
   });
 
   app.delete('/api/employees/:id', (req, res) => {
     deleteEmployee(db, Number(req.params.id));
     res.json({ ok: true });
+  });
+
+  app.post('/api/employees/:id/erase', (req, res) => {
+    const id = Number(req.params.id);
+    const actor = actorOf(res, auth);
+    eraseEmployee(db, id, { today: todayIso(), country: readLeaveSettings(db).country });
+    void platform.audit({ actor, action: 'employee.erased', resource: `employee:${id}` });
+    res.json(getEmployee(db, id));
   });
 
   // ── Absences (server/leave.ts) ───────────────────────────────────────
@@ -738,15 +801,19 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const endDate = input.end_date === undefined || input.end_date === '' ? startDate : reqDate(input.end_date, 'end_date', errors);
     if (input.half_day !== undefined && typeof input.half_day !== 'boolean') errors.push({ field: 'half_day', message: 'half_day is true or false' });
     const note = optText(input.note, 'note', errors, 300);
+    // Whatever is written there would be a diagnosis, and nobody needs one to plan a day.
+    if (type === 'sick' && note) errors.push({ field: 'note', message: 'Sick leave carries no note — the reason is nobody else’s business' });
     if (errors.length > 0) fail(errors);
     const request = createRequest(db, { employeeId, type, startDate, endDate, halfDay: input.half_day === true, note }, viewer);
-    void platform.audit({ actor: viewer.actor, action: `leave.${type === 'sick' ? 'recorded' : 'requested'}`, resource: `employee:${employeeId}`, metadata: { request: request.id } });
+    // One word for every kind: a name of its own for sick leave would write
+    // health data into the audit log, which has no end to its keeping.
+    void platform.audit({ actor: viewer.actor, action: 'leave.entered', resource: `employee:${employeeId}`, metadata: { request: request.id } });
     res.status(201).json(request);
   });
 
   app.get('/api/leave/requests/:id', (req, res) => {
     const id = Number(req.params.id);
-    res.json({ request: getRequest(db, id, viewerOf(res)), events: requestEvents(db, id) });
+    res.json({ request: getRequest(db, id, viewerOf(res)), events: requestEvents(db, id, viewerOf(res)) });
   });
 
   const decide = (decision: 'approved' | 'rejected') => (req: Request, res: Response) => {
@@ -769,15 +836,37 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json(request);
   });
 
+  // An absence that did not go as entered: a new last day, or none at all.
+  app.post('/api/leave/requests/:id/correct', (req, res) => {
+    const errors: FieldError[] = [];
+    const input = body(req);
+    const cancel = input.cancel === true;
+    const endDate = cancel ? null : reqDate(input.end_date, 'end_date', errors);
+    const note = optText(input.note, 'note', errors, 300);
+    if (errors.length > 0) fail(errors);
+    const viewer = viewerOf(res);
+    const request = correctRequest(db, Number(req.params.id), endDate, note, viewer);
+    void platform.audit({ actor: viewer.actor, action: 'leave.corrected', resource: `employee:${request.employee_id}`, metadata: { request: request.id } });
+    res.json(request);
+  });
+
+  // The word "certificate" stays out of the audit log, for the reason above.
+  app.post('/api/leave/requests/:id/certificate', (req, res) => {
+    const viewer = viewerOf(res);
+    const request = certifyRequest(db, Number(req.params.id), viewer);
+    void platform.audit({ actor: viewer.actor, action: 'leave.corrected', resource: `employee:${request.employee_id}`, metadata: { request: request.id } });
+    res.json(request);
+  });
+
   app.get('/api/leave/balance', (req, res) => {
     const viewer = viewerOf(res);
     const employeeId = optInt(req.query.employee_id) ?? employeeOf(db, viewer.actor);
     if (employeeId === null || employeeId === undefined) throw new DomainError(404, 'No employee record carries this login');
-    res.json(balance(db, employeeId, optInt(req.query.year) ?? Number(todayIso().slice(0, 4))));
+    res.json(balance(db, mayRead(res, employeeId), optInt(req.query.year) ?? Number(todayIso().slice(0, 4))));
   });
 
   app.get('/api/employees/:id/entitlements', (req, res) => {
-    res.json({ entitlements: listEntitlements(db, Number(req.params.id), optInt(req.query.year)) });
+    res.json({ entitlements: listEntitlements(db, mayRead(res, Number(req.params.id)), optInt(req.query.year)) });
   });
 
   app.post('/api/employees/:id/entitlements', (req, res) => {
@@ -795,6 +884,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const note = optText(input.note, 'note', errors, 300);
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
+    assertNotSelf(db, actor, Number(req.params.id), 'books their own leave days');
     const entry = addEntitlement(db, Number(req.params.id), { year, kind: kind as 'allowance', days, note }, actor);
     void platform.audit({ actor, action: 'leave.entitlement', resource: `employee:${req.params.id}`, metadata: { year, kind, days } });
     res.status(201).json(entry);
@@ -807,6 +897,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   app.get('/api/leave/holidays', (req, res) => {
     const year = optInt(req.query.year) ?? Number(todayIso().slice(0, 4));
+    if (!Number.isInteger(year) || year < 1900 || year > 9999) fail([{ field: 'year', message: 'year must be YYYY' }]);
     res.json({ year, holidays: [...holidaysOf(db, year)].map(([date, name]) => ({ date, name })).sort((a, b) => a.date.localeCompare(b.date)) });
   });
 
@@ -826,8 +917,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
   app.get('/api/employees/:id/schedules', (req, res) => {
-    getEmployee(db, Number(req.params.id));
-    res.json({ schedules: listSchedules(db, Number(req.params.id)) });
+    const id = mayRead(res, Number(req.params.id));
+    res.json({ schedules: listSchedules(db, id), corrections: scheduleCorrections(db, id) });
   });
 
   app.post('/api/employees/:id/schedules', (req, res) => {
@@ -848,16 +939,32 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const note = optText(input.note, 'note', errors, 300);
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
-    const schedule = addSchedule(db, Number(req.params.id), { validFrom, weeklyMinutes, workDays: [...raw].sort().join(''), note }, actor);
-    void platform.audit({ actor, action: 'worktime.schedule', resource: `employee:${req.params.id}`, metadata: { valid_from: validFrom, weekly_minutes: weeklyMinutes } });
+    assertNotSelf(db, actor, Number(req.params.id), 'sets their own contract hours');
+    const schedule = addSchedule(db, Number(req.params.id), { validFrom, weeklyMinutes, workDays: [...raw].sort().join(''), note, correct: input.correct === true }, actor);
+    void platform.audit({ actor, action: 'worktime.schedule', resource: `employee:${req.params.id}`, metadata: { valid_from: validFrom, weekly_minutes: weeklyMinutes, corrected: input.correct === true } });
     res.status(201).json(schedule);
+  });
+
+  // Entered from the wrong date: taken away again, the row itself stays.
+  app.post('/api/employees/:id/schedules/remove', (req, res) => {
+    const input = body(req);
+    const errors: FieldError[] = [];
+    const validFrom = reqDate(input.valid_from, 'valid_from', errors);
+    const note = optText(input.note, 'note', errors, 300);
+    if (errors.length > 0) fail(errors);
+    const actor = actorOf(res, auth);
+    const id = Number(req.params.id);
+    assertNotSelf(db, actor, id, 'sets their own contract hours');
+    removeSchedule(db, id, validFrom, note, actor);
+    void platform.audit({ actor, action: 'worktime.schedule_removed', resource: `employee:${id}`, metadata: { valid_from: validFrom } });
+    res.json({ schedules: listSchedules(db, id), corrections: scheduleCorrections(db, id) });
   });
 
   /** Whose account: the query's employee, or the signed-in person's own. */
   const accountHolder = (req: Request, res: Response): number => {
     const id = optInt(req.query.employee_id) ?? employeeOf(db, viewerOf(res).actor);
     if (id === null || id === undefined) throw new DomainError(404, 'No employee record carries this login');
-    return id;
+    return mayRead(res, id);
   };
 
   app.get('/api/flex/account', (req, res) => {
@@ -873,11 +980,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.get('/api/flex/overview', (_req, res) => {
-    res.json({ as_of: todayIso(), rows: flexOverview(db, todayIso(), viewerOf(res)) });
+    res.json({ as_of: todayIso(), rows: flexOverview(db, todayIso()) });
   });
 
   app.get('/api/employees/:id/flex-entries', (req, res) => {
-    res.json({ entries: listFlexEntries(db, Number(req.params.id)) });
+    res.json({ entries: listFlexEntries(db, mayRead(res, Number(req.params.id))) });
   });
 
   app.post('/api/employees/:id/flex-entries', (req, res) => {
@@ -895,7 +1002,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (kind === 'adjustment' && !note) errors.push({ field: 'note', message: 'A correction says why' });
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
-    const entry = addFlexEntry(db, Number(req.params.id), { kind, minutes, effectiveDate, note }, actor, viewerOf(res));
+    assertNotSelf(db, actor, Number(req.params.id), 'books their own flexitime');
+    const entry = addFlexEntry(db, Number(req.params.id), { kind, minutes, effectiveDate, note }, actor);
     void platform.audit({ actor, action: `worktime.${kind}`, resource: `employee:${req.params.id}`, metadata: { minutes: entry.minutes, effective_date: effectiveDate } });
     res.status(201).json(entry);
   });
@@ -914,18 +1022,33 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const employeeId = reqId(req.query.employee_id, 'employee_id', errors);
     const date = reqDate(req.query.date ?? todayIso(), 'date', errors);
     if (errors.length > 0) fail(errors);
-    res.json(daySheet(db, employeeId, date));
+    res.json(daySheet(db, mayRead(res, employeeId), date));
   });
 
   app.post('/api/entries', (req, res) => {
     const input = validateEntry(body(req));
     assertMayRecordFor(db, actorOf(res, auth), accessOf(res), input.employeeId);
-    const id = createEntry(db, input);
+    const booked = input.clientId ? entryOfClient(db, input.employeeId, input.clientId) : null;
+    if (booked !== null) {
+      res.json(getEntry(db, booked));
+      return;
+    }
+    const id = createEntry(db, input, actorOf(res, auth));
     res.status(201).json(getEntry(db, id));
   });
 
   app.get('/api/entries/:id', (req, res) => {
-    res.json(getEntry(db, Number(req.params.id)));
+    const entry = getEntry(db, Number(req.params.id));
+    mayRead(res, entry.employee_id);
+    res.json(entry);
+  });
+
+  app.get('/api/entries/:id/changes', (req, res) => {
+    const changes = entryChanges(db, Number(req.params.id));
+    if (changes.length === 0) throw new DomainError(404, 'No changes are recorded for this entry');
+    // Moved from one person to another, it is a manager's to read: each would see the other's hours.
+    for (const person of new Set(changes.map((c) => c.employee_id))) mayRead(res, person);
+    res.json({ changes });
   });
 
   app.put('/api/entries/:id', (req, res) => {
@@ -933,13 +1056,13 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     // Both the person the entry is for now and the one it would move to.
     assertMayRecordFor(db, actorOf(res, auth), accessOf(res), getEntry(db, Number(req.params.id)).employee_id);
     assertMayRecordFor(db, actorOf(res, auth), accessOf(res), input.employeeId);
-    updateEntry(db, Number(req.params.id), input);
+    updateEntry(db, Number(req.params.id), input, actorOf(res, auth));
     res.json(getEntry(db, Number(req.params.id)));
   });
 
   app.delete('/api/entries/:id', (req, res) => {
     assertMayRecordFor(db, actorOf(res, auth), accessOf(res), getEntry(db, Number(req.params.id)).employee_id);
-    deleteEntry(db, Number(req.params.id));
+    deleteEntry(db, Number(req.params.id), actorOf(res, auth));
     res.json({ ok: true });
   });
 
@@ -952,6 +1075,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       const id = reqId(raw, 'employee_id', errors);
       if (errors.length > 0) fail(errors);
       if (write) assertMayRecordFor(db, actorOf(res, auth), accessOf(res), id);
+      else mayRead(res, id);
       return id;
     }
     const own = employeeOf(db, actorOf(res, auth));
@@ -1038,7 +1162,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const errors: FieldError[] = [];
     const employeeId = reqId(req.query.employee_id, 'employee_id', errors);
     if (errors.length > 0) fail(errors);
-    res.json({ timesheets: listTimesheets(db, employeeId) });
+    res.json({ timesheets: listTimesheets(db, mayRead(res, employeeId)) });
   });
 
   app.get('/api/timesheets/:employeeId/:weekStart', (req, res) => {
@@ -1047,7 +1171,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const weekStart = reqDate(req.params.weekStart, 'week_start', errors);
     if (errors.length > 0) fail(errors);
     // Normalise to the Monday so a mid-week date still resolves the week.
-    res.json(timesheetDetail(db, employeeId, weekStartOf(weekStart)));
+    res.json(timesheetDetail(db, mayRead(res, employeeId), weekStartOf(weekStart)));
   });
 
   function transitionHandler(
@@ -1068,7 +1192,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       if (errors.length > 0) fail(errors);
       // As with leave and expense claims: a manager's own week is decided by
       // somebody else, or the approval vouches for nothing.
-      if (employeeOf(db, actorOf(res, auth)) === employeeId) throw new DomainError(403, 'Nobody decides their own timesheet');
+      assertNotSelf(db, actorOf(res, auth), employeeId, 'decides their own timesheet');
       res.json(fn(db, employeeId, weekStartOf(weekStart), actorOf(res, auth), note));
     };
   }
@@ -1082,6 +1206,15 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const submitted = submitTimesheet(db, employeeId, weekStartOf(weekStart), actorOf(res, auth));
     void platform.audit({ actor: actorOf(res, auth), action: 'timesheet.submitted', resource: `employee:${employeeId}`, metadata: { week_start: weekStartOf(weekStart) } });
     res.json(submitted);
+  });
+  app.post('/api/timesheets/withdraw', (req, res) => {
+    const errors: FieldError[] = [];
+    const employeeId = reqId(body(req).employee_id, 'employee_id', errors);
+    const weekStart = reqDate(body(req).week_start, 'week_start', errors);
+    if (errors.length > 0) fail(errors);
+    const actor = actorOf(res, auth);
+    assertMayRecordFor(db, actor, accessOf(res), employeeId);
+    res.json(withdrawTimesheet(db, employeeId, weekStartOf(weekStart), actor));
   });
   app.post('/api/timesheets/approve', transitionHandler(approveTimesheet, true));
   app.post('/api/timesheets/reject', transitionHandler(rejectTimesheet, true));
@@ -1161,7 +1294,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.get('/api/expenses/rates/in-force', (req, res) => {
-    const date = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date) ? req.query.date : localDateOf(Date.now(), readTimerSettings(db).timezone);
+    const date = isCalendarDay(req.query.date) ? req.query.date : localDateOf(Date.now(), readTimerSettings(db).timezone);
     res.json(ratesInForce(db, date));
   });
 
@@ -1354,7 +1487,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const status = req.query.status === 'paid' ? 'paid' : 'approved';
     const date = (v: unknown, field: string): string | undefined => {
       if (v === undefined || v === '') return undefined;
-      if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new DomainError(422, 'Validation failed', [{ field, message: `${field} must be a date in YYYY-MM-DD format` }]);
+      if (!isCalendarDay(v)) throw new DomainError(422, 'Validation failed', [{ field, message: `${field} must be a date in YYYY-MM-DD format` }]);
       return v;
     };
     const from = date(req.query.from, 'from');
@@ -1392,6 +1525,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

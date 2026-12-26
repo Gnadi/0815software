@@ -14,19 +14,36 @@
  * it to `draft` and records an append-only event, so a rejected week is
  * simply an editable draft again with a rejection in its history.
  */
+import type { ProjectRate } from './rates.js';
+
 export const TIMESHEET_STATUSES = ['draft', 'submitted', 'approved'] as const;
 export type TimesheetStatus = (typeof TIMESHEET_STATUSES)[number];
 
 /** Append-only status-event actions written on every transition. */
-export const TIMESHEET_ACTIONS = ['submit', 'approve', 'reject'] as const;
+export const TIMESHEET_ACTIONS = ['submit', 'withdraw', 'approve', 'reject'] as const;
 export type TimesheetAction = (typeof TIMESHEET_ACTIONS)[number];
+
+/** One change to a time entry: the row before and after it, and who made it. */
+export interface TimeEntryChange {
+  id: number;
+  entry_id: number;
+  employee_id: number;
+  action: 'create' | 'update' | 'delete';
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  actor: string;
+  created_at: string;
+}
 
 export interface Project {
   id: number;
   name: string;
   client: string | null;
   billable_default: boolean;
+  /** Derived: the rate in force today. */
   rate_cents: number;
+  /** Every rate it ever had, oldest first (shared/rates.ts). */
+  rates: ProjectRate[];
   active: boolean;
   created_at: string;
   /** Derived: number of time entries booked against this project. */
@@ -63,8 +80,10 @@ export interface Employee {
   email: string | null;
   /** Derived from today's work schedule: ISO weekdays worked, e.g. "12345" (Mon–Fri). */
   work_days: string;
-  /** Derived from today's work schedule: the weekly target, null without a flexitime account. */
+  /** Derived from today's work schedule: the weekly target, null without a flexitime account — and for a colleague, whose contract it is. */
   weekly_minutes: number | null;
+  /** The last day of employment, null while none is known — and for a colleague, whose business it is. */
+  left_on: string | null;
   created_at: string;
   /** Derived: number of time entries booked by this employee. */
   entry_count: number;
@@ -83,7 +102,7 @@ export interface TimeEntry {
   minutes: number;
   billable: boolean;
   note: string | null;
-  /** Derived: round(minutes × rate_cents ÷ 60) when billable, else 0. */
+  /** Derived: round(minutes × rate_cents ÷ 60) when billable, else 0 — at the rate in force on entry_date. */
   billable_cents: number;
   rate_cents: number;
   /** Derived: Monday of the entry's week. */
@@ -179,7 +198,7 @@ export interface ExportProfileInfo {
 
 export const LEAVE_TYPES = ['vacation', 'sick', 'special', 'unpaid', 'comp_time'] as const;
 export type LeaveType = (typeof LEAVE_TYPES)[number];
-/** What a viewer without the right to see the reason gets instead of the type. */
+/** What a viewer without the right to see the reason gets instead of the type, whichever it is. */
 export type ShownLeaveType = LeaveType | 'absent';
 
 export const LEAVE_STATUSES = ['requested', 'approved', 'rejected', 'withdrawn'] as const;
@@ -189,17 +208,17 @@ export interface LeaveRequest {
   id: number;
   employee_id: number;
   employee_name: string;
-  /** `absent` when the viewer may not see that it is sick leave. */
+  /** `absent` when the viewer is neither the person nor the office; then what follows about how it came about is null too. */
   type: ShownLeaveType;
   start_date: string;
   end_date: string;
   half_day: boolean;
-  /** Working days it costs — derived from the dates, work days and holidays. */
+  /** Working days it costs — derived from the dates, work days and holidays; for vacation, less the days of proven sickness. */
   days: number;
   note: string | null;
   status: LeaveStatus;
-  created_by: string;
-  created_at: string;
+  created_by: string | null;
+  created_at: string | null;
   decided_by: string | null;
   decided_at: string | null;
   decision_note: string | null;
@@ -207,6 +226,12 @@ export interface LeaveRequest {
   can_decide: boolean;
   /** May the viewer withdraw it (their own or `manage`, and not yet begun)? */
   can_withdraw: boolean;
+  /** May the viewer shorten or cancel it after approval (`manage`, never their own)? */
+  can_correct: boolean;
+  /** Sick leave during vacation: null where that does not apply or the viewer may not know. */
+  certificate: 'missing' | 'seen' | null;
+  /** May the viewer confirm that a medical certificate was presented (`manage`, never their own)? */
+  can_certify: boolean;
 }
 
 export interface LeaveEntitlement {
@@ -272,6 +297,11 @@ export interface WorkSchedule {
   note: string | null;
   actor: string;
   created_at: string;
+}
+
+/** A schedule row that no longer counts, or one that took another away. */
+export interface ScheduleCorrection extends WorkSchedule {
+  removed: number;
 }
 
 export const FLEX_KINDS = ['opening', 'adjustment', 'payout'] as const;

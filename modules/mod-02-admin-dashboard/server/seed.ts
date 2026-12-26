@@ -59,12 +59,14 @@ export function seed(db: Database.Database): void {
       continue;
     }
     const columns = resource.fields.map((f) => f.name);
+    // Written in euros above, kept in cents.
+    const money = new Set(resource.fields.filter((f) => f.type === 'money').map((f) => f.name));
     const insert = db.prepare(
       `INSERT INTO "${resource.name}" (${columns.map((c) => `"${c}"`).join(',')})
        VALUES (${columns.map(() => '?').join(',')})`,
     );
     const insertAll = db.transaction((items: Record<string, string | number>[]) => {
-      for (const item of items) insert.run(...columns.map((c) => item[c] ?? null));
+      for (const item of items) insert.run(...columns.map((c) => (money.has(c) ? Math.round(Number(item[c]) * 100) : (item[c] ?? null))));
     });
     insertAll(rows);
     console.log(`[seed] ${resource.name}: inserted ${rows.length} rows`);

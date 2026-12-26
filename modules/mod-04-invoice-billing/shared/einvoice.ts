@@ -33,7 +33,7 @@
 
 import { ADDRESS_HINT } from './address.js';
 import { hasVatPrefix, isCountryCode } from './countries.js';
-import { computeTotals, lineNetCents, type LineRounding } from './money.js';
+import { computeTotals, lineNetCents, withVatRounding, type LineRounding, type VatRounding } from './money.js';
 import { EAS_CODES, ICD_CODES } from './schemes.js';
 import { ibanProblem, isValidBic, normalizeBic, normalizeIban, PLACEHOLDER_BIC, PLACEHOLDER_IBAN } from './sepa.js';
 import { DEFAULT_UNIT, isUnitCode, UNIT_CODES } from './units.js';
@@ -158,6 +158,11 @@ export interface EInvoiceModel {
   lines: EInvoiceLine[];
   /** How the line amounts are rounded — the invoice's own rule (shared/money.ts). */
   line_rounding: LineRounding;
+  /**
+   * Cents of VAT per rate a credit note states beyond its own rounding
+   * (server/credit-notes.ts). BR-CO-17 and BR-S-09 allow less than 1 € apart.
+   */
+  vat_rounding?: VatRounding[];
 }
 
 export interface EInvoiceProblem {
@@ -201,7 +206,7 @@ export function categoryOf(rate: number, exemption: EInvoiceModel['exemption']):
 // ── Validation ─────────────────────────────────────────────────────────
 
 const VAT_ID_RE = /^[A-Z]{2}[A-Z0-9+*]{2,13}$/;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@.]+\.[^\s@]+$/;
 
 /** At least three digits (BR-DE-27): "n/a" or "-" is a contact no one can call. */
 export function isPhoneNumber(value: string | null | undefined): boolean {
@@ -644,7 +649,7 @@ function taxRegistration(xml: Xml, scheme: 'VA' | 'FC', id: string | null): void
 export function renderCii(model: EInvoiceModel, profile: EInvoiceProfile): string {
   const xml = new Xml();
   const { seller, buyer, exemption } = model;
-  const totals = computeTotals(model.lines, model.line_rounding);
+  const totals = withVatRounding(computeTotals(model.lines, model.line_rounding), model.vat_rounding ?? []);
   // "Not subject to VAT" forbids the seller's VAT id and any rate (BR-O-02, BR-O-05).
   const notSubject = exemption?.category === 'O' && totals.by_rate.every((r) => r.rate === 0);
 

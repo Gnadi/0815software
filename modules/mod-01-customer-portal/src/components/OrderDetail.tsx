@@ -30,7 +30,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
         <button className="backlink mono" onClick={onBack}>
           ← ALL ORDERS
         </button>
-        <div className="page__error mono">{error}</div>
+        <div className="page__error mono" role="alert">{error}</div>
       </section>
     );
   }

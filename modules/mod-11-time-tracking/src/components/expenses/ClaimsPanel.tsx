@@ -4,6 +4,7 @@ import { api, ApiError, expensesCsvUrl, receiptFileUrl } from '../../api';
 import { fmtEur } from '../../format';
 import { CATEGORY_LABEL, ClaimBadge, fmtKm, fmtLocal } from './common';
 import { Pager, usePagedList, type PageRequest } from '../../paging';
+import { fmtDate, fmtDateTime } from '../../when';
 
 /**
  * Claims: one's own, and — for `manage` — the office's desk: what is to be
@@ -13,6 +14,8 @@ import { Pager, usePagedList, type PageRequest } from '../../paging';
 
 interface Props {
   scope: 'mine' | 'office';
+  /** From a link: the claim to open. */
+  openId?: number;
   onAuthLost: () => void;
 }
 
@@ -23,9 +26,10 @@ const EVENT_LABEL: Record<string, string> = {
   withdrawn: 'Withdrawn',
   handed_over: 'Handed to invoicing',
   paid: 'Paid',
+  payment_returned: 'Payment sent back by the bank',
 };
 
-export function ClaimsPanel({ scope, onAuthLost }: Props) {
+export function ClaimsPanel({ scope, openId, onAuthLost }: Props) {
   const [toDecide, setToDecide] = useState<ExpenseClaim[]>([]);
   const [status, setStatus] = useState(scope === 'office' ? 'approved' : '');
   const [open, setOpen] = useState<ClaimDetail | null>(null);
@@ -71,6 +75,10 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
     void loadToDecide();
   }, [loadToDecide]);
 
+  useEffect(() => {
+    if (openId !== undefined) void api.claim(openId).then(setOpen, handle);
+  }, [openId, handle]);
+
   const load = useCallback(async () => {
     await Promise.all([loadToDecide(), page.reload()]);
   }, [loadToDecide, page.reload]);
@@ -96,7 +104,7 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
         </div>
         <div className="mono item__meta">
           {scope === 'office' ? `${c.employee_name} · ` : ''}
-          {c.submitted_at.slice(0, 10)} · {c.counts.trips + c.counts.mileage + c.counts.receipts} ITEM(S)
+          {fmtDate(c.submitted_at)} · {c.counts.trips + c.counts.mileage + c.counts.receipts} ITEM(S)
           {c.handed_over_ref ? ` · ${c.handed_over_ref}` : ''}
         </div>
       </div>
@@ -107,7 +115,7 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
 
   return (
     <div className="claims">
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <div className="claims__list">
         {scope === 'office' && (
           <>
@@ -115,7 +123,7 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
             {toDecide.length === 0 && <div className="table__empty mono">Nothing waits for a decision.</div>}
             {toDecide.map(row)}
             <div className="toolbar">
-              <select className="field__input field__input--narrow" value={status} onChange={(e) => setStatus(e.target.value)}>
+              <select aria-label="Status" className="field__input field__input--narrow" value={status} onChange={(e) => setStatus(e.target.value)}>
                 <option value="approved">Approved</option>
                 <option value="paid">Paid</option>
                 <option value="submitted">Submitted</option>
@@ -232,7 +240,7 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
                     {EVENT_LABEL[e.type] ?? e.type} · {e.actor}
                   </div>
                   <div className="mono item__meta">
-                    {e.at.replace('T', ' ').slice(0, 16)}
+                    {fmtDateTime(e.at)}
                     {e.note ? ` · ${e.note}` : ''}
                   </div>
                 </div>

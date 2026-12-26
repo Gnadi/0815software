@@ -14,12 +14,14 @@ import {
 } from './auth.js';
 import { DomainError, fail, optionalInt, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
 import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
 import { providerEntry, publicRegistry, REGISTRY } from './provider-registry.js';
 import { connectionEvent, createConnection, credentialsOf, mapConnection, type ConnectionRow } from './connections.js';
 import { encrypt } from './crypto.js';
+import { exportSubject } from './export.js';
 import { claimDelivery, MAX_WEBHOOK_PAYLOAD_BYTES, storeWebhookEvent, verifyDelivery, webhookSecretFor } from './webhooks.js';
 import { guardedFetch, proxyGraphql, proxyRest, upstreamFetch, type FetchLike } from './proxy.js';
 import { OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
@@ -99,6 +101,9 @@ function rawBodyOf(req: Request): string {
   return (req as Request & { rawBody?: string }).rawBody ?? '';
 }
 
+/** What a REST call through a connection may be. */
+const PROXY_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
+
 export function createApp(opts: AppOptions): express.Express {
   const { db, auth, encryptionKey, webhookSecret, now = Date.now } = opts;
   // Every outbound call goes through the egress guard, injected or not: a
@@ -149,6 +154,12 @@ export function createApp(opts: AppOptions): express.Express {
   const loadConnection = (id: number | null): ConnectionRow => {
     const row = id ? (db.prepare('SELECT * FROM connections WHERE id = ?').get(id) as ConnectionRow | undefined) : undefined;
     if (!row) fail(404, 'Connection not found');
+    return row;
+  };
+  /** For everything that reaches the other system: a revoked connection opens nothing any more. */
+  const liveConnection = (id: number | null): ConnectionRow => {
+    const row = loadConnection(id);
+    if (row.status !== 'connected') fail(409, `Connection is ${row.status}`);
     return row;
   };
 
@@ -294,6 +305,7 @@ export function createApp(opts: AppOptions): express.Express {
     if (req.method === 'POST' && /^\/connections\/\d+\/mail\/(probe|fetch|ack)$/.test(req.path)) return 'mail';
     if (req.method === 'GET' && req.path === '/connections' && req.query.provider === 'imap') return 'mail';
     if (req.method === 'POST' && req.path === '/tick') return 'tick';
+    if (req.method === 'GET' && req.path === '/export') return 'export';
     // The module that runs agents (MOD-18) — it decides who may request and
     // who may approve, and names the person on every write.
     if (req.path.startsWith('/gateway/')) return 'connectors';
@@ -308,6 +320,17 @@ export function createApp(opts: AppOptions): express.Express {
       return;
     }
     adminGate(req, res, next);
+  });
+
+  /**
+   * Subject access / portability: everything this service holds about one
+   * person (server/export.ts). A caller granted `export` — the operator's own
+   * token (deploy/export-subject.mjs), or the admin.
+   */
+  app.get('/api/export', (req, res) => {
+    const subject = typeof req.query.subject === 'string' ? req.query.subject.trim() : '';
+    if (!subject) fail(422, 'subject query parameter is required');
+    res.json(exportSubject(db, subject, nowIso(now())));
   });
 
   app.get('/api/providers', (_req, res) => {
@@ -349,14 +372,15 @@ export function createApp(opts: AppOptions): express.Express {
 
   app.delete('/api/connections/:id', (req, res) => {
     const row = loadConnection(idParam(req));
-    db.prepare(`UPDATE connections SET status = 'disconnected', updated_at = ? WHERE id = ?`).run(nowIso(now()), row.id);
+    // The credentials go with it: what is no longer to be used need not be kept.
+    db.prepare(`UPDATE connections SET status = 'disconnected', credentials_encrypted = '', updated_at = ? WHERE id = ?`).run(nowIso(now()), row.id);
     connectionEvent(db, row.id, 'revoked', {}, now());
     res.json({ ok: true });
   });
 
   app.post('/api/connections/:id/refresh', (req, res, next) => {
     void (async () => {
-      const row = loadConnection(idParam(req));
+      const row = liveConnection(idParam(req));
       const creds = credentialsOf(encryptionKey, row);
       const tokens = await refreshToken(creds, oauth[row.provider], fetchImpl, now());
       if (tokens) {
@@ -365,7 +389,7 @@ export function createApp(opts: AppOptions): express.Express {
           encryptionKey,
           JSON.stringify({ access_token: tokens.access_token, refresh_token: tokens.refresh_token }),
         );
-        db.prepare('UPDATE connections SET credentials_encrypted = ?, expires_at = ?, updated_at = ? WHERE id = ?').run(
+        db.prepare('UPDATE connections SET credentials_encrypted = ?, expires_at = ?, updated_at = ? WHERE id = ? AND status = \'connected\'').run(
           blob,
           tokens.expires_at ?? null,
           nowIso(now()),
@@ -424,16 +448,24 @@ export function createApp(opts: AppOptions): express.Express {
   };
 
   app.post('/api/connections/:id/proxy', async (req, res) => {
-    const row = loadConnection(idParam(req));
+    const row = liveConnection(idParam(req));
     const entry = httpEntry(row);
     const b = body(req);
+    // Both go to `fetch` as they are: a method it does not know, or a query
+    // that is no list of names and values, threw there and answered 500.
+    const method = b.method === undefined ? 'GET' : typeof b.method === 'string' ? b.method.toUpperCase() : '';
+    if (!PROXY_METHODS.has(method)) fail(422, 'Validation failed', [{ field: 'method', message: `must be one of ${[...PROXY_METHODS].join(', ')}` }]);
+    const query = b.query ?? {};
+    if (typeof query !== 'object' || Array.isArray(query) || !Object.values(query).every((v) => ['string', 'number', 'boolean'].includes(typeof v))) {
+      fail(422, 'Validation failed', [{ field: 'query', message: 'must be an object of names and values' }]);
+    }
     const result = await proxyRest(
       entry,
       credentialsOf(encryptionKey, row),
       {
-        method: typeof b.method === 'string' ? b.method : 'GET',
+        method,
         path: typeof b.path === 'string' ? b.path : '/',
-        query: (b.query ?? undefined) as Record<string, string> | undefined,
+        query: query as Record<string, string>,
         body: b.body,
       },
       fetchImpl,
@@ -442,7 +474,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   app.post('/api/connections/:id/graphql', async (req, res) => {
-    const row = loadConnection(idParam(req));
+    const row = liveConnection(idParam(req));
     const entry = httpEntry(row);
     const b = body(req);
     const query = reqText(b, 'query', 20000);
@@ -470,6 +502,15 @@ export function createApp(opts: AppOptions): express.Express {
       throw mapped;
     }
   };
+
+  // While the mail server answers, step by step, this request's own socket is
+  // idle — and REQUEST_TIMEOUT_MS (hardening.ts, 30 s) would close it with the
+  // mail still coming. As long as MOD-12 waits (its MAIL_READ_TIMEOUT_MS).
+  app.use('/api/connections/:id/mail', (req, _res, next) => {
+    const limit = opts.hardening?.requestTimeoutMs ?? 0;
+    if (limit > 0) req.socket.setTimeout?.(Math.max(limit, 10 * 60_000));
+    next();
+  });
 
   app.post('/api/connections/:id/mail/probe', async (req, res) => {
     res.json(await withMailbox(req, 'probe', (target) => probe(target, mail)));
@@ -513,7 +554,7 @@ export function createApp(opts: AppOptions): express.Express {
 
   // ── Sync jobs ──────────────────────────────────────────────────────
   app.post('/api/connections/:id/sync', (req, res) => {
-    const row = loadConnection(idParam(req));
+    const row = liveConnection(idParam(req));
     const kind = reqText(body(req), 'kind', 120);
     res.status(201).json({ sync_job: mapSyncJob(createSyncJob(db, row.id, kind, now())) });
   });
@@ -612,6 +653,8 @@ export function createApp(opts: AppOptions): express.Express {
       run_id: typeof b.run_id === 'string' ? b.run_id.slice(0, 100) : null,
       company_data: b.company_data === true,
       approved_by: typeof b.approved_by === 'string' ? b.approved_by.trim().slice(0, 320) : null,
+      idempotency_key: typeof b.idempotency_key === 'string' && b.idempotency_key !== '' ? b.idempotency_key.slice(0, 200) : null,
+      repeat: b.repeat === true,
       agent: typeof b.agent === 'string' ? b.agent : null,
     });
     res.json(out);
@@ -674,6 +717,11 @@ export function createApp(opts: AppOptions): express.Express {
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

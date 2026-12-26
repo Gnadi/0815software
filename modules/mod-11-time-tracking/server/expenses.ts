@@ -43,7 +43,7 @@ import type { ExpenseClaimTransfer, ExpenseTransferLine } from '../shared/expens
 import { EXPENSE_TRANSFER_VERSION } from '../shared/expense-transfer.js';
 import { escapeCell } from './csv.js';
 import { mayActFor, mayDecide, type Viewer } from './leave.js';
-import { employeeOf } from './ownership.js';
+import { employeeOf, isSelf } from './ownership.js';
 import { readTimerSettings, validTimezone } from './timer.js';
 import { DomainError, nowIso } from './tracking.js';
 
@@ -97,7 +97,7 @@ export function expenseSettingsStamp(db: Database.Database): { updated_at: strin
   return { updated_at: row?.updated_at ?? null, updated_by: row?.updated_by ?? null };
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@.]+\.[^\s@]+$/;
 
 export function validateExpenseSettings(input: Record<string, unknown>): ExpenseSettings {
   const d = DEFAULT_EXPENSE_SETTINGS;
@@ -196,13 +196,13 @@ export function livePricing(db: Database.Database): Pricing {
 }
 
 /** The rate in force on `date`: the latest valid_from on or before it, the newest row among equals. */
-export function rateOn(db: Database.Database, kind: RateKind, country: string | null, date: string, known: number | null): number | null {
+export function rateOn(db: Database.Database, kind: RateKind, country: string | null, date: string): number | null {
   const row = db
     .prepare(
-      `SELECT amount_cents FROM expense_rates WHERE kind = ? AND country IS ? AND valid_from <= ? AND (? IS NULL OR id <= ?)
+      `SELECT amount_cents FROM expense_rates WHERE kind = ? AND country IS ? AND valid_from <= ?
        ORDER BY valid_from DESC, id DESC LIMIT 1`,
     )
-    .get(kind, country, date, known, known) as { amount_cents: number } | undefined;
+    .get(kind, country, date) as { amount_cents: number } | undefined;
   return row?.amount_cents ?? null;
 }
 
@@ -245,15 +245,15 @@ export function ratesInForce(db: Database.Database, date: string): {
   domestic: { kind: RateKind; label: string; amount_cents: number | null }[];
   countries: { country: string; day_cents: number | null; night_cents: number | null }[];
 } {
-  const domestic = RATE_KINDS.filter((k) => !COUNTRY_RATE_KINDS.includes(k)).map((kind) => ({ kind, label: RATE_LABELS[kind], amount_cents: rateOn(db, kind, null, date, null) }));
+  const domestic = RATE_KINDS.filter((k) => !COUNTRY_RATE_KINDS.includes(k)).map((kind) => ({ kind, label: RATE_LABELS[kind], amount_cents: rateOn(db, kind, null, date) }));
   const names = (db.prepare('SELECT DISTINCT country FROM expense_rates WHERE country IS NOT NULL ORDER BY country').all() as { country: string }[]).map((r) => r.country);
   return {
     date,
     domestic,
     countries: names.map((country) => ({
       country,
-      day_cents: rateOn(db, 'per_diem_abroad', country, date, null),
-      night_cents: rateOn(db, 'night_abroad', country, date, null),
+      day_cents: rateOn(db, 'per_diem_abroad', country, date),
+      night_cents: rateOn(db, 'night_abroad', country, date),
     })),
   };
 }
@@ -466,7 +466,8 @@ function text(input: Record<string, unknown>, field: string, errors: FieldError[
   return v;
 }
 
-function clientId(input: Record<string, unknown>, errors: FieldError[]): string | null {
+/** The name the app gave a row before sending it, or null for none. */
+export function clientId(input: Record<string, unknown>, errors: FieldError[]): string | null {
   const raw = input.client_id;
   if (raw === undefined || raw === null || raw === '') return null;
   if (typeof raw !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(raw)) {
@@ -615,7 +616,18 @@ interface TripFields {
   note: string | null;
 }
 
-function validateTrip(db: Database.Database, input: Record<string, unknown>, pricing: Pricing): TripFields {
+/** Two trips at once is one trip entered twice — and paid twice. Ending and leaving again at the same minute is fine. */
+function assertNoOverlap(db: Database.Database, employeeId: number, f: TripFields, except: number | null): void {
+  const other = db
+    .prepare('SELECT destination, start_local, end_local FROM expense_trips WHERE employee_id = ? AND id IS NOT ? AND start_local < ? AND end_local > ? ORDER BY start_local LIMIT 1')
+    .get(employeeId, except, f.end_local, f.start_local) as { destination: string; start_local: string; end_local: string } | undefined;
+  if (other) {
+    const at = (t: string) => t.replace('T', ' ');
+    throw new DomainError(409, `A trip to ${other.destination} from ${at(other.start_local)} to ${at(other.end_local)} is already recorded for that time`);
+  }
+}
+
+function validateTrip(db: Database.Database, input: Record<string, unknown>, pricing: Pricing, today: string): TripFields {
   const errors: FieldError[] = [];
   const purpose = text(input, 'purpose', errors, 200, true);
   const destination = text(input, 'destination', errors, 160, true);
@@ -632,6 +644,8 @@ function validateTrip(db: Database.Database, input: Record<string, unknown>, pri
   if (validLocal(start) && validLocal(end)) {
     if (end <= start) errors.push({ field: 'end_local', message: 'The trip ends before it starts' });
     else if (nightsSpanned(start, end) > MAX_TRIP_DAYS) errors.push({ field: 'end_local', message: `A trip runs for at most ${MAX_TRIP_DAYS} days` });
+    // Like a receipt or a drive: claimed once it has happened, as it happened.
+    else if (end.slice(0, 10) > today) errors.push({ field: 'end_local', message: 'The trip has not ended yet' });
     if (country === null && (borderOut !== null || borderIn !== null)) errors.push({ field: 'border_out', message: 'Border crossings belong to a trip abroad' });
     if ((borderOut === null) !== (borderIn === null)) errors.push({ field: borderOut === null ? 'border_out' : 'border_in', message: 'Give both border crossings, or neither' });
     if (validLocal(borderOut) && validLocal(borderIn)) {
@@ -749,7 +763,7 @@ export function getTrip(db: Database.Database, id: number, viewer: Viewer): Expe
   return toTrip(db, row);
 }
 
-export function createTrip(db: Database.Database, input: Record<string, unknown>, viewer: Viewer): { trip: ExpenseTrip; created: boolean } {
+export function createTrip(db: Database.Database, input: Record<string, unknown>, viewer: Viewer, now = Date.now()): { trip: ExpenseTrip; created: boolean } {
   return db.transaction(() => {
     const employeeId = subjectOf(db, viewer, input.employee_id);
     employeeRow(db, employeeId);
@@ -761,7 +775,8 @@ export function createTrip(db: Database.Database, input: Record<string, unknown>
       const existing = db.prepare('SELECT * FROM expense_trips WHERE employee_id = ? AND client_id = ?').get(employeeId, cid) as TripStored | undefined;
       if (existing) return { trip: toTrip(db, existing), created: false };
     }
-    const f = validateTrip(db, input, livePricing(db));
+    const f = validateTrip(db, input, livePricing(db), localToday(db, now));
+    assertNoOverlap(db, employeeId, f, null);
     const at = nowIso();
     const info = db
       .prepare(
@@ -773,13 +788,14 @@ export function createTrip(db: Database.Database, input: Record<string, unknown>
   })();
 }
 
-export function updateTrip(db: Database.Database, id: number, input: Record<string, unknown>, viewer: Viewer): ExpenseTrip {
+export function updateTrip(db: Database.Database, id: number, input: Record<string, unknown>, viewer: Viewer, now = Date.now()): ExpenseTrip {
   return db.transaction(() => {
     const row = tripRow(db, id);
     assertMaySee(db, viewer, row.employee_id, 'Trip');
     assertMayActFor(db, viewer, row.employee_id);
     assertUnlocked(db, 'trip', id);
-    const f = validateTrip(db, { ...row, meals: JSON.parse(row.meals), ...input }, livePricing(db));
+    const f = validateTrip(db, { ...row, meals: JSON.parse(row.meals), ...input }, livePricing(db), localToday(db, now));
+    assertNoOverlap(db, row.employee_id, f, id);
     db.prepare(
       `UPDATE expense_trips SET purpose = ?, destination = ?, country = ?, start_local = ?, end_local = ?, border_out = ?, border_in = ?, meals = ?, nights_flat = ?, project_id = ?, note = ?, updated_at = ? WHERE id = ?`,
     ).run(f.purpose, f.destination, f.country, f.start_local, f.end_local, f.border_out, f.border_in, JSON.stringify(f.meals), f.nights_flat, f.project_id, f.note, nowIso(), id);
@@ -1521,7 +1537,7 @@ export function decideClaim(db: Database.Database, id: number, decision: 'approv
   return db.transaction(() => {
     const row = claimRow(db, id);
     assertMaySee(db, viewer, row.employee_id, 'Claim');
-    if (employeeOf(db, viewer.actor) === row.employee_id) throw new DomainError(403, 'Nobody decides their own claim');
+    if (isSelf(db, viewer.actor, row.employee_id)) throw new DomainError(403, 'Nobody decides their own claim');
     if (!mayDecide(db, viewer.actor, viewer.access, row.employee_id)) throw new DomainError(403, 'Claims are decided by someone with manage access');
     if (row.status !== 'submitted') throw new DomainError(409, `This claim is already ${row.status}`);
     const payout = decision === 'approved' ? readExpenseSettings(db).payout_mode : null;
@@ -1678,6 +1694,28 @@ export function claimPaidByInvoicing(db: Database.Database, number: string, inpu
   })();
 }
 
+/**
+ * The bank sent back a transfer that was already reported as paid: the claim is
+ * owed again, still held as the same bill, which goes into the next payment run.
+ * What was said before stays in the history. Idempotent.
+ */
+export function claimPaymentReturned(db: Database.Database, number: string, input: Record<string, unknown>): { number: string; status: ClaimStatus; returned: boolean } {
+  const actor = machineActor(input);
+  const reference = machineReference(input);
+  const bill = typeof input.bill === 'string' ? input.bill.trim() : '';
+  const reason = typeof input.reason === 'string' && input.reason.trim() !== '' ? input.reason.trim().slice(0, 200) : null;
+  return db.transaction(() => {
+    const row = claimByNumber(db, number);
+    if (!row) throw new DomainError(404, 'Claim not found');
+    if (!row.handed_over_ref || row.handed_over_ref !== bill) throw new DomainError(409, `Claim ${number} was not handed over as ${bill || 'that bill'}`);
+    if (row.status === 'approved') return { number, status: row.status, returned: false };
+    if (row.status !== 'paid') throw new DomainError(409, `Claim ${number} is ${row.status}`);
+    db.prepare("UPDATE expense_claims SET status = 'approved', paid_at = NULL, paid_ref = NULL WHERE id = ?").run(row.id);
+    event(db, row.id, 'payment_returned', actor, reason ? `${reference}: ${reason}` : reference, totalsOf(itemsOf(db, row)).total_cents);
+    return { number, status: 'approved' as const, returned: true };
+  })();
+}
+
 // ── Payout with the salary: the export ──────────────────────────────────
 
 const euro = (cents: number): string => {
@@ -1696,13 +1734,16 @@ export function payrollCsv(db: Database.Database, filter: { status: 'approved' |
   const rows = db
     .prepare(
       `SELECT * FROM expense_claims WHERE status = ? AND payout_mode = 'payroll'
-         AND (? IS NULL OR substr(decided_at, 1, 10) >= ?) AND (? IS NULL OR substr(decided_at, 1, 10) <= ?)
        ORDER BY decided_at, id`,
     )
-    .all(filter.status, filter.from ?? null, filter.from ?? null, filter.to ?? null, filter.to ?? null) as ClaimStored[];
+    .all(filter.status) as ClaimStored[];
   const header = ['Claim', 'Employee', 'Email', 'Title', 'Submitted', 'Approved', 'Approved by', 'Per diem', 'Night allowance', 'Mileage', 'Receipts', 'Total', 'Status', 'Paid reference'];
   const lines = [header.map((h) => escapeCell(h, ';')).join(';')];
   for (const r of rows) {
+    // Days where the office is: approved half an hour into November is November's.
+    const day = (at: string | null): string => (at === null ? '' : localDateOf(Date.parse(at), r.timezone));
+    const approved = day(r.decided_at);
+    if ((filter.from !== undefined && approved < filter.from) || (filter.to !== undefined && approved > filter.to)) continue;
     const person = employeeRow(db, r.employee_id);
     const t = totalsOf(itemsOf(db, r));
     lines.push(
@@ -1711,8 +1752,8 @@ export function payrollCsv(db: Database.Database, filter: { status: 'approved' |
         person.name,
         person.email ?? '',
         r.title,
-        r.submitted_at.slice(0, 10),
-        (r.decided_at ?? '').slice(0, 10),
+        day(r.submitted_at),
+        approved,
         r.decided_by ?? '',
         euro(t.per_diem_cents),
         euro(t.nights_cents),

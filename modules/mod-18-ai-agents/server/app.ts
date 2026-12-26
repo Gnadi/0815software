@@ -1,5 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { RUN_STATUSES, type FieldError, type RunStatus } from '../shared/types.js';
 import {
@@ -16,8 +17,13 @@ import {
   sessionRoutes,
   type AuthConfig,
   type SessionCheck,
+  usesDefaultCredentials,
 } from './auth.js';
-import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
+import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
+import { mountChangeLog } from './change-log.js';
+import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
@@ -108,7 +114,7 @@ export interface AppOptions {
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /**
    * The shell origins allowed to embed this module and to sign users into it
    * (SHELL_ORIGIN). Empty — the default — leaves the handoff routes unmounted
@@ -213,7 +219,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // advertising them would send people at a password that cannot work. The org
   // slug is deployment configuration, not a secret.
   app.get('/api/auth-mode', (_req, res) => {
-    res.json(loginMode);
+    res.json({ ...loginMode, defaultCredentials: usesDefaultCredentials(auth) });
   });
 
   app.post('/api/login', async (req, res) => {
@@ -263,12 +269,14 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // Authenticated with the platform machine token, NOT a staff session: the
   // caller is another service in the same stack. With no token configured
   // every route below is closed, which is the standalone default.
-  function requireServiceToken(req: Request): void {
-    const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !safeServiceTokenEqual(provided, serviceToken)) {
+  function requireServiceToken(req: Request, scope: PeerScope): void {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], scope)) {
       throw new DomainError(401, 'Service token required');
     }
   }
+
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
 
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
@@ -288,7 +296,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       next();
       return;
     }
-        requireServiceToken(req);
+        requireServiceToken(req, 'read');
     res.json(moduleSummary(db, parseSummaryContext(req.query as Record<string, unknown>)));
   });
 
@@ -298,7 +306,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // destination is signed into the ticket rather than passed alongside it.
   if (handoff) {
     app.post('/api/session/handoff', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, path, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -309,7 +317,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     });
 
     app.post('/api/session/issue', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -347,6 +355,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth) });
   // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
@@ -568,7 +578,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   app.get('/api/reports/:id', (req, res) => {
     const report = getReport(db, idParam(req, 'Report not found'), actorOf(res, auth));
-    const previous = previousInSeries(db, report);
+    const previous = previousInSeries(db, report, actorOf(res, auth));
     res.json({
       report: { ...report, files: listRunFiles(db, report.run_id) },
       previous: previous ? { id: previous.id, created_at: previous.created_at, changes: changesSince(previous.content, report.content) } : null,
@@ -628,6 +638,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

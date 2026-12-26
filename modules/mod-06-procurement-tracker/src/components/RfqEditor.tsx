@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api';
+import { decimalText, parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 
 interface Props {
   id: number | null;
@@ -34,7 +36,7 @@ export function RfqEditor({ id, onDone, onAuthLost }: Props) {
       setLines(
         rfq.lines.map((l) => ({
           description: l.description,
-          quantity: String(l.quantity),
+          quantity: decimalText(l.quantity),
           unit: l.unit,
         })),
       );
@@ -60,7 +62,7 @@ export function RfqEditor({ id, onDone, onAuthLost }: Props) {
         note: note.trim() || null,
         lines: lines.map((l) => ({
           description: l.description,
-          quantity: Number(l.quantity.replace(',', '.')),
+          quantity: parseDecimal(l.quantity) ?? NaN,
           unit: l.unit,
         })),
       };
@@ -98,7 +100,7 @@ export function RfqEditor({ id, onDone, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <form className="editor" onSubmit={(e) => void submit(e)}>
         <div className="editor__meta">
@@ -133,11 +135,7 @@ export function RfqEditor({ id, onDone, onAuthLost }: Props) {
             </label>
             <label className="field">
               <span className="field__label mono">QTY</span>
-              <input
-                className="field__input"
-                value={line.quantity}
-                onChange={(e) => setLines(lines.map((l, j) => (j === i ? { ...l, quantity: e.target.value } : l)))}
-              />
+              <DecimalInput required value={line.quantity} onText={(quantity) => setLines(lines.map((l, j) => (j === i ? { ...l, quantity } : l)))} />
             </label>
             <label className="field">
               <span className="field__label mono">UNIT</span>

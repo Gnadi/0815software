@@ -96,16 +96,16 @@ export function OffersView({ initialStatus, onOpen, onNew, onAuthLost }: Props) 
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search number, title or customer"
           className="field__input toolbar__search"
           placeholder="Search number, title or customer…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select className="field__input toolbar__filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
+        <select aria-label="Show" className="field__input toolbar__filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
           {FILTERS.map((f) => (
             <option key={f.value} value={f.value}>
               {f.label}

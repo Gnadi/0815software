@@ -19,7 +19,7 @@
 # The same image runs the nightly backup: `… backup run <stack dir>`, started
 # by the backup.sh a stack on release images carries. That short-lived job
 # does get the socket and runs as root — what the host script needed too.
-FROM node:26-alpine
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 
 # The base image is rebuilt less often than Alpine publishes fixes: without
 # this, a patched CVE in busybox or openssl stays in every image, and the scan
@@ -53,9 +53,14 @@ WORKDIR /app
 # catalogue copy the page explains modules with, and deploy/ itself.
 COPY modules/registry.json modules/registry.mjs ./modules/
 COPY src/i18n/translations.ts ./src/i18n/
-COPY deploy/image.mjs deploy/setup.mjs deploy/provision.mjs deploy/images.mjs deploy/backup.mjs deploy/local-models.mjs ./deploy/
+COPY deploy/image.mjs deploy/setup.mjs deploy/provision.mjs deploy/images.mjs deploy/backup.mjs deploy/export-subject.mjs deploy/local-models.mjs deploy/third-party.Dockerfile ./deploy/
 COPY deploy/lib ./deploy/lib
 COPY deploy/setup ./deploy/setup
+
+# The licences of what is in the image ask that their notices travel with it
+# (deploy/lib/notices.mjs). Last, so it lists what is really left.
+COPY deploy/lib/notices.mjs /tmp/notices.mjs
+RUN node /tmp/notices.mjs /app /THIRD-PARTY-NOTICES.txt && rm /tmp/notices.mjs
 
 RUN mkdir -p /stacks && chown node:node /stacks
 # Not root: it writes customer secrets, and nothing it does needs more.

@@ -62,7 +62,7 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
       detail: `${p.number} · ${p.supplier} · ${euro(p.total_cents)} · ${tierLabel(p.next)}`,
       tone: 'neutral',
       at: p.created_at,
-      href: `/pos/${p.id}`,
+      href: `/#po?id=${p.id}`,
     }));
   return { count: items.length, items };
 }
@@ -85,7 +85,7 @@ export function watchProcurement(db: Database.Database, people: People): void {
       actor: sub.submitted_by,
       title: 'A purchase order waits for approval',
       detail: `${p.number} · ${p.supplier} · ${euro(sub.total_cents)}`,
-      href: `/pos/${sub.po_id}`,
+      href: `/#po?id=${sub.po_id}`,
       key: `submitted:${sub.id}`,
     });
   });
@@ -107,7 +107,7 @@ export function watchProcurement(db: Database.Database, people: People): void {
       actor: a.approver,
       title: a.decision === 'rejected' ? 'Your purchase order was rejected' : 'Your purchase order was approved',
       detail: `${p.number} · ${p.supplier} · ${euro(sub.total_cents)}${a.note ? ` · ${a.note}` : ''}`,
-      href: `/pos/${a.po_id}`,
+      href: `/#po?id=${a.po_id}`,
       key: `decision:${a.id}`,
     });
   });
@@ -126,7 +126,7 @@ export function watchProcurement(db: Database.Database, people: People): void {
       actor: g.actor,
       title: 'Goods arrived for your purchase order',
       detail: `${p.number} · ${p.supplier} · ${g.number}`,
-      href: `/pos/${g.po_id}`,
+      href: `/#po?id=${g.po_id}`,
       key: `received:${g.id}`,
     });
   });

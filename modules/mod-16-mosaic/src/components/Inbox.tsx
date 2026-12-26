@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { accountApi, setBadge, type Inbox as InboxModel } from '../account-api';
+import { Sheet } from './Sheet';
+import { fmtDate } from '../when';
 
 /**
  * "Waiting for you" — copy-in for both shells. Every module's inbox for this
  * person (server/account.ts collects them), oldest first. Tapping an entry
- * opens the module it belongs to.
+ * opens the record it is about, in the module it belongs to.
  */
-export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string) => void; onClose: () => void }) {
+export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string, path: string) => void; onClose: () => void }) {
   const [inbox, setInbox] = useState<InboxModel | null>(null);
   const [problem, setProblem] = useState('');
 
@@ -26,7 +28,7 @@ export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string) => void;
   }, [load]);
 
   return (
-    <div className="sheet" role="dialog" aria-label="Waiting for you">
+    <Sheet className="sheet" label="Waiting for you" onClose={onClose}>
       <div className="sheet__head">
         <h2 className="sheet__title mono">WAITING FOR YOU{inbox ? ` · ${inbox.count}` : ''}</h2>
         <button className="btn mono" onClick={() => void load()}>
@@ -44,11 +46,11 @@ export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string) => void;
         <ul className="inbox">
           {inbox.items.map((item) => (
             <li key={`${item.module}:${item.id}`}>
-              <button className={`inbox__item tone--${item.tone}`} onClick={() => onOpen(item.module)}>
+              <button className={`inbox__item tone--${item.tone}`} onClick={() => onOpen(item.module, item.href ?? '/')}>
                 <span className="inbox__module mono">{item.label.toUpperCase()}</span>
                 <span className="inbox__title">{item.title}</span>
                 {item.detail && <span className="inbox__detail">{item.detail}</span>}
-                {item.at && <span className="inbox__at mono">{item.at.slice(0, 10)}</span>}
+                {item.at && <span className="inbox__at mono">{fmtDate(item.at)}</span>}
               </button>
             </li>
           ))}
@@ -62,6 +64,6 @@ export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string) => void;
           NOT ANSWERING: {inbox.unavailable.map((u) => u.module).join(', ')} — THIS LIST MAY BE SHORT.
         </p>
       )}
-    </div>
+    </Sheet>
   );
 }

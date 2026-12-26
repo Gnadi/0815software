@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type Database from 'better-sqlite3';
 import { openDb } from '../server/db.js';
-import { addComment, assignTicket, createTicket } from '../server/tickets.js';
+import { addComment, assignTicket, changeStatus, createTicket, ticketDetail } from '../server/tickets.js';
+import { savePolicy } from '../server/policy.js';
+import { DEFAULT_POLICY } from '../server/sla-config.js';
 import { collectInbox, watchTickets } from '../server/inbox-rules.js';
 import type { People, PersonEvent } from '../server/people.js';
 
@@ -50,6 +52,38 @@ describe('MOD-12 notifications', () => {
     addComment(db, ref, { body: 'still burning', visibility: 'public', actor: 'kim@customer.test', actorType: 'requester', at: at(0) });
     watchTickets(db, people, NOW);
     expect(sent.find((e) => e.kind === 'ticket-reply')).toMatchObject({ recipients: ['ada@acme.test'], urgency: 'now', category: 'replies' });
+  });
+
+  it('a requester’s reply ends the wait: the clock runs and the ticket waits for its agent again', () => {
+    savePolicy(db, { ...DEFAULT_POLICY, pause_on_pending: true }, 'lead@acme.test', at(-600));
+    const ref = ticket(300, 'urgent'); // urgent: resolved within 4 hours
+    const reply = (min: number) => addComment(db, ref, { body: 'here you are', visibility: 'public', actor: 'kim@customer.test', actorType: 'requester', at: at(min) });
+    assignTicket(db, ref, 1, 'bob@acme.test', at(-299));
+    changeStatus(db, ref, 'pending', 'ada@acme.test', 'agent', at(-290));
+    expect(ticketDetail(db, ref, NOW).sla.resolution.state).toBe('paused');
+    expect(collectInbox(db, 'ada@acme.test', 'edit', NOW).count).toBe(0);
+    reply(-278);
+    const open = ticketDetail(db, ref, NOW);
+    expect(open.status).toBe('open');
+    expect(open.events.at(-1)!.payload).toEqual({ from: 'pending', to: 'open' });
+    expect(open.sla.resolution).toMatchObject({ state: 'breached', due_at: at(-300 + 240 + 12).replace('.000', '') });
+    expect(collectInbox(db, 'ada@acme.test', 'edit', NOW).items[0]).toMatchObject({ kind: 'assigned', tone: 'bad' });
+  });
+
+  it('a reopened ticket is on the clock again, with what was left', () => {
+    const ref = ticket(300, 'urgent');
+    assignTicket(db, ref, 1, 'bob@acme.test', at(-299));
+    changeStatus(db, ref, 'resolved', 'ada@acme.test', 'agent', at(-200)); // 100 of 240 minutes used
+    expect(ticketDetail(db, ref, NOW).sla.resolution.state).toBe('met');
+    addComment(db, ref, { body: 'not at all', visibility: 'public', actor: 'kim@customer.test', actorType: 'requester', at: at(-60) });
+    const row = ticketDetail(db, ref, NOW);
+    expect(row.resolved_at).toBeNull();
+    expect(row.sla.resolution).toMatchObject({ met_at: null, state: 'pending', remaining_minutes: 80 });
+    expect(ticketDetail(db, ref, NOW + 81 * 60_000).sla.resolution.state).toBe('breached');
+    // Resolved again: closing it keeps that, and is no reopening.
+    changeStatus(db, ref, 'resolved', 'ada@acme.test', 'agent', at(0));
+    changeStatus(db, ref, 'closed', 'ada@acme.test', 'agent', at(5));
+    expect(ticketDetail(db, ref, NOW + 60 * 60_000).sla.resolution).toMatchObject({ state: 'met', met_at: at(0).replace('.000', '') });
   });
 
   it('an SLA about to break is told once, on call; a broken one again, once', () => {

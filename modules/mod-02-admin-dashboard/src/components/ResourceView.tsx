@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { centsToInput, parseEurToCents } from '../numbers';
 import type { FieldDef, ResourceDef } from '../../shared/resources';
 import { api, ApiError, exportUrl, type Row } from '../api';
 import { RecordForm } from './RecordForm';
@@ -16,6 +17,7 @@ const PAGE_SIZE = 25;
 function formatCell(field: FieldDef, value: string | number | null): string {
   if (value === null || value === undefined || value === '') return '—';
   if (field.type === 'boolean') return value ? 'YES' : 'NO';
+  if (field.type === 'money' && typeof value === 'number') return centsToInput(value);
   if (field.type === 'number' && typeof value === 'number') {
     return Number.isInteger(value) ? String(value) : value.toFixed(2);
   }
@@ -55,7 +57,10 @@ export function ResourceView({ resource, onAuthLost }: Props) {
       const params = new URLSearchParams();
       if (query) params.set('search', query);
       for (const [field, value] of Object.entries(filters)) {
-        if (value !== '') params.set(`f_${field}`, value);
+        if (value === '') continue;
+        // Typed the way the column shows it, asked in cents; what is no amount matches nothing.
+        const money = resource.fields.some((f) => f.name === field && f.type === 'money');
+        params.set(`f_${field}`, money ? String(parseEurToCents(value)) : value);
       }
       params.set('sort', sort);
       params.set('dir', dir);
@@ -65,7 +70,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
       }
       return params;
     },
-    [query, filters, sort, dir, page],
+    [resource.fields, query, filters, sort, dir, page],
   );
 
   const load = useCallback(async () => {
@@ -77,6 +82,12 @@ export function ResourceView({ resource, onAuthLost }: Props) {
     setLoading(true);
     try {
       const data = await api.list(resource.name, queryParams(true), controller.signal);
+      // The last row of the last page was deleted: go to the page that is last now.
+      const pages = Math.max(1, Math.ceil(data.total / PAGE_SIZE));
+      if (page > pages) {
+        setPage(pages);
+        return;
+      }
       setRows(data.rows);
       setTotal(data.total);
       setError('');
@@ -87,7 +98,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
     } finally {
       if (inFlight.current === controller) setLoading(false);
     }
-  }, [resource.name, queryParams, onAuthLost]);
+  }, [resource.name, queryParams, page, onAuthLost]);
 
   useEffect(() => {
     void load();
@@ -160,7 +171,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
       </header>
 
       <div className="toolbar">
-        <input
+        <input aria-label={`Search ${resource.label.toLowerCase()}`}
           className="toolbar__search field__input"
           placeholder={`Search ${resource.label.toLowerCase()}…`}
           value={search}
@@ -209,7 +220,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
         </div>
       )}
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="table-wrap">
         <table className="table">
@@ -239,7 +250,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
               {tableFields.map((f) => (
                 <th key={f.name}>
                   {f.type === 'select' && f.options ? (
-                    <select
+                    <select aria-label={`Filter by ${f.name}`}
                       className="table__filter"
                       value={filters[f.name] ?? ''}
                       onChange={(e) => setFilter(f.name, e.target.value)}
@@ -252,7 +263,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
                       ))}
                     </select>
                   ) : f.type === 'boolean' ? (
-                    <select
+                    <select aria-label={`Filter by ${f.name}`}
                       className="table__filter"
                       value={filters[f.name] ?? ''}
                       onChange={(e) => setFilter(f.name, e.target.value)}
@@ -262,7 +273,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
                       <option value="false">no</option>
                     </select>
                   ) : (
-                    <input
+                    <input aria-label={`Filter by ${f.name}`}
                       className="table__filter"
                       placeholder="filter"
                       value={filters[f.name] ?? ''}
@@ -287,7 +298,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
                 </td>
                 <td className="mono table__id">{row.id}</td>
                 {tableFields.map((f) => (
-                  <td key={f.name} className={f.type === 'number' ? 'table__num' : ''}>
+                  <td key={f.name} className={f.type === 'number' || f.type === 'money' ? 'table__num' : ''}>
                     {formatCell(f, row[f.name] ?? null)}
                   </td>
                 ))}

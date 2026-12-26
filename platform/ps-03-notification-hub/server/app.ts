@@ -18,6 +18,7 @@ import type { TwilioConfig } from './providers/twilio-sms.js';
 import type { SmtpConfig } from './providers/smtp-email.js';
 import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import type { EgressPolicy, ResolveHost } from './egress.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -343,13 +344,15 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Admin gate ─────────────────────────────────────────────────────
-  // One machine exception: the stack's ticker drives `/api/tick` with a token
-  // granted `tick`. Presenting a token commits the request to it — a wrong one
+  // Two machine exceptions: the stack's ticker drives `/api/tick` with a token
+  // granted `tick`, and the operator's subject export reads `/api/export` with
+  // one granted `export`. Presenting a token commits the request to it — a wrong one
   // is refused here, not retried as an admin.
   const adminGate = requireAuth(auth, { fetch: opts.identityFetch });
   app.use('/api', (req, res, next) => {
-    if (req.method === 'POST' && req.path === '/tick' && req.headers[SERVICE_HEADER] !== undefined) {
-      requireService(req, 'tick');
+    const scope = req.method === 'POST' && req.path === '/tick' ? 'tick' : req.method === 'GET' && req.path === '/export' ? 'export' : null;
+    if (scope !== null && req.headers[SERVICE_HEADER] !== undefined) {
+      requireService(req, scope);
       next();
       return;
     }
@@ -489,8 +492,14 @@ export function createApp(opts: AppOptions): express.Express {
 
   app.post('/api/tick', async (_req, res) => {
     // People first: what they are owed by mail is queued here and drained below.
-    const notify = await notifyTick(db, notifyDeps, now());
+    // Drained whatever became of that — an invoice mail does not wait for push.
+    let failure: unknown = null;
+    const notify = await notifyTick(db, notifyDeps, now()).catch((err: unknown) => {
+      failure = err;
+      return null;
+    });
     const queue = await tick(db, resolve, now(), opts.retentionDays ?? 0, { egress: opts.egress, resolveHost: opts.resolveHost });
+    if (failure !== null) throw failure;
     res.json({ ...queue, notify });
   });
 
@@ -502,6 +511,11 @@ export function createApp(opts: AppOptions): express.Express {
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

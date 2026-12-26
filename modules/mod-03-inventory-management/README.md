@@ -28,7 +28,7 @@ That's all.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-03-inventory-management
@@ -52,27 +52,32 @@ npm run build
 npm start             # http://localhost:3003
 ```
 
-The server seeds an empty database automatically on first start, so
+In development the server seeds an empty database on first start, so
 `npm run seed` is optional. No binary database file is committed; delete
 `data.db` at any time to start fresh.
+
+In production it starts empty: example data loads there only with
+`DEMO_DATA=true` (a public demo) — `server/guard.ts`.
 
 ## Data model
 
 Eight tables, one invariant:
 
 ```
-warehouses            code, name                       (seeded, a few locations)
+warehouses            code, name                       (added under Warehouses & suppliers)
 products              sku, name, unit, reorder_point, barcode (GTIN, optional, unique)
-suppliers             name, email                      (seeded, simple lookup)
+suppliers             name, email                      (added under Warehouses & suppliers)
 movements             product, warehouse, type, signed qty, reference, note, timestamp
-purchase_orders       po_number, supplier, status, created_at
+purchase_orders       po_number, supplier, status, created_at, closed_at, closed_by, close_reason
 purchase_order_lines  po, product, qty_ordered, qty_received
 goods_issues          source, reference, order_reference, warehouse, actor  UNIQUE (source, reference)
 reservations          source, order reference, product, warehouse, quantity needed,
                       actor, released_at                 UNIQUE (source, reference, product)
 ```
 
-**The ledger.** `movements` is append-only. Quantities are signed and
+**The ledger.** `movements` is append-only, and the database refuses the rest:
+an UPDATE or DELETE fails by trigger (`server/append-only.ts`,
+`test/append-only.test.ts`). Quantities are signed and
 each entry has one of six types:
 
 | Type           | Sign | Meaning                                          |
@@ -93,12 +98,25 @@ zero are rejected. The only mutable quantity anywhere is
 is only ever updated in the same transaction that appends the matching
 `po_receipt` movements.
 
+**A supplier's contact.** The email address of a supplier is often a person's.
+*Erase contact* on the supplier (`manage`; `server/erase.ts`, pinned by
+`test/erase.test.ts`) shows what would go and then takes it: the address at
+once, since no voucher carries it, and the reason a purchase order was closed
+for once that order is ten years old, counted from the end of the year — this
+module does not know the company's country and takes the longest period
+(`server/retention.ts`). The supplier and its orders stay. The audit trail gets
+the supplier's id, never the address.
+
 **Purchase orders** flow `draft → ordered → partially_received →
 received`. Receiving takes a target warehouse and per-line quantities;
 partial receipts are fine, over-receipt (beyond `qty_ordered`) rejects
 the whole request with 422, and the status is recomputed from the lines
-after every receipt. Drafts can be deleted; ordered POs are history and
-cannot.
+after every receipt. Quantities have at most three decimals (422) and are
+added up rounded to them, so 0.7 + 0.1 kg completes an order over 0.8. Drafts
+can be deleted; ordered POs are history and cannot. When the rest will not
+come, an ordered PO is **closed** with a reason and the person: it stops
+counting as awaiting delivery and takes no more goods, and its lines keep what
+was ordered and what arrived (`test/purchase-orders.test.ts`).
 
 ## Features
 
@@ -115,9 +133,9 @@ cannot.
 - **Purchase orders** — create drafts (supplier + lines), mark ordered,
   receive fully or partially into any warehouse, with live status
   tracking.
-- **Auth** — single staff login from env vars; stateless HMAC-signed
-  session cookie (HttpOnly, SameSite=Lax, optional Secure), exactly as
-  in MOD-02.
+- **Auth** — a local staff login from env vars, everybody's own with PS-01; signed session
+  cookie naming a row in this database, so signing out ends it (HttpOnly, SameSite=Lax,
+  optional Secure).
 
 ## Configuration
 
@@ -150,6 +168,8 @@ POST   /api/logout
 GET    /api/me
 GET    /api/warehouses
 GET    /api/suppliers
+GET    /api/suppliers/:id/erasure        manage: what erasing the contact would take, and what stays
+POST   /api/suppliers/:id/erase-contact  manage: do it → {fields, erased, kept, not_reached}
 
 GET    /api/stock                        ?search=&low=1&limit=&offset= → {rows, total, limit,
                                          offset}: levels per warehouse + total, by SKU
@@ -176,10 +196,13 @@ POST   /api/purchase-orders              {supplier_id, lines: [{product_id, quan
 GET    /api/purchase-orders/:id
 POST   /api/purchase-orders/:id/order    draft → ordered
 POST   /api/purchase-orders/:id/receive  {warehouse_id, lines: [{line_id, quantity}]}
+POST   /api/purchase-orders/:id/close    {reason}  ordered or partially received → closed
 DELETE /api/purchase-orders/:id          drafts only (otherwise 409)
 
 POST   /api/goods-issues                 machine token — {source, reference, warehouse_code,
                                          actor, lines: [{sku, quantity}]}; 201, or 200 on replay
+POST   /api/goods-issues/cancel          machine token — {source, reference, actor}: its delivery
+                                        note was cancelled, the goods go back (once)
 GET    /api/goods-issues/warehouses      machine token — codes to issue from (and receive into)
 POST   /api/goods-receipts               machine token — {source, reference, warehouse_code,
                                          actor, lines: [{sku, quantity}]}; idempotent
@@ -223,7 +246,7 @@ endpoint is 401 without a session.
 
 This is an *internal* tool — put it behind your VPN or reverse proxy.
 
-- Any box with Node 20+ works: `npm ci && npm run build && npm start`
+- Any box with Node 22.13+ works: `npm ci && npm run build && npm start`
   under systemd, Docker, or a PaaS that allows a persistent disk (the
   SQLite file must survive restarts — mount a volume for `DATABASE_PATH`).
 - Set `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SESSION_SECRET`
@@ -248,8 +271,10 @@ these, that's commissioned work — exactly the kind 0815software does:
 - **A local user table, per-warehouse permissions** — standalone this
   ships a single staff admin; several people with their own levels come
   from PS-01 (see [Users and access levels](#users-and-access-levels)).
-- **Warehouse/supplier management UI** — both are simple seeded tables;
-  edit them in SQLite or extend the seed.
+- **More about a warehouse or supplier than its name** — no bin locations, no
+  addresses or terms. Both are added and renamed in the app; neither is ever
+  deleted, and a warehouse's code is fixed once stock moved there, because
+  other modules name it by that code (`test/sites.test.ts`).
 - **Pick/pack flows and backorder management** — reservations say what is
   promised and what is short; picking lists and automatic backorders are
   commissioned work. Goods leave through a delivery note in MOD-17, booked
@@ -293,9 +318,11 @@ Stock promised to an order in MOD-17 before it is delivered
 - **Available = on hand − still reserved**, shown on the stock overview. It
   may go below zero — an order is a fact even when stock is short — and
   that is the shortage made visible.
-- **Deliveries respect other orders.** A goods issue may take what is on
-  hand minus what is still reserved for *other* orders; its own order's
-  reservation is exactly what it is meant to use.
+- **First come, first served.** A goods issue may use its own order's
+  reservation as far as the stock on hand covers it after everything reserved
+  *before* it — a later order over the same scarce article cannot block it.
+  Beyond that reservation, or without one, it takes only what nobody has
+  reserved. A reservation given back and made again queues anew.
 - **Idempotent.** Setting an order's reservation again replaces it (products
   dropped from the order are released); releasing a cancelled order twice
   changes nothing. Each change names the person.
@@ -313,6 +340,9 @@ pinned by `test/goods-issues.test.ts`):
   Stock never goes below zero here, as with an adjustment.
 - **Once per delivery.** UNIQUE (source, reference) — a retry returns the
   first booking (200) instead of issuing the goods twice.
+- **Taken back once.** `POST /api/goods-issues/cancel` writes the opposite
+  movements when the delivery note was cancelled; the order's reservation counts
+  the goods as open again, and the number issues nothing any more (409).
 - **Names the person** who wrote the delivery note, on the issue, the
   movement note and the audit trail — never a service account.
 - One negative `goods_issue` movement per product, with the delivery note
@@ -383,9 +413,13 @@ method needs `edit`. This module needs no rule beyond the method default and sig
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
+
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
+`GET /api/summary`, for the modules `PEER_CALLERS` lists, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

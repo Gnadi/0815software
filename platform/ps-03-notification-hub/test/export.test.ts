@@ -46,6 +46,14 @@ async function send(to: string, subject: string): Promise<void> {
 }
 
 describe('subject export', () => {
+  it('answers the operator’s token (deploy/export-subject.mjs), and no other machine’s', async () => {
+    const own = createApp({ db, auth: { ...auth, callers: [serviceCaller('operator', 'operator-token', ['export']), serviceCaller('mod-04', 'module-token', ['events'])] } });
+    const ask = (token: string) => request(own).get('/api/export?subject=ada@acme.test').set('X-Service-Token', token);
+    expect((await ask('operator-token')).status).toBe(200);
+    expect((await ask('module-token')).status).toBe(403);
+    expect((await ask('wrong')).status).toBe(401);
+  });
+
   it('returns the messages sent to them, with their bodies and events', async () => {
     await send('ada@acme.test', 'Invoice 2026-0001');
     await send('ada@acme.test', 'Invoice 2026-0002');

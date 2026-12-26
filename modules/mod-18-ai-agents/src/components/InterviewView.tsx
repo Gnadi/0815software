@@ -45,7 +45,7 @@ export function InterviewView({ onDraft, onSkip, onAuthLost }: { onDraft: (draft
         ← OHNE GESPRÄCH, DIREKT ZUM FORMULAR
       </button>
       <Head eyebrow="NEUER AGENT" title="Was soll dein Agent erledigen?" />
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {messages.length === 0 && (
         <p className="resource__desc">
           Beschreibe die Aufgabe in einem oder zwei Sätzen — je genauer, desto weniger Rückfragen. Ein Agent liest Daten, die du selbst sehen darfst, und schreibt dir einen Bericht. Er ändert nichts und entscheidet nicht über Menschen.
@@ -79,7 +79,7 @@ export function InterviewView({ onDraft, onSkip, onAuthLost }: { onDraft: (draft
         </div>
       )}
       <form className="toolbar" onSubmit={(e) => void send(e)}>
-        <textarea className="field__input chat__input" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="z. B. Jeden Montag: welche Angebote laufen diese Woche ab?" />
+        <textarea aria-label="Nachricht" className="field__input chat__input" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="z. B. Jeden Montag: welche Angebote laufen diese Woche ab?" />
         <button className="btn btn--primary" type="submit" disabled={busy || text.trim() === ''}>
           SENDEN
         </button>

@@ -9,6 +9,7 @@ import { createPeerClient } from './peers.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { CATALOGUE } from '../shared/catalogue.js';
 
 const config = configFromEnv();
@@ -48,6 +49,7 @@ const app = createApp({
   // sign-in cannot drift apart. Half-configured counts as unconfigured — the
   // board would otherwise promise separate identities it is not getting.
   loginMode: loginModeOf(config.sso),
+  serviceToken: config.peerCallers,
   identityUrl: loginModeOf(config.sso).sso ? config.sso.identityUrl! : null,
   notification:
     config.platform.notificationUrl && config.platform.serviceToken
@@ -55,7 +57,7 @@ const app = createApp({
       : null,
 });
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[mod-16] mosaic API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-16] serving client from ${staticDir}`);
 
@@ -84,3 +86,4 @@ app.listen(config.port, () => {
     console.warn('[mod-16] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }
 });
+stopCleanly(server, db);

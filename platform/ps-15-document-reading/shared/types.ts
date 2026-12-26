@@ -26,8 +26,9 @@ export interface Routing {
  *   derived  computed from other fields (gross − tax, issue date + payment term)
  *   guess    a pattern without a label (the supplier's name from its legal form)
  *   model    read by a vision/language model — check it against the document
+ *   doubtful read by a model, and the document's own label says something else
  */
-export const FIELD_CONFIDENCES = ['exact', 'found', 'derived', 'guess', 'model'] as const;
+export const FIELD_CONFIDENCES = ['exact', 'found', 'derived', 'guess', 'model', 'doubtful'] as const;
 export type FieldConfidence = (typeof FIELD_CONFIDENCES)[number];
 
 export const EXTRACTION_SOURCES = ['e-invoice', 'text', 'model'] as const;

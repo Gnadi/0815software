@@ -98,11 +98,11 @@ describe('SSO login-exchange', () => {
     await request(createApp({ db, auth }))
       .get('/api/auth-mode')
       .expect(200)
-      .expect({ sso: false });
+      .expect({ sso: false, defaultCredentials: false });
     await request(createApp({ db, auth, loginMode: { sso: true, org: 'acme' } }))
       .get('/api/auth-mode')
       .expect(200)
-      .expect({ sso: true, org: 'acme' });
+      .expect({ sso: true, org: 'acme', defaultCredentials: false });
   });
 
   it('reads the login mode off the same config the verifier switches on', () => {
@@ -117,12 +117,12 @@ describe('SSO login-exchange', () => {
   it('lets PS-01 decide the login, bypassing local credentials', async () => {
     // The injected verifier stands in for a configured PS-01: it approves
     // despite a wrong local password, so the module must still issue a session.
-    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage' }) });
+    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage', recoveryCodes: null, identityToken: 'ps01-session', permissions: [] }) });
     await request(app).post('/api/login').send({ username: 'agent', password: 'wrong-password' }).expect(200);
   });
 
   it('rejects when PS-01 rejects, even with correct local credentials', async () => {
-    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: false }) });
+    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: false, reason: 'rejected' }) });
     await request(app).post('/api/login').send({ username: 'agent', password: 'test-password' }).expect(401);
   });
 
@@ -140,7 +140,7 @@ describe('the session carries who is acting', () => {
       db,
       auth,
       now: () => Date.parse('2026-07-19T09:00:00Z'),
-      verifyLogin: async () => ({ ok: true, actor, access: 'manage' }),
+      verifyLogin: async () => ({ ok: true, actor, access: 'manage', recoveryCodes: null, identityToken: 'ps01-session', permissions: [] }),
     });
     const res = await request(app).post('/api/login').send({ username: 'anything', password: 'anything' });
     expect(res.status).toBe(200);
@@ -258,13 +258,15 @@ describe('suggest-reply through PS-04', () => {
     expect(res.status).toBe(200);
     expect(res.body.suggestion).toBe('Sehr geehrte Frau Zoe …');
     const call = seen.find((x) => x.path === '/api/chat/completions')!.body!;
-    expect(call).toMatchObject({ tier: 'small', personal_data: true, priority: 'interactive', actor: 'agent' });
+    expect(call).toMatchObject({ tier: 'small', personal_data: true, priority: 'interactive', actor: 'agent', keep_content: false });
     expect(JSON.stringify(call.messages)).toContain('Seit 8 Uhr Fehler 500.');
   });
 
   it('keeps the former call while PS-04 has no class set up, or no classes at all', async () => {
     tiers = { status: 200, json: { tiers: [{ tier: 'small', models: [] }] } };
     expect((await draft()).body.suggestion).toBe('demo draft');
+    // Flagged there too: PS-04 then answers from the demo or an own Ollama, never from a vendor.
+    expect(seen.find((x) => x.path === '/api/chat/completions')!.body).toMatchObject({ personal_data: true, keep_content: false });
     server.close();
     tiers = { status: 404, json: { error: 'Not found' } };
     expect((await draft()).body.suggestion).toBe('demo draft');

@@ -74,9 +74,62 @@ describe('an editor records only their own time', () => {
     await request(app).post('/api/timesheets/submit').set('Cookie', annaManages).send({ employee_id: anna, week_start: WEEK }).expect(200);
     for (const path of ['/api/timesheets/approve', '/api/timesheets/reject']) {
       const own = await request(app).post(path).set('Cookie', annaManages).send({ employee_id: anna, week_start: WEEK }).expect(403);
-      expect(own.body.error).toBe('Nobody decides their own timesheet');
+      expect(own.body.error).toMatch(/^Nobody decides their own timesheet/);
     }
     await request(app).post('/api/timesheets/approve').set('Cookie', as('manage', 'bob@0815software.example')).send({ employee_id: anna, week_start: WEEK }).expect(200);
+  });
+
+  it('a manager gives themselves neither leave days, flexitime nor other contract hours', async () => {
+    const annaManages = as('manage', 'anna@0815software.example');
+    const bobManages = as('manage', 'bob@0815software.example');
+    const writes: [string, Record<string, unknown>][] = [
+      [`/api/employees/${anna}/entitlements`, { year: 2026, kind: 'adjustment', days: 5 }],
+      [`/api/employees/${anna}/flex-entries`, { kind: 'adjustment', minutes: 600, effective_date: '2026-05-04', note: 'x' }],
+      [`/api/employees/${anna}/schedules`, { valid_from: '2026-05-04', weekly_minutes: 600, work_days: '12' }],
+    ];
+    for (const [path, body] of writes) {
+      const own = await request(app).post(path).set('Cookie', annaManages).send(body).expect(403);
+      expect(own.body.error).toMatch(/^Nobody (books|sets) their own/);
+      const other = await request(app).post(path).set('Cookie', bobManages).send(body);
+      expect(other.status, `${path}: ${JSON.stringify(other.body)}`).toBe(201);
+    }
+  });
+
+  it('nobody shakes off their own record by changing its address', async () => {
+    const annaManages = as('manage', 'ANNA@0815software.example');
+    const put = (cookie: string, email: string | null) => request(app).put(`/api/employees/${anna}`).set('Cookie', cookie).send({ name: 'Anna Berger', email });
+    await put(annaManages, null).expect(403);
+    await put(annaManages, 'other@example.com').expect(403);
+    await put(annaManages, 'anna@0815software.example').expect(200); // the name is hers to correct
+    // Nor is an address given to two people: the second would see the first one's hours.
+    await put(as('manage', 'admin'), 'bob@0815software.example').expect(422);
+    await put(as('manage', 'admin'), 'anna.b@example.com').expect(200);
+  });
+
+  it('a submitted week is locked until it is withdrawn, and every change says who made it', async () => {
+    const editor = annaEdits();
+    const id = (await request(app).post('/api/entries').set('Cookie', editor).send(entry(anna)).expect(201)).body.id as number;
+    await request(app).post('/api/timesheets/submit').set('Cookie', editor).send({ employee_id: anna, week_start: WEEK }).expect(200);
+    for (const cookie of [editor, as('manage', 'bob@0815software.example')]) {
+      await request(app).put(`/api/entries/${id}`).set('Cookie', cookie).send({ ...entry(anna), minutes: 1 }).expect(409);
+      await request(app).delete(`/api/entries/${id}`).set('Cookie', cookie).expect(409);
+      await request(app).post('/api/entries').set('Cookie', cookie).send(entry(anna)).expect(409);
+    }
+    const back = await request(app).post('/api/timesheets/withdraw').set('Cookie', editor).send({ employee_id: anna, week_start: WEEK }).expect(200);
+    expect(back.body.status).toBe('draft');
+    expect(back.body.events.find((e: { action: string }) => e.action === 'withdraw')).toMatchObject({ action: 'withdraw', actor: 'Anna@0815software.example' });
+    await request(app).put(`/api/entries/${id}`).set('Cookie', as('manage', 'bob@0815software.example')).send({ ...entry(anna), minutes: 17 }).expect(200);
+    await request(app).delete(`/api/entries/${id}`).set('Cookie', editor).expect(200);
+    const { changes } = (await request(app).get(`/api/entries/${id}/changes`).set('Cookie', editor).expect(200)).body;
+    expect(changes.map((c: { action: string; actor: string }) => [c.action, c.actor])).toEqual([
+      ['create', 'Anna@0815software.example'],
+      ['update', 'bob@0815software.example'],
+      ['delete', 'Anna@0815software.example'],
+    ]);
+    expect(changes[1].after.minutes).toBe(17);
+    expect(changes[2]).toMatchObject({ before: { minutes: 17 }, after: null });
+    // A colleague at `edit` does not read them.
+    await request(app).get(`/api/entries/${id}/changes`).set('Cookie', as('edit', 'bob@0815software.example')).expect(403);
   });
 
   it('is told, not guessed, when no employee carries their email', async () => {
@@ -93,5 +146,52 @@ describe('an editor records only their own time', () => {
 describe('a manager corrects anyone’s time', () => {
   it('writes for any employee, without an employee record of their own', async () => {
     await request(app).post('/api/entries').set('Cookie', as('manage', 'office@example')).send(entry(bob)).expect(201);
+  });
+});
+
+describe('below manage, a person reads only their own hours', () => {
+  const paths = (id: number) => [
+    `/api/day?employee_id=${id}&date=${WEEK}`,
+    `/api/timesheets?employee_id=${id}`,
+    `/api/timesheets/${id}/${WEEK}`,
+    `/api/timer?employee_id=${id}`,
+    `/api/flex/account?employee_id=${id}`,
+    `/api/flex/days?employee_id=${id}&month=2025-03`,
+    `/api/employees/${id}/flex-entries`,
+    `/api/employees/${id}/schedules`,
+    `/api/employees/${id}/entitlements`,
+    `/api/leave/balance?employee_id=${id}&year=2025`,
+  ];
+
+  it('sheets, accounts and balances: the person and the office, nobody else', async () => {
+    for (const level of ['view', 'edit'] as const) {
+      const cookie = as(level, 'Anna@0815software.example');
+      for (const path of paths(anna)) await request(app).get(path).set('Cookie', cookie).expect(200);
+      for (const path of paths(bob)) {
+        const no = await request(app).get(path).set('Cookie', cookie);
+        expect([path, no.status, no.body.error]).toEqual([path, 403, 'You can only see your own hours']);
+      }
+    }
+    const office = as('manage', 'office@example');
+    for (const path of paths(bob)) await request(app).get(path).set('Cookie', office).expect(200);
+    const bobs = (await request(app).post('/api/entries').set('Cookie', office).send(entry(bob)).expect(201)).body.id;
+    await request(app).get(`/api/entries/${bobs}`).set('Cookie', as('edit', 'anna@0815software.example')).expect(403);
+  });
+
+  it('everyone at once — totals per person, exports for payroll — is the office’s', async () => {
+    for (const path of ['/api/summary?from=2025-03-01&to=2025-03-31', '/api/flex/overview', '/api/export/profiles', '/api/export/timesheets.csv?profile=payroll&from=2025-03-01&to=2025-03-31', '/api/export/flex.csv?month=2025-03']) {
+      const no = await request(app).get(path).set('Cookie', as('edit', 'anna@0815software.example'));
+      expect([path, no.status, no.body.required]).toEqual([path, 403, 'manage']);
+    }
+  });
+
+  it('a colleague’s contract hours are not in the list of names', async () => {
+    db.exec("INSERT INTO work_schedules (employee_id, valid_from, weekly_minutes, work_days, actor, created_at) SELECT id, '2000-01-01', 1200, '12', 'office', '2000-01-01T00:00:00Z' FROM employees WHERE NOT EXISTS (SELECT 1 FROM work_schedules s WHERE s.employee_id = employees.id AND s.valid_from = '2000-01-01')");
+    const hours = async (cookie: string) => new Map(((await request(app).get('/api/employees').set('Cookie', cookie).expect(200)).body.employees as { id: number; weekly_minutes: number | null }[]).map((e) => [e.id, e.weekly_minutes]));
+    const seen = await hours(as('view', 'anna@0815software.example'));
+    expect(seen.get(anna)).toBeGreaterThan(0);
+    expect(seen.get(bob)).toBeNull();
+    expect((await hours(as('manage', 'office@example'))).get(bob)).toBeGreaterThan(0);
+    expect((await request(app).get(`/api/employees/${bob}`).set('Cookie', as('view', 'anna@0815software.example')).expect(200)).body.weekly_minutes).toBeNull();
   });
 });

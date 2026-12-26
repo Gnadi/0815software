@@ -124,6 +124,15 @@ describe('per-service client shapes', () => {
     expect(body.content_type).toBe('application/pdf');
   });
 
+  it('FilesClient.put sends the retention day only when there is one', async () => {
+    const { fetch, calls } = recorder({ bucket: 'b', key: 'k', retain_until: '2034-12-31' });
+    const client = new FilesClient({ baseUrl: 'http://files', serviceToken: 's', fetch });
+    expect((await client.put('b', 'k', 'AQID', { retain_until: '2034-12-31' })).retain_until).toBe('2034-12-31');
+    expect(JSON.parse(calls[0]!.body!).retain_until).toBe('2034-12-31');
+    await client.put('b', 'k', 'AQID');
+    expect(JSON.parse(calls[1]!.body!)).not.toHaveProperty('retain_until');
+  });
+
   it('AuditClient.list builds a query string from the filter', async () => {
     const { fetch, calls } = recorder({ events: [] });
     const client = new AuditClient({ baseUrl: 'http://audit', serviceToken: 's', fetch });
@@ -294,6 +303,18 @@ describe('timeouts and retries', () => {
     const client = new NumberClient({ baseUrl: 'http://n', fetch, retries: 2, retryDelayMs: 0 });
     await expect(client.get('invoice')).rejects.toThrow(/ECONNREFUSED/);
     expect(count()).toBe(3);
+  });
+
+  it('asks for no other route when an id is a dot segment', async () => {
+    const { fetch, count } = flaky(0, 'throw');
+    const client = new NumberClient({ baseUrl: 'http://n', fetch, retryDelayMs: 0 });
+    for (const id of ['.', '..']) {
+      await expect(client.get(id)).rejects.toMatchObject({ status: 404 });
+    }
+    expect(count()).toBe(0);
+    // Only the whole segment is special; a slash in an id is escaped.
+    await expect(client.get('..a')).resolves.toBeTruthy();
+    await expect(client.get('../x')).resolves.toBeTruthy();
   });
 
   it('never replays a write — the client cannot know if it landed', async () => {

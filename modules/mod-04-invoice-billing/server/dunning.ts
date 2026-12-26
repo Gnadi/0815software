@@ -1,10 +1,11 @@
 import type Database from 'better-sqlite3';
-import { deDate } from '../shared/einvoice.js';
+import { deDate, type BuyerParty, type SellerParty } from '../shared/einvoice.js';
 import { fmtEur } from '../shared/money.js';
 import type { DunningLevel, DunningNotice, DunningRow, DunningSettings } from '../shared/types.js';
 import type { SellerConfig } from './config.js';
+import { buyerParty, invoiceParties, pdfParties, sellerParty } from './einvoice-data.js';
 import { addDays, DomainError, getCustomer, listInvoices, nowIso, todayIso } from './invoices.js';
-import { A4, buildPdf, Page, wrapText } from './pdf.js';
+import { A4, buildPdf, letterhead, Page, wrapText } from './pdf.js';
 
 /**
  * Mahnwesen — reminding customers of invoices they have not paid.
@@ -18,8 +19,8 @@ import { A4, buildPdf, Page, wrapText } from './pdf.js';
  *   nothing to reset.
  * - **A notice that went out is a fact, and append-only.** `dunning_notices`
  *   records what was claimed on which day — level, open amount, fee, interest —
- *   and who issued it. It is never edited; the letter can be re-rendered from
- *   it byte for byte.
+ *   who issued it, and both parties as they were that day. It is never edited;
+ *   the letter can be re-rendered from it byte for byte.
  *
  * Levels go in order (a first reminder before a first dunning letter), and
  * the next one is due once the invoice is overdue by that level's days AND
@@ -62,6 +63,10 @@ export function defaultDunningSettings(): DunningSettings {
     interest_rate_percent: null,
   };
 }
+
+/** A notice as the API answers it; the parties are for the letter alone. */
+const NOTICE_COLUMNS =
+  'id, invoice_id, level, level_name, issued_on, days_overdue, open_cents, fee_cents, interest_rate_percent, interest_cents, text, actor, created_at';
 
 // ── Settings ─────────────────────────────────────────────────────────────
 
@@ -115,7 +120,8 @@ export function validateDunningSettings(raw: unknown): DunningSettings {
   let interest: number | null = null;
   if (body.interest_rate_percent !== undefined && body.interest_rate_percent !== null && body.interest_rate_percent !== '') {
     interest = Number(body.interest_rate_percent);
-    if (!Number.isFinite(interest) || interest <= 0 || interest > 30 || Math.round(interest * 100) !== interest * 100) {
+    // With a tolerance: 8.62 * 100 is 861.9999999999999 in floating point.
+    if (!Number.isFinite(interest) || interest <= 0 || interest > 30 || Math.abs(Math.round(interest * 100) - interest * 100) > 1e-6) {
       problems.push({ field: 'interest_rate_percent', message: 'must be a yearly rate above 0 and at most 30, two decimals at most' });
     }
   }
@@ -137,7 +143,7 @@ function daysBetween(from: string, to: string): number {
 }
 
 function noticesOf(db: Database.Database, invoiceId: number): DunningNotice[] {
-  return db.prepare('SELECT * FROM dunning_notices WHERE invoice_id = ? ORDER BY level').all(invoiceId) as DunningNotice[];
+  return db.prepare(`SELECT ${NOTICE_COLUMNS} FROM dunning_notices WHERE invoice_id = ? ORDER BY level`).all(invoiceId) as DunningNotice[];
 }
 
 /** Default interest over `days`, simple and per day, on the open amount. */
@@ -191,7 +197,7 @@ export function dunningOverview(db: Database.Database, today = todayIso()): Dunn
  * paid, cancelled or not yet overdue enough, already at the last level, or
  * too soon after the previous notice.
  */
-export function issueDunningNotice(db: Database.Database, invoiceId: number, actor: string, today = todayIso()): DunningNotice {
+export function issueDunningNotice(db: Database.Database, invoiceId: number, actor: string, seller: SellerConfig, today = todayIso()): DunningNotice {
   const row = dunningOverview(db, today).find((r) => r.invoice_id === invoiceId);
   if (!row) throw new DomainError(409, 'This invoice is not overdue with an open amount — nothing to remind of');
   if (row.next_level === null) throw new DomainError(409, `${row.number} has had every dunning level already`);
@@ -199,21 +205,24 @@ export function issueDunningNotice(db: Database.Database, invoiceId: number, act
   const settings = readDunningSettings(db);
   const level = settings.levels[row.next_level - 1]!;
   const interest = interestCents(row.open_cents, settings.interest_rate_percent, row.days_overdue);
+  const customer = getCustomer(db, row.customer_id);
   const info = db
     .prepare(
       `INSERT INTO dunning_notices (invoice_id, level, level_name, issued_on, days_overdue, open_cents, fee_cents,
-                                    interest_rate_percent, interest_cents, text, actor, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                    interest_rate_percent, interest_cents, text, actor, created_at,
+                                    seller_snapshot, buyer_snapshot)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       invoiceId, row.next_level, level.name, today, row.days_overdue, row.open_cents, level.fee_cents,
       settings.interest_rate_percent, interest, level.text, actor, nowIso(),
+      JSON.stringify(sellerParty(seller)), JSON.stringify(buyerParty(customer)),
     );
   return getDunningNotice(db, Number(info.lastInsertRowid));
 }
 
 export function getDunningNotice(db: Database.Database, id: number): DunningNotice {
-  const notice = db.prepare('SELECT * FROM dunning_notices WHERE id = ?').get(id) as DunningNotice | undefined;
+  const notice = db.prepare(`SELECT ${NOTICE_COLUMNS} FROM dunning_notices WHERE id = ?`).get(id) as DunningNotice | undefined;
   if (!notice) throw new DomainError(404, 'Dunning notice not found');
   return notice;
 }
@@ -243,27 +252,32 @@ function wrap(text: string, width: number): string[] {
 }
 
 /**
- * The letter for a notice, rendered from the stored notice alone (plus the
- * parties) — re-downloading it next year gives the same document.
+ * The letter for a notice, rendered from the stored notice alone —
+ * re-downloading it next year gives the same document. A notice from before the
+ * parties were kept prints them as its invoice does.
  */
 export function renderDunningLetter(
   db: Database.Database,
   notice: DunningNotice,
-  seller: SellerConfig,
+  liveSeller: SellerConfig,
 ): Buffer {
-  const invoice = db.prepare('SELECT number, issue_date, due_date, customer_id FROM invoices WHERE id = ?').get(notice.invoice_id) as {
+  const invoice = db.prepare('SELECT number, issue_date, due_date FROM invoices WHERE id = ?').get(notice.invoice_id) as {
     number: string;
     issue_date: string;
     due_date: string;
-    customer_id: number;
   };
-  const customer = getCustomer(db, invoice.customer_id);
+  const kept = db.prepare('SELECT seller_snapshot, buyer_snapshot FROM dunning_notices WHERE id = ?').get(notice.id) as {
+    seller_snapshot: string | null;
+    buyer_snapshot: string | null;
+  };
+  const { seller, customer } = pdfParties(
+    kept.seller_snapshot !== null && kept.buyer_snapshot !== null
+      ? { seller: JSON.parse(kept.seller_snapshot) as SellerParty, buyer: JSON.parse(kept.buyer_snapshot) as BuyerParty }
+      : invoiceParties(db, notice.invoice_id, liveSeller),
+  );
   const page = new Page();
 
-  page.text('F2', 26, M, 78, '0815');
-  page.text('F3', 6.5, M, 92, `${seller.name.toUpperCase()} · STANDARD BUSINESS SOFTWARE`, 0.45);
-  page.textRight('F4', 13, R, 78, notice.level_name.toUpperCase());
-  page.line(M, 106, R, 0.8, 0.2);
+  letterhead(page, seller.name, notice.level_name.toUpperCase());
   page.text('F1', 7, M, 122, [seller.name, ...seller.addressLines].join(' · '), 0.45);
 
   let y = 150;

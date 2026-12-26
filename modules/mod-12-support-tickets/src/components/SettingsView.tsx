@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { MailboxStatus } from '../../shared/types';
 import { api, ApiError, type SettingsView as SettingsData } from '../api';
 import { fmtDateTime } from '../format';
+import { EraseRequester } from './EraseRequester';
 
 /**
  * How the desk talks to requesters — a manager's screen: satisfaction
@@ -60,7 +61,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
       return 'Saved.';
     });
 
-  if (!data || !mailbox) return error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (!data || !mailbox) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
   const { settings } = data;
 
   return (
@@ -76,7 +77,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {notice && <div className="mono table__id">{notice}</div>}
 
       <div className="section-title mono">SATISFACTION RATINGS</div>
@@ -110,7 +111,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
             New mail opens a ticket; a reply with <span className="mono">[TKT-…]</span> in the subject lands on that ticket — as an internal note when it is not from the requester. Auto-replies and
             bounces are ignored. Each message is taken once, then marked read in the mailbox.
           </p>
-          {mailbox.connections_error && <div className="resource__error mono">PS-05: {mailbox.connections_error}</div>}
+          {mailbox.connections_error && <div className="resource__error mono" role="alert">PS-05: {mailbox.connections_error}</div>}
           <div className="policy-grid">
             <label className="field">
               <span className="field__label mono">MAILBOX</span>
@@ -204,6 +205,13 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
         Stored in this module's database, so a backup carries them{data.files_configured ? '; PS-06 keeps a copy of each' : ''}. Limits are set with{' '}
         <span className="mono">ATTACHMENT_MAX_BYTES</span> and <span className="mono">ATTACHMENTS_PER_MESSAGE</span>.
       </p>
+      {data.files_pending > 0 && (
+        <p className="resource__desc">
+          {data.files_pending} cop{data.files_pending === 1 ? 'y' : 'ies'} of erased files still in PS-06. This is tried again every few minutes until PS-06 has deleted them.
+        </p>
+      )}
+
+      <EraseRequester onAuthLost={onAuthLost} onErased={() => void load()} />
     </div>
   );
 }

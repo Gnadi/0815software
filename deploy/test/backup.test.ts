@@ -12,6 +12,7 @@
  * package, and the modules that keep files beside the database must copy those
  * too. Offline by construction — it reads source files, it boots nothing.
  */
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -103,10 +104,12 @@ describe('deploy/backup.sh and backup.mjs', () => {
     expect(mjs).not.toMatch(/ps01.*ps02/);
   });
 
-  it('takes the stack directory as an argument, so it can back up a customer', () => {
-    // Generated stacks live outside deploy/; running it there used to target
-    // the reference stack in deploy/ instead — or nothing at all.
-    expect(sh).toContain('"${1:-$(dirname "$0")}"');
+  it('takes the stack directory as an argument, and does nothing without one', () => {
+    // Generated stacks live outside deploy/; a cron line that forgot the
+    // folder must not end in a backup of nothing at all.
+    const res = spawnSync('sh', [fileURLToPath(new URL('../backup.sh', import.meta.url))], { encoding: 'utf8' });
+    expect(res.status).not.toBe(0);
+    expect(res.stderr).toMatch(/which stack/);
   });
 
   it('drives every package the same way: node scripts/backup.mjs, without npm', () => {

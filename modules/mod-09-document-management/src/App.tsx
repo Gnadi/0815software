@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { UserProfile } from '../shared/types';
-import { api, ApiError } from './api';
+import { api } from './api';
 import { Login } from './components/Login';
 import { MattersList } from './components/MattersList';
 import { MatterDetail } from './components/MatterDetail';
+import { ChangeLog } from './components/ChangeLog';
 import { DocumentDetail } from './components/DocumentDetail';
 import { DocumentsView } from './components/DocumentsView';
 import { UsersView } from './components/UsersView';
@@ -11,6 +12,8 @@ import { Account } from './components/Account';
 import { RetentionView } from './components/RetentionView';
 import { SettingsView } from './components/SettingsView';
 import { SharePage } from './components/SharePage';
+import { NotRunning, SignInAgain, useSession } from './session';
+import { useView, type Screens } from './view';
 
 export type View =
   | { name: 'matters' }
@@ -20,6 +23,7 @@ export type View =
   | { name: 'users' }
   | { name: 'retention' }
   | { name: 'settings' }
+  | { name: 'changes' }
   | { name: 'account' };
 
 /** A share link (/s/<token>) is the public page — no login, no shell. */
@@ -29,37 +33,42 @@ export function App() {
   return <Signed />;
 }
 
+/** Every screen, and what its address carries (src/view.ts). */
+const SCREENS: Screens<View> = {
+  matters: [],
+  matter: ['id'],
+  document: ['id'],
+  documents: [],
+  users: [],
+  retention: [],
+  settings: [],
+  changes: [],
+  account: [],
+};
+
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => View> = {
+  documents: (id) => ({ name: 'document', id: Number(id) }),
+  matters: (id) => ({ name: 'matter', id: Number(id) }),
+};
+
 function Signed() {
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [loggedOut, setLoggedOut] = useState(false);
-  const [view, setView] = useState<View>({ name: 'matters' });
+  const { view, setView, go, restart } = useView<View>(SCREENS, { name: 'matters' });
 
-  const loadProfile = useCallback(async () => {
-    try {
-      const { user: profile } = await api.me();
-      setUser(profile);
-      setLoggedOut(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
-      else throw err;
-    }
-  }, []);
+  const session = useSession(async () => {
+    const { user: profile } = await api.me();
+    setUser(profile);
+    return profile.username;
+  }, restart);
+  const { onAuthLost } = session;
 
-  useEffect(() => {
-    void loadProfile();
-  }, [loadProfile]);
-
-  const onAuthLost = useCallback(() => {
-    setUser(null);
-    setView({ name: 'matters' });
-    setLoggedOut(true);
-  }, []);
-
-  if (loggedOut) {
-    return <Login onSuccess={() => void loadProfile()} />;
-  }
-  if (!user) {
-    return <div className="boot mono">LOADING…</div>;
+  if (!session.running || !user) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
   }
 
   const nav: { view: View; label: string }[] = [
@@ -70,6 +79,7 @@ function Signed() {
           { view: { name: 'users' } as View, label: 'Users' },
           { view: { name: 'retention' } as View, label: 'Retention' },
           { view: { name: 'settings' } as View, label: 'Settings' },
+          { view: { name: 'changes' } as View, label: 'Change log' },
         ]
       : []),
     { view: { name: 'account' }, label: 'Account' },
@@ -79,6 +89,9 @@ function Signed() {
 
   return (
     <div className="shell">
+      <SignInAgain session={session}>
+        <Login onSuccess={session.start} />
+      </SignInAgain>
       <aside className="sidebar">
         <div className="sidebar__brand mono">
           <span className="sidebar__num">MOD-09</span>
@@ -89,7 +102,7 @@ function Signed() {
             <button
               key={target.name}
               className={`sidebar__item mono ${target.name === activeNav ? 'is-active' : ''}`}
-              onClick={() => setView(target)}
+              onClick={() => go(target)}
             >
               {label}
             </button>
@@ -103,7 +116,7 @@ function Signed() {
           <button
             className="sidebar__logout mono"
             onClick={() => {
-              void api.logout().then(onAuthLost);
+              void session.signOut(api.logout);
             }}
           >
             LOG OUT ↗
@@ -134,9 +147,10 @@ function Signed() {
         {view.name === 'documents' && (
           <DocumentsView onOpen={(id) => setView({ name: 'document', id })} onAuthLost={onAuthLost} />
         )}
-        {view.name === 'users' && <UsersView onAuthLost={onAuthLost} />}
+        {view.name === 'users' && <UsersView me={user.id} onAuthLost={onAuthLost} />}
         {view.name === 'retention' && <RetentionView onOpenDocument={(id) => setView({ name: 'document', id })} onAuthLost={onAuthLost} />}
         {view.name === 'settings' && <SettingsView onAuthLost={onAuthLost} />}
+        {view.name === 'changes' && <ChangeLog records={RECORDS} onOpen={setView} onAuthLost={onAuthLost} />}
         {view.name === 'account' && <Account user={user} onAuthLost={onAuthLost} />}
       </main>
     </div>

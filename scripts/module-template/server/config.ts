@@ -1,3 +1,4 @@
+import { peerCallersFromEnv, type PeerTokens } from './peer-callers.js';
 import type { AuthConfig } from './auth.js';
 import { shellOriginsFromEnv } from './hardening.js';
 import type { PlatformConfig } from './platform.js';
@@ -17,12 +18,14 @@ export interface ServerConfig {
   auth: AuthConfig;
   platform: PlatformConfig;
   /**
-   * PEER_TOKEN: the stack-wide credential modules present to EACH OTHER —
+   * PEER_TOKEN: what this module presents to OTHER MODULES, its own —
    * summaries, inboxes, transfers, the shell handoff. Not a Platform Service
    * credential: that is PLATFORM_SERVICE_TOKEN, this module's own, which each
    * service grants only what this module calls.
    */
   peerToken?: string;
+  /** Who may ask THIS module for something, and for what (PEER_CALLERS). */
+  peerCallers?: PeerTokens;
   sso: SsoConfig;
   /** MCP_ALLOWED: the operator's brake on the MCP server (server/mcp.ts); default true. */
   mcpAllowed: boolean;
@@ -79,6 +82,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       password: env.ADMIN_PASSWORD ?? 'admin',
       secret: env.SESSION_SECRET ?? 'dev-secret-change-me',
       ttlHours: numberFromEnv('SESSION_TTL_HOURS', env.SESSION_TTL_HOURS, 12, 1, 8760),
+      // With SSO: how often a session is asked about again at PS-01, and how
+      // long it outlives a PS-01 that does not answer (auth.ts: openSessions).
+      revalidateSeconds: numberFromEnv('SESSION_REVALIDATE_SECONDS', env.SESSION_REVALIDATE_SECONDS, 60, 5, 3600),
+      revalidateGraceSeconds: numberFromEnv('SESSION_REVALIDATE_GRACE_SECONDS', env.SESSION_REVALIDATE_GRACE_SECONDS, 900, 0, 86400),
       secureCookie: env.COOKIE_SECURE !== undefined ? env.COOKIE_SECURE === 'true' : env.NODE_ENV === 'production',
     },
     sso: {
@@ -87,6 +94,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       identityPermission: env.IDENTITY_PERMISSION || undefined,
     },
     peerToken: env.PEER_TOKEN || undefined,
+    peerCallers: peerCallersFromEnv(env),
     mcpAllowed: booleanFromEnv('MCP_ALLOWED', env.MCP_ALLOWED, true),
     platform: {
       auditUrl: env.AUDIT_URL || undefined,

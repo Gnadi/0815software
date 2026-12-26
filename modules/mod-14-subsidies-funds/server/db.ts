@@ -1,4 +1,7 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
+import { bringUp } from './schema.js';
+import { SCHEMA_VERSION } from './schema-version.js';
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -23,7 +26,10 @@ import Database from 'better-sqlite3';
  * 3. DISBURSEMENTS ARE APPEND-ONLY TRANCHES. Recording money we received
  *    inserts a `disbursements` row; nothing mutates a running total. An
  *    over-disbursement is rejected inside the transaction, so a rejected
- *    tranche writes nothing at all.
+ *    tranche writes nothing at all. What changes after the award — a grant
+ *    reduced, money paid back, a tranche entered wrongly — is a row in
+ *    `award_corrections`, never an edit: a correction taken back is one more
+ *    row, and `corrections_in_force` is the list without those.
  *
  * 4. IMPOSSIBLE STATES ARE UNREPRESENTABLE. CHECK constraints keep the
  *    money non-negative, the funding rate in 0–100, and force an approved
@@ -32,8 +38,15 @@ import Database from 'better-sqlite3';
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
+  bringUp(db, SCHEMA_VERSION, schema);
+  return db;
+}
 
+function schema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS programs (
       id                   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -64,6 +77,11 @@ export function openDb(path: string): Database.Database {
       reference             TEXT,
       notes                 TEXT,
       created_at            TEXT NOT NULL,
+      -- The programme's terms as they were when the application left draft:
+      -- a new round with another rate must not move what was applied for.
+      -- NULL while it is a draft, which follows the programme.
+      submitted_funding_rate    INTEGER,
+      submitted_max_grant_cents INTEGER,
       -- An approved application always carries an approved amount, and only
       -- an approved one may: the two facts are frozen together.
       CHECK ((status = 'approved') = (approved_amount_cents IS NOT NULL))
@@ -99,6 +117,28 @@ export function openDb(path: string): Database.Database {
     );
     CREATE INDEX IF NOT EXISTS idx_disbursements_application ON disbursements (application_id);
 
+    -- Append-only: what became of the award after it was granted. One that was
+    -- itself wrong is taken back by a 'cancelled' row naming it.
+    CREATE TABLE IF NOT EXISTS award_corrections (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      application_id  INTEGER NOT NULL REFERENCES applications(id),
+      kind            TEXT NOT NULL CHECK (kind IN ('reduction','repayment','tranche_cancelled','cancelled')),
+      amount_cents    INTEGER NOT NULL CHECK (amount_cents > 0),
+      disbursement_id INTEGER REFERENCES disbursements(id),
+      correction_id   INTEGER REFERENCES award_corrections(id),
+      effective_on    TEXT NOT NULL,
+      reason          TEXT NOT NULL,
+      actor           TEXT NOT NULL,
+      created_at      TEXT NOT NULL,
+      CHECK ((kind = 'tranche_cancelled') = (disbursement_id IS NOT NULL)),
+      CHECK ((kind = 'cancelled') = (correction_id IS NOT NULL))
+    );
+    CREATE INDEX IF NOT EXISTS idx_corrections_application ON award_corrections (application_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_corrections_cancelled ON award_corrections (correction_id) WHERE correction_id IS NOT NULL;
+    CREATE VIEW IF NOT EXISTS corrections_in_force AS
+      SELECT c.* FROM award_corrections c
+       WHERE c.kind <> 'cancelled' AND NOT EXISTS (SELECT 1 FROM award_corrections x WHERE x.correction_id = c.id);
+
     -- Post-award reporting obligations. 'done' is a genuine mutable flag
     -- (the one thing we toggle); its overdue/upcoming state is DERIVED from
     -- the injected clock at read time, never stored.
@@ -121,5 +161,24 @@ export function openDb(path: string): Database.Database {
     );
   `);
 
-  return db;
+  // Databases from before the terms were kept: the programme as it stands now
+  // is the only record left of what those applications were submitted under.
+  const columns = (db.pragma('table_info(applications)') as { name: string }[]).map((c) => c.name);
+  if (!columns.includes('submitted_funding_rate')) {
+    db.transaction(() => {
+      db.exec(`
+        ALTER TABLE applications ADD COLUMN submitted_funding_rate INTEGER;
+        ALTER TABLE applications ADD COLUMN submitted_max_grant_cents INTEGER;
+        UPDATE applications SET
+          submitted_funding_rate = (SELECT funding_rate FROM programs p WHERE p.id = program_id),
+          submitted_max_grant_cents = (SELECT max_grant_cents FROM programs p WHERE p.id = program_id)
+         WHERE status <> 'draft';
+      `);
+    })();
+  }
+  appendOnly(db, {
+    application_events: { goesWith: ['applications', 'application_id'] },
+    disbursements: { goesWith: ['applications', 'application_id'] },
+    award_corrections: {},
+  });
 }

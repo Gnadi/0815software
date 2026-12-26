@@ -107,3 +107,22 @@ describe('cancelling and recording a payment name the person', () => {
     }
   });
 });
+
+describe('a number is used or not drawn at all', () => {
+  it('leaves the draft without one when freezing the invoice fails, and the next gets it', () => {
+    const db = openDb(':memory:');
+    const draft = (n: number) => {
+      const customerId = Number(db.prepare("INSERT INTO customers (name, address, created_at) VALUES (?, 'Weg 1', '2026-01-01T00:00:00Z')").run(`Kunde ${n}`).lastInsertRowid);
+      return createDraft(db, { customerId, paymentTermsDays: 14, note: null, lines: [{ description: 'Beratung', quantity: 1, unitPriceCents: 10000, vatRate: 19 }] });
+    };
+    const [broken, next] = [draft(1), draft(2)];
+    expect(() =>
+      finalizeInvoice(db, broken, '2026-10-20', undefined, () => {
+        throw new Error('freezing failed');
+      }),
+    ).toThrow('freezing failed');
+    expect(db.prepare('SELECT status, number, issue_date FROM invoices WHERE id = ?').get(broken)).toEqual({ status: 'draft', number: null, issue_date: null });
+    expect(finalizeInvoice(db, next, '2026-10-20').number).toBe('INV-2026-0001');
+    expect(finalizeInvoice(db, broken, '2026-10-20').number).toBe('INV-2026-0002');
+  });
+});

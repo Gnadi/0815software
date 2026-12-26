@@ -1,7 +1,7 @@
-import { timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { isGlobalRole, isMatterRole, type DocumentDetail, type GlobalRole, type UserProfile } from '../shared/types.js';
 import {
@@ -18,6 +18,11 @@ import {
   crossSiteWrite,
   type SessionConfig,
 } from './auth.js';
+import { peerMay, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
+import { mountChangeLog } from './change-log.js';
+import { createMirror, type Mirror } from './mirror.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import {
   addMember,
@@ -25,7 +30,6 @@ import {
   addVersion,
   createDocument,
   createMatter,
-  createUser,
   documentDetail,
   DomainError,
   getMatter,
@@ -33,7 +37,6 @@ import {
   listMatters,
   listMembers,
   listTags,
-  listUsers,
   removeMember,
   removeTag,
   requireDocumentAccess,
@@ -45,6 +48,7 @@ import {
   type BaseDetail,
   type UploadInput,
 } from './docs.js';
+import { createAccount, listAccounts, profileById, setAccountPassword, updateAccount } from './accounts.js';
 import { blobPath, writeBlob } from './storage.js';
 import { INLINE_TYPES, type FileFormat } from './extract.js';
 import { refreshText, reindexDocument, storeVersionText } from './search.js';
@@ -83,6 +87,9 @@ import { moduleSummary } from './summary.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
 
+/** The two routes that take a file's bytes as the request body. */
+const UPLOAD_PATH = /^\/api\/(?:matters\/[^/]+\/documents|documents\/[^/]+\/versions)\/?$/i;
+
 interface UserRow {
   id: number;
   username: string;
@@ -91,6 +98,7 @@ interface UserRow {
   password_hash: string;
   token_version: number;
   created_at: string;
+  disabled_at: string | null;
 }
 
 const MIN_PASSWORD_LENGTH = 8;
@@ -125,14 +133,18 @@ export interface AppOptions {
   staticDir?: string;
   /** Optional Platform Services integration; defaults to a no-op (standalone). */
   platform?: PlatformHooks;
+  /** The copies in PS-06 and PS-09; index.ts passes the one it also runs on a timer. */
+  mirror?: Mirror;
   /**
-   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
+   * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens GET /api/summary — the shell's read of this
    * module. Unset means the endpoint is closed, which is the standalone
    * default. There is no handoff route here: this module's users are not
    * staff, so it is not embeddable.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
+  /** The example accounts are loaded: the sign-in screen may print them. */
+  demoAccounts?: boolean;
   /** The clock retention and share links are measured against (tests inject one). */
   now?: () => number;
 }
@@ -145,7 +157,9 @@ export function createApp({
   maxUploadBytes,
   staticDir,
   platform = noopPlatform,
+  mirror = createMirror(db, storageDir, platform),
   serviceToken,
+  demoAccounts = false,
   now = Date.now,
 }: AppOptions): express.Express {
   // Compute the equal-work dummy hash now, at startup and off the event loop,
@@ -165,7 +179,10 @@ export function createApp({
     if (hardening.trustProxy > 0) app.set('trust proxy', hardening.trustProxy);
     app.use(hardeningMiddleware(hardening));
   }
-  app.use(express.json({ limit: '256kb' }));
+  // Not for an uploaded file: one that is JSON would be read here, and the
+  // upload route found its body empty.
+  const json = express.json({ limit: '256kb' });
+  app.use((req, res, next) => (req.method === 'POST' && UPLOAD_PATH.test(req.path) ? next() : json(req, res, next)));
 
   // Raw body parser used only by upload routes. Bytes come in as the
   // request body; metadata (title, filename, tags) rides on the query
@@ -201,6 +218,11 @@ export function createApp({
     }
   });
 
+  // What the sign-in screen may print, before anyone has signed in.
+  app.get('/api/auth-mode', (_req, res) => {
+    res.json({ demoAccounts });
+  });
+
   app.post('/api/login', (req, res, next) => {
     void (async () => {
       const { username, password } = (req.body ?? {}) as Record<string, unknown>;
@@ -213,7 +235,9 @@ export function createApp({
       // reveal whether an account exists. The await keeps that work off the
       // event loop — see server/auth.ts.
       const ok = await verifyPassword(password, user ? user.password_hash : await dummyPasswordHash());
-      if (!user || !ok) {
+      // A disabled account answers exactly like a wrong password: who works
+      // here, or used to, is nothing the sign-in screen tells.
+      if (!user || !ok || user.disabled_at !== null) {
         res.status(401).json({ error: 'Invalid username or password' });
         return;
       }
@@ -233,15 +257,9 @@ export function createApp({
   // There is no handoff here. This module's users are not staff, so a staff
   // shell has no principal to sign in as, and it is not embeddable
   // (docs/PLATFORM-READINESS.md, item C1).
-  //
-  // The constant-time compare is local rather than imported from `handoff.ts`:
-  // that file does not exist here, because this module cannot do a handoff at
-  // all — its sessions carry a shape a shell has no principal for.
-  const tokenMatches = (provided: string): boolean => {
-    const a = Buffer.from(provided);
-    const b = Buffer.from(serviceToken ?? '');
-    return a.length === b.length && timingSafeEqual(a, b);
-  };
+
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: session.secret, audit: platform.audit });
 
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
@@ -260,8 +278,7 @@ export function createApp({
       next();
       return;
     }
-        const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !tokenMatches(provided)) {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], 'read')) {
       res.status(401).json({ error: 'Service token required' });
       return;
     }
@@ -331,7 +348,7 @@ export function createApp({
     const claims = token ? verifyToken(session, token) : null;
     if (claims) {
       const user = userById.get(claims.userId) as UserRow | undefined;
-      if (user && user.token_version === claims.tokenVersion && ledger.isLive(claims.sessionId)) {
+      if (user && user.disabled_at === null && user.token_version === claims.tokenVersion && ledger.isLive(claims.sessionId)) {
         // A write another site's page made with this cookie (auth.ts).
         if (crossSiteWrite(req, hardening?.corsOrigins ?? [])) {
           res.status(403).json({ error: 'Cross-site request refused' });
@@ -345,6 +362,8 @@ export function createApp({
     }
     res.status(401).json({ error: 'Authentication required' });
   });
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => me(res).username, mayRead: (res) => me(res).role === 'admin' });
 
   app.post('/api/logout', (_req, res) => {
     // Revoked, not only cleared: a copy of this cookie is worth nothing afterwards.
@@ -393,18 +412,12 @@ export function createApp({
   const afterUpload = (req: Request, user: AuthUser, base: BaseDetail): DocumentDetail => {
     const version = base.versions[base.versions.length - 1]!;
     const bytes = req.body as Buffer;
-    const text = storeVersionText(db, version.id, bytes, version.content_type, version.filename);
+    storeVersionText(db, version.id, bytes, version.content_type, version.filename);
     reindexDocument(db, base.document.id);
-    void platform.documentUploaded({
-      actor: `user:${user.id}`,
-      docId: base.document.id,
-      matterId: base.document.matter_id,
-      version: version.version_no,
-      bytes,
-      contentType: version.content_type,
-      title: base.document.title,
-      text: text.text,
-    });
+    void platform.audit({ actor: `user:${user.id}`, action: 'document.uploaded', resource: `document:${base.document.id}`, metadata: { version: version.version_no, title: base.document.title } });
+    mirror.version(base.document.id, version.version_no);
+    mirror.document(base.document.id);
+    void mirror.sync();
     return detailOf(user, base.document.id);
   };
 
@@ -442,7 +455,7 @@ export function createApp({
 
   // ── Users (directory for all; management for admins) ──────────────────
   app.get('/api/users', (_req, res) => {
-    res.json({ users: listUsers(db) });
+    res.json({ users: listAccounts(db) });
   });
 
   app.post('/api/users', (req, res, next) => {
@@ -458,8 +471,53 @@ export function createApp({
     if (password.length < MIN_PASSWORD_LENGTH) {
       throw new DomainError(422, `password must be at least ${MIN_PASSWORD_LENGTH} characters`);
     }
-    const id = createUser(db, { username, name, role, passwordHash: await hashPassword(password) });
-    res.status(201).json({ user: db.prepare('SELECT id, username, name, role, created_at FROM users WHERE id = ?').get(id) });
+    const id = createAccount(db, { username, name, role, passwordHash: await hashPassword(password) }, me(res).id);
+    void platform.audit({ actor: `user:${me(res).id}`, action: 'user.created', resource: `user:${id}`, metadata: { role } });
+    res.status(201).json({ user: profileById(db, id) });
+    })().catch(next);
+  });
+
+  // Role, name, and whether the person may sign in at all (server/accounts.ts).
+  app.put('/api/users/:id', (req, res) => {
+    requireAdmin(res);
+    const id = idParam(req.params.id);
+    if (id === null) throw new DomainError(404, 'User not found');
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (b.role !== undefined && (typeof b.role !== 'string' || !isGlobalRole(b.role))) throw new DomainError(422, 'role must be "admin" or "member"');
+    if (b.disabled !== undefined && typeof b.disabled !== 'boolean') throw new DomainError(422, 'disabled must be true or false');
+    if (b.name !== undefined && !str(b.name)) throw new DomainError(422, 'name must not be empty');
+    updateAccount(
+      db,
+      id,
+      { role: b.role as GlobalRole | undefined, disabled: b.disabled as boolean | undefined, name: str(b.name) },
+      me(res).id,
+    );
+    if (b.disabled === true) ledger.revokeSubject(String(id));
+    void platform.audit({
+      actor: `user:${me(res).id}`,
+      action: b.disabled === true ? 'user.disabled' : b.disabled === false ? 'user.enabled' : 'user.updated',
+      resource: `user:${id}`,
+      metadata: b.role === undefined ? {} : { role: b.role },
+    });
+    res.json({ user: profileById(db, id) });
+  });
+
+  // An administrator sets someone's password — there is no reset by mail here.
+  app.post('/api/users/:id/password', (req, res, next) => {
+    void (async () => {
+      requireAdmin(res);
+      const id = idParam(req.params.id);
+      if (id === null || !userById.get(id)) throw new DomainError(404, 'User not found');
+      const password = ((req.body ?? {}) as Record<string, unknown>).password;
+      if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
+        throw new DomainError(422, `password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+      }
+      setAccountPassword(db, id, await hashPassword(password), me(res).id);
+      ledger.revokeSubject(String(id));
+      void platform.audit({ actor: `user:${me(res).id}`, action: 'user.password_set', resource: `user:${id}` });
+      // Their own: keep this browser signed in, as changing it under Account does.
+      if (id === me(res).id) issueSession(res, userById.get(id) as UserRow);
+      res.json({ ok: true });
     })().catch(next);
   });
 
@@ -522,7 +580,7 @@ export function createApp({
     const { rows, total } = listDocuments(
       db,
       actor(res),
-      { matterId, tag: str(req.query.tag), search: str(req.query.search) },
+      { matterId, tag: str(req.query.tag) && tagText(String(req.query.tag)), search: str(req.query.search) },
       page,
     );
     res.json({ documents: rows, total, ...page });
@@ -565,7 +623,7 @@ export function createApp({
   app.get('/api/search', (req, res) => {
     const matterId = str(req.query.matter) ? idParam(String(req.query.matter)) ?? undefined : undefined;
     const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 200) : '';
-    res.json({ hits: searchDocuments(db, actor(res), q, { matterId, tag: str(req.query.tag) }) });
+    res.json({ hits: searchDocuments(db, actor(res), q, { matterId, tag: str(req.query.tag) && tagText(String(req.query.tag)) }) });
   });
 
   // ── Preview ─────────────────────────────────────────────────────────────
@@ -628,7 +686,9 @@ export function createApp({
     requireAdmin(res);
     const id = idParam(req.params.id);
     if (id === null) throw new DomainError(404, 'Retention class not found');
-    res.json({ class: updateClass(db, actor(res), id, (req.body ?? {}) as Record<string, unknown>) });
+    const changed = updateClass(db, mirror, actor(res), id, (req.body ?? {}) as Record<string, unknown>);
+    void mirror.sync();
+    res.json({ class: changed });
   });
 
   app.delete('/api/retention-classes/:id', (req, res) => {
@@ -642,7 +702,9 @@ export function createApp({
   app.put('/api/documents/:id/retention', (req, res) => {
     const id = idParam(req.params.id);
     if (id === null) throw new DomainError(404, 'Document not found');
-    res.json({ retention: setDocumentRetention(db, actor(res), id, (req.body ?? {}) as Record<string, unknown>, now()) });
+    const retention = setDocumentRetention(db, mirror, actor(res), id, (req.body ?? {}) as Record<string, unknown>, now());
+    void mirror.sync();
+    res.json({ retention });
   });
 
   app.post('/api/documents/:id/legal-hold', (req, res) => {
@@ -690,7 +752,7 @@ export function createApp({
       if (((req.body ?? {}) as Record<string, unknown>).confirm !== true) {
         throw new DomainError(422, 'Validation failed', [{ field: 'confirm', message: 'disposal destroys every version for good — confirm it' }]);
       }
-      res.json({ disposal: await disposeDocument(db, storageDir, platform, actor(res), id, now()) });
+      res.json({ disposal: await disposeDocument(db, storageDir, platform, mirror, actor(res), id, now()) });
     })().catch(next);
   });
 
@@ -707,7 +769,11 @@ export function createApp({
   // Read every version again — after the readers improved, or to repair.
   app.post('/api/admin/reindex', (_req, res) => {
     requireAdmin(res);
-    res.json(refreshText(db, storageDir, { all: true }));
+    const outcome = refreshText(db, storageDir, { all: true });
+    // What PS-06 and PS-09 lack, or have too much, is put right as well.
+    mirror.everything();
+    void mirror.sync();
+    res.json(outcome);
   });
 
   // Download the current version, or ?version=N for a specific one.
@@ -739,7 +805,7 @@ export function createApp({
   app.delete('/api/documents/:id/tags/:tag', (req, res) => {
     const id = idParam(req.params.id);
     if (id === null) throw new DomainError(404, 'Document not found');
-    const tag = req.params.tag.trim().toLowerCase();
+    const tag = tagText(req.params.tag);
     const document = removeTag(db, actor(res), id, tag);
     reindexDocument(db, id);
     res.json({ document });
@@ -751,7 +817,8 @@ export function createApp({
     if (id === null) throw new DomainError(404, 'Document not found');
     softDeleteDocument(db, actor(res), id);
     // Out of PS-09 too; the PS-06 copy stays with the local one until disposal.
-    void platform.documentRemoved(id);
+    mirror.document(id);
+    void mirror.sync();
     res.json({ ok: true });
   });
 
@@ -790,6 +857,11 @@ export function createApp({
       res.status(413).json({ error: 'Upload exceeds the maximum allowed size' });
       return;
     }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
+      return;
+    }
     console.error(err);
     res.status(500).json({ error: 'Internal server error' });
   });
@@ -799,9 +871,12 @@ export function createApp({
 
 // ── Upload / download helpers ────────────────────────────────────────────
 
+/** One spelling per tag: a Mac sends "ä" as two characters, everything else as one. */
+const tagText = (raw: string): string => raw.normalize('NFC').trim().toLowerCase();
+
 function normalizeTag(body: Record<string, unknown>): string {
-  const tag = typeof body.tag === 'string' ? body.tag.trim().toLowerCase() : '';
-  if (tag === '' || tag.length > 40 || !/^[a-z0-9][a-z0-9 _-]*$/.test(tag)) {
+  const tag = typeof body.tag === 'string' ? tagText(body.tag) : '';
+  if (tag === '' || tag.length > 40 || !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} _-]*$/u.test(tag)) {
     throw new DomainError(422, 'tag must be 1–40 chars: letters, digits, spaces, dashes, underscores');
   }
   return tag;

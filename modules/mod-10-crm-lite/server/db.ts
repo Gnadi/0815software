@@ -1,4 +1,7 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
+import { bringUp } from './schema.js';
+import { SCHEMA_VERSION } from './schema-version.js';
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -28,8 +31,15 @@ import Database from 'better-sqlite3';
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
+  bringUp(db, SCHEMA_VERSION, schema);
+  return db;
+}
 
+function schema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS companies (
       id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -117,10 +127,14 @@ export function openDb(path: string): Database.Database {
     );
     CREATE INDEX IF NOT EXISTS idx_deal_assignments_deal ON deal_assignments (deal_id, id);
   `);
+  // Who moved the deal (rule 4); NULL on history from before this was kept.
+  if (!columns('deal_stage_events').includes('actor')) db.exec('ALTER TABLE deal_stage_events ADD COLUMN actor TEXT');
   if (!columns('companies').includes('party_id')) {
     db.exec('ALTER TABLE companies ADD COLUMN party_id INTEGER');
     db.exec('CREATE INDEX IF NOT EXISTS idx_companies_party ON companies (party_id)');
   }
-
-  return db;
+  appendOnly(db, {
+    deal_stage_events: { goesWith: ['deals', 'deal_id'] },
+    deal_assignments: { goesWith: ['deals', 'deal_id'] },
+  });
 }

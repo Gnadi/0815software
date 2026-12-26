@@ -5,6 +5,7 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
+import { getEntry, rangeSummary } from '../server/tracking.js';
 import type { AuthConfig } from '../server/auth.js';
 import { billableCents, weekStartOf } from '../shared/time.js';
 import type { Employee, Project, TimeEntry, TimesheetDetail } from '../shared/types.js';
@@ -108,6 +109,25 @@ describe('time is stored as integer minutes', () => {
   });
 });
 
+describe('one booking sent twice', () => {
+  it('is one entry when the app names it, and two when it does not', async () => {
+    const employee_id = (await request(app).post('/api/employees').set('Cookie', cookie).send({ name: 'Doris Doppelklick' })).body.id;
+    const project_id = await makeProject('Double click', 10000);
+    const values = { employee_id, project_id, entry_date: '2031-03-03', minutes: 60, client_id: 'a1b2c3d4e5f6' };
+    const first = await addEntry(values);
+    const again = await addEntry(values);
+    expect([first.status, again.status]).toEqual([201, 200]);
+    expect(again.body.id).toBe(first.body.id);
+    const day = async () => (await request(app).get(`/api/day?employee_id=${employee_id}&date=2031-03-03`).set('Cookie', cookie)).body.total_minutes;
+    expect(await day()).toBe(60);
+
+    // The same hour booked again on purpose carries a name of its own.
+    expect((await addEntry({ ...values, client_id: 'f6e5d4c3b2a1' })).status).toBe(201);
+    expect(await day()).toBe(120);
+    expect((await addEntry({ ...values, client_id: 'x' })).status).toBe(422);
+  });
+});
+
 describe('the 24h/day cap is enforced across multiple entries', () => {
   it('a second entry that pushes the (employee, date) total over 1440 min → 422', async () => {
     const emp = await makeEmployee('Cap Tester');
@@ -176,6 +196,24 @@ describe('billable amount is derived with documented rounding', () => {
 });
 
 describe('rollups are derived by query and match hand-computed fixtures', () => {
+  it('a range summary, added up by the database, is the sum of the entries as they are shown', () => {
+    const entries = (db.prepare('SELECT id FROM time_entries').all() as { id: number }[]).map((e) => getEntry(db, e.id));
+    expect(entries.length).toBeGreaterThan(20);
+    const sum = (rows: typeof entries) => ({
+      total_minutes: rows.reduce((s, e) => s + e.minutes, 0),
+      billable_minutes: rows.reduce((s, e) => s + (e.billable ? e.minutes : 0), 0),
+      billable_cents: rows.reduce((s, e) => s + e.billable_cents, 0),
+      entry_count: rows.length,
+    });
+    const range = rangeSummary(db, '0000-01-01', '9999-12-31');
+    const { entry_count: _n, ...all } = sum(entries);
+    expect(range).toMatchObject(all);
+    for (const p of range.by_project) expect(p).toMatchObject(sum(entries.filter((e) => e.project_id === p.project_id)));
+    for (const p of range.by_employee) expect(p).toMatchObject(sum(entries.filter((e) => e.employee_id === p.employee_id)));
+    expect(range.by_project.reduce((s, p) => s + p.entry_count, 0)).toBe(entries.length);
+    expect(rangeSummary(db, '1990-01-01', '1990-01-02')).toMatchObject({ by_project: [], by_employee: [], total_minutes: 0, billable_cents: 0 });
+  });
+
   it('per-project and per-employee rollups sum the underlying entries', async () => {
     const emp = await makeEmployee('Rollup Tester');
     const proj = await makeProject('Rollup Project', 6000); // €60/h
@@ -273,6 +311,26 @@ describe('weekly approval locks an approved week', () => {
     const still = await request(app).get(`/api/entries/${entryId}`).set('Cookie', cookie);
     expect((still.body as TimeEntry).minutes).toBe(120);
     expect((still.body as TimeEntry).locked).toBe(true);
+  });
+});
+
+describe('an entry moved between weeks', () => {
+  it('neither leaves an approved week nor enters one', async () => {
+    const employee_id = await makeEmployee('Wanda Wochenwechsel');
+    const project_id = await makeProject('Moving Project', 6000);
+    const approvedWeek = '2032-03-01';
+    const openWeek = '2032-03-08';
+    const locked = (await addEntry({ employee_id, project_id, entry_date: approvedWeek, minutes: 60 })).body.id as number;
+    const open = (await addEntry({ employee_id, project_id, entry_date: openWeek, minutes: 60 })).body.id as number;
+    for (const step of ['submit', 'approve']) {
+      expect((await request(app).post(`/api/timesheets/${step}`).set('Cookie', cookie).send({ employee_id, week_start: approvedWeek })).status).toBe(200);
+    }
+    const move = (id: number, entry_date: string) =>
+      request(app).put(`/api/entries/${id}`).set('Cookie', cookie).send({ employee_id, project_id, entry_date, minutes: 60 });
+    expect((await move(locked, openWeek)).body.error).toContain('approved');
+    expect((await move(open, approvedWeek)).body.error).toContain('approved');
+    expect((await week(employee_id, approvedWeek)).total_minutes).toBe(60);
+    expect((await move(open, '2032-03-09')).status).toBe(200);
   });
 });
 

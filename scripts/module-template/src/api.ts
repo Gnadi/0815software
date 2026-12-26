@@ -40,7 +40,8 @@ function send(method: string, values?: Record<string, unknown>): RequestInit {
  * What the server says about signing in: with single sign-on the credentials
  * belong to PS-01 Identity, without it to this module's own admin account.
  */
-export type AuthMode = { sso: false } | { sso: true; org: string };
+/** `defaultCredentials`: the shipped admin login still works here — a development install. */
+export type AuthMode = ({ sso: false } | { sso: true; org: string }) & { defaultCredentials: boolean };
 
 export const api = {
   login: (username: string, password: string, otp?: string) =>
@@ -57,5 +58,4 @@ export const api = {
   setStatus: (id: number, status: Exclude<ItemStatus, 'archived'>) =>
     request<Item>(`/api/items/${id}/status`, send('POST', { status })),
   archive: (id: number) => request<Item>(`/api/items/${id}/archive`, send('POST')),
-  remove: (id: number) => request<{ ok: true }>(`/api/items/${id}`, send('DELETE')),
 };

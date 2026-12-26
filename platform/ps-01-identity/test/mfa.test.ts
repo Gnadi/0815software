@@ -6,6 +6,7 @@ import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
 import type { SessionConfig } from '../server/auth.js';
+import { mintMfaTicket } from '../server/mfa.js';
 import { base32Decode, hotp, newTotpSecret, stepAt } from '../server/totp.js';
 import { DEFAULT_THROTTLE } from '../server/throttle.js';
 
@@ -212,6 +213,27 @@ describe('signing in with a second factor', () => {
     clock += 6 * 60_000;
     const late = await request(app).post('/api/login/mfa').send({ mfa_ticket: ticket, otp: codeFor(secret) });
     expect(late.status).toBe(401);
+  });
+
+  it('refuses a ticket whose signature, person or token version is not its own, even with the right code', async () => {
+    const { secret } = await enrol();
+    const member = db.prepare('SELECT * FROM users WHERE email = ?').get(EMAIL) as Parameters<typeof mintMfaTicket>[1];
+    const redeem = (mfa_ticket: string) => request(app).post('/api/login/mfa').send({ mfa_ticket, otp: codeFor(secret) });
+    const [, id, version, expiry, mac] = mintMfaTicket(session, member, clock).split('.') as [string, string, string, string, string];
+
+    const flipped = mac.replace(/^./, (c) => (c === '0' ? '1' : '0'));
+    await redeem(`mfa.${id}.${version}.${expiry}.${flipped}`).expect(401);
+    // The signature of another person's ticket, or of an earlier one of this person.
+    const [, , , , others] = mintMfaTicket(session, { ...member, id: member.id + 1 }, clock).split('.');
+    await redeem(`mfa.${id}.${version}.${expiry}.${others}`).expect(401);
+    await redeem(`mfa.${id}.${version}.${Number(expiry) + 1}.${mac}`).expect(401);
+
+    // A password change ends every ticket in flight; the untouched one worked until then.
+    const ticket = mintMfaTicket(session, member, clock);
+    db.prepare('UPDATE users SET token_version = token_version + 1 WHERE id = ?').run(member.id);
+    await redeem(ticket).expect(401);
+    db.prepare('UPDATE users SET token_version = token_version - 1 WHERE id = ?').run(member.id);
+    await redeem(ticket).expect(200);
   });
 
   it('refuses a forged or tampered ticket', async () => {

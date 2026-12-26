@@ -1,9 +1,11 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import {
   APPLICATION_STATUSES,
+  CORRECTION_KINDS,
   CATEGORIES,
   PROGRAM_STATUSES,
   isApplicationStatus,
@@ -26,8 +28,13 @@ import {
   revokeCookie,
   sessionRoutes,
   type SessionCheck,
+  usesDefaultCredentials,
 } from './auth.js';
-import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
+import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
+import { mountChangeLog } from './change-log.js';
+import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
@@ -39,6 +46,7 @@ import {
   dashboard,
   deleteApplication,
   listApplicationsPage,
+  recordCorrection,
   recordTranche,
   toggleObligation,
   transitionApplication,
@@ -93,7 +101,9 @@ function optText(raw: unknown, field: string, errors: FieldError[], maxLength = 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function reqDate(raw: unknown, field: string, errors: FieldError[]): string {
-  if (typeof raw !== 'string' || !DATE_RE.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) {
+  // Date.parse rolls 30 February over into March instead of refusing it.
+  const day = typeof raw === 'string' && DATE_RE.test(raw) ? new Date(`${raw}T00:00:00Z`) : null;
+  if (typeof raw !== 'string' || !day || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== raw) {
     errors.push({ field, message: `${field} must be a date in YYYY-MM-DD format` });
     return '';
   }
@@ -189,12 +199,12 @@ export interface AppOptions {
    */
   checkSession?: SessionCheck | null;
   /**
-   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
+   * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /**
    * The shell origins allowed to embed this module and to sign users into it
    * (SHELL_ORIGIN). Empty — the default — leaves the handoff routes unmounted
@@ -258,7 +268,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
   // advertising them would send people at a password that cannot work. The org
   // slug is deployment configuration, not a secret.
   app.get('/api/auth-mode', (_req, res) => {
-    res.json(loginMode);
+    res.json({ ...loginMode, defaultCredentials: usesDefaultCredentials(auth) });
   });
 
   app.post('/api/login', async (req, res) => {
@@ -308,12 +318,14 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
   // Authenticated with the platform machine token, NOT a staff session: the
   // caller is another service in the same stack. With no token configured
   // every route below is closed, which is the standalone default.
-  function requireServiceToken(req: Request): void {
-    const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !safeServiceTokenEqual(provided, serviceToken)) {
+  function requireServiceToken(req: Request, scope: PeerScope): void {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], scope)) {
       throw new DomainError(401, 'Service token required');
     }
   }
+
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
 
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
@@ -333,7 +345,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
       next();
       return;
     }
-        requireServiceToken(req);
+        requireServiceToken(req, 'read');
     // This module takes an injectable clock; the summary must read the SAME
     // one, or a widget would disagree with the screens beside it about what
     // is overdue.
@@ -346,7 +358,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
   // destination is signed into the ticket rather than passed alongside it.
   if (handoff) {
     app.post('/api/session/handoff', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, path, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -357,7 +369,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     });
 
     app.post('/api/session/issue', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -395,6 +407,8 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth) });
   // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: MCP_COOKIE, policy: mcpPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
@@ -493,7 +507,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
   });
 
   app.post('/api/applications', (req, res) => {
-    const appId = createApplication(db, { ...validateApplication(body(req)), createdAt: stamp() });
+    const appId = createApplication(db, { ...validateApplication(body(req)), createdAt: stamp() }, actorOf(res, auth));
     void platform.audit({ actor: actorOf(res, auth), action: 'application.created', resource: `application:${appId}` });
     res.status(201).json(applicationDetail(db, appId, now()));
   });
@@ -553,6 +567,31 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     res.json(applicationDetail(db, Number(req.params.id), now()));
   });
 
+  app.post('/api/applications/:id/corrections', (req, res) => {
+    const input = body(req);
+    const errors: FieldError[] = [];
+    const kind = CORRECTION_KINDS.find((k) => k === input.kind);
+    if (!kind) errors.push({ field: 'kind', message: `kind must be one of: ${CORRECTION_KINDS.join(', ')}` });
+    const withAmount = kind === 'reduction' || kind === 'repayment';
+    const amountCents = withAmount ? posCents(input.amount_cents, 'amount_cents', errors) : null;
+    const effectiveOn = reqDate(input.effective_on, 'effective_on', errors);
+    const reason = reqText(input.reason, 'reason', errors, 500);
+    if (errors.length > 0 || !kind) fail(errors);
+    const actor = actorOf(res, auth);
+    recordCorrection(db, Number(req.params.id), {
+      kind,
+      amountCents,
+      trancheId: kind === 'tranche_cancelled' ? Number(input.tranche_id) : null,
+      correctionId: kind === 'cancelled' ? Number(input.correction_id) : null,
+      effectiveOn,
+      reason,
+      actor,
+      at: stamp(),
+    });
+    void platform.audit({ actor, action: `award.${kind}`, resource: `application:${req.params.id}`, metadata: { effective_on: effectiveOn, amount_cents: amountCents } });
+    res.json(applicationDetail(db, Number(req.params.id), now()));
+  });
+
   app.post('/api/applications/:id/obligations', (req, res) => {
     const input = body(req);
     const errors: FieldError[] = [];
@@ -606,6 +645,11 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

@@ -7,7 +7,7 @@ import {
   type SummaryContext,
   type SummaryItem,
 } from '../shared/summary.js';
-import { listTickets } from './tickets.js';
+import { openTickets } from './tickets.js';
 import type { TicketRow } from '../shared/types.js';
 
 /**
@@ -15,8 +15,8 @@ import type { TicketRow } from '../shared/types.js';
  *
  * Everything MOD-12-specific stays here: the consumer gets figures, short lists
  * and paths, and nothing about the timeline, channels or how an SLA leg is
- * computed. The numbers come from `listTickets` — the same function the
- * module's own screens read — so a widget cannot disagree with the module.
+ * computed. The numbers come from `openTickets`, built from the same query and
+ * the same rows as the module's own queue, so a widget cannot disagree with the module.
  */
 
 export const MODULE_ID = 'mod-12-support-tickets';
@@ -32,11 +32,6 @@ const SUPPORTED: ContextFilter[] = ['from', 'to'];
 
 const LIST_LIMIT = 8;
 
-/** Open in the sense that matters to a board: someone still owes a reply. */
-function isOpen(ticket: TicketRow): boolean {
-  return ticket.status === 'new' || ticket.status === 'open' || ticket.status === 'pending';
-}
-
 function breached(ticket: TicketRow): boolean {
   return ticket.sla.first_response.breached || ticket.sla.resolution.breached;
 }
@@ -49,7 +44,7 @@ function ticketItem(ticket: TicketRow): SummaryItem {
     badge: breached(ticket) ? 'SLA BREACHED' : ticket.priority.toUpperCase(),
     tone: breached(ticket) ? 'bad' : ticket.priority === 'urgent' || ticket.priority === 'high' ? 'warn' : 'neutral',
     at: ticket.created_at,
-    href: `/tickets/${ticket.id}`,
+    href: `/agent#ticket?ref=${ticket.ref}`,
   };
 }
 
@@ -70,14 +65,10 @@ export function moduleSummary(
 
   const applied = appliedFilters(context, SUPPORTED);
 
-  let tickets = listTickets(db, {}, nowMs);
-  if (context.from !== undefined) tickets = tickets.filter((t) => t.created_at.slice(0, 10) >= context.from!);
-  if (context.to !== undefined) tickets = tickets.filter((t) => t.created_at.slice(0, 10) <= context.to!);
-
-  const open = tickets.filter(isOpen);
+  // Open in the sense that matters to a board: someone still owes a reply.
+  const { open, byStatus } = openTickets(db, context, nowMs);
   const unassigned = open.filter((t) => t.assignee_id === null);
   const breaching = open.filter(breached);
-  const resolved = tickets.filter((t) => t.status === 'resolved' || t.status === 'closed');
 
   // Oldest first: the point of the widget is what has been waiting longest,
   // and newest-first would bury exactly those.
@@ -94,7 +85,7 @@ export function moduleSummary(
         value: String(open.length),
         unit: 'awaiting',
         tone: open.length > 0 ? 'warn' : 'good',
-        href: '/tickets?status=open',
+        href: '/agent#queue?status=open',
       },
       {
         key: 'unassigned',
@@ -102,7 +93,7 @@ export function moduleSummary(
         value: String(unassigned.length),
         unit: 'no agent',
         tone: unassigned.length > 0 ? 'bad' : 'good',
-        href: '/tickets?status=new',
+        href: '/agent#queue?status=new',
       },
       {
         key: 'sla_breached',
@@ -110,15 +101,15 @@ export function moduleSummary(
         value: String(breaching.length),
         unit: 'open',
         tone: breaching.length > 0 ? 'bad' : 'good',
-        href: '/tickets?status=open',
+        href: '/agent#queue?status=open',
       },
       {
         key: 'resolved',
         label: 'Resolved',
-        value: String(resolved.length),
+        value: String(byStatus.resolved + byStatus.closed),
         unit: null,
         tone: 'good',
-        href: '/tickets?status=resolved',
+        href: '/agent#queue?status=resolved',
       },
     ],
     lists: [
@@ -126,13 +117,13 @@ export function moduleSummary(
         key: 'oldest_open',
         label: 'Waiting longest',
         items: byAge.slice(0, LIST_LIMIT).map(ticketItem),
-        href: '/tickets?status=open',
+        href: '/agent#queue?status=open',
       },
       {
         key: 'breaching',
         label: 'Past their SLA',
         items: breaching.slice(0, LIST_LIMIT).map(ticketItem),
-        href: '/tickets?status=open',
+        href: '/agent#queue?status=open',
       },
     ],
     context: { supported: SUPPORTED, applied },

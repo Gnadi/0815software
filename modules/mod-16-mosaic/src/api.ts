@@ -45,7 +45,8 @@ function post(values?: Record<string, unknown>): RequestInit {
  * Which credentials this deployment accepts. With SSO configured the logins
  * belong to PS-01 Identity, without it to this module's own admin account.
  */
-export type AuthMode = { sso: false } | { sso: true; org: string };
+/** `defaultCredentials`: the shipped admin login still works here — a development install. */
+export type AuthMode = ({ sso: false } | { sso: true; org: string }) & { defaultCredentials: boolean };
 
 export interface Catalogue {
   /** Every module in the catalogue, with what this stack can do with it. */
@@ -72,8 +73,9 @@ export const api = {
   deleteBoard: (id: number) => request<{ ok: true }>(`/api/boards/${id}`, { method: 'DELETE' }),
   setActiveBoard: (id: number) => request<{ ok: true }>(`/api/boards/${id}/active`, post()),
 
-  addPane: (boardId: number, moduleId: string) =>
-    request<unknown>(`/api/boards/${boardId}/panes`, post({ module_id: moduleId })),
+  /** Without a place it goes beside what is there; with one, back to where it was. */
+  addPane: (boardId: number, moduleId: string, place?: Omit<PanePlacement, 'id'>) =>
+    request<unknown>(`/api/boards/${boardId}/panes`, post({ module_id: moduleId, ...place })),
   removePane: (boardId: number, paneId: number) =>
     request<{ ok: true }>(`/api/boards/${boardId}/panes/${paneId}`, { method: 'DELETE' }),
   saveLayout: (boardId: number, panes: PanePlacement[]) =>
@@ -85,5 +87,6 @@ export const api = {
    * Single-use and short-lived, so the caller must hold the answer rather than
    * asking again on every render — see PaneFrame.
    */
-  embed: (moduleId: string) => request<{ url: string }>(`/api/embed/${encodeURIComponent(moduleId)}`),
+  embed: (moduleId: string, path: string) =>
+    request<{ url: string }>(`/api/embed/${encodeURIComponent(moduleId)}?path=${encodeURIComponent(path)}`),
 };

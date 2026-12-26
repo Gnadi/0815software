@@ -72,6 +72,8 @@ describe('the letterhead from PS-11', () => {
       .expect(201);
     const pdf = ((await request(app).get(`/api/orders/${order.body.id}/pdf`).set('Cookie', view).buffer(true).expect(200)).body as Buffer).toString('latin1');
     expect(pdf).toContain('Platz 3');
+    expect(pdf).toContain('(Filiale Graz) Tj');
+    expect(pdf).not.toMatch(/\(0815\) Tj|BUSINESS SOFTWARE/);
     expect(pdf).toContain('ATU33333333');
   });
 

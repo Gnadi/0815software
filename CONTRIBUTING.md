@@ -55,7 +55,7 @@ module you test — they hold a copy, not a link.
 Run these in every package you touched:
 
 ```sh
-npx tsc -p tsconfig.json --noEmit
+npm run typecheck
 npm test
 ```
 

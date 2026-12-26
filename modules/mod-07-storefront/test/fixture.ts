@@ -1,5 +1,9 @@
 import type Database from 'better-sqlite3';
 import { seed } from '../server/seed.js';
+import type { Express } from 'express';
+import { createApp } from '../server/app.js';
+import type { PeerTokens } from '../server/peer-callers.js';
+import { noopPlatform } from '../server/platform.js';
 
 /**
  * What the copy-in suites need to know about THIS module, and nothing else.
@@ -13,4 +17,9 @@ import { seed } from '../server/seed.js';
 /** The demo data; this module keeps nothing beside the database. */
 export async function seedForUpgrade(db: Database.Database, _workDir: string): Promise<void> {
   seed(db);
+}
+
+/** The app test/subject-export.test.ts asks; what it sends to PS-07 goes to `audit`. */
+export function subjectApp(db: Database.Database, serviceToken: PeerTokens, _workDir: string, audit: (event: unknown) => void): Express {
+  return createApp({ db, auth: { username: 'admin', password: 'test-password', secret: 'test-secret', ttlHours: 1, secureCookie: false }, serviceToken, platform: { ...noopPlatform, audit: async (event) => void audit(event) } });
 }

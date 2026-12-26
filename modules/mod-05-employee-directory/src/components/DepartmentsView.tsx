@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { DepartmentRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Can } from '../access';
+import { Modal } from './Modal';
 
 interface Props {
   onAuthLost: () => void;
@@ -61,7 +62,7 @@ export function DepartmentsView({ onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="table-wrap">
         <table className="table">
@@ -171,12 +172,11 @@ function DepartmentModal({
   }
 
   return (
-    <div className="modal">
-      <div className="modal__backdrop" onClick={onClose} />
+    <Modal onClose={onClose}>
       <form className="modal__card" onSubmit={(e) => void submit(e)}>
         <div className="modal__eyebrow mono">{initial ? `DEPARTMENT #${initial.id}` : 'NEW DEPARTMENT'}</div>
         <h2 className="modal__title">{initial ? 'Edit department' : 'Add department'}</h2>
-        {error && <div className="modal__error mono">{error}</div>}
+        {error && <div className="modal__error mono" role="alert">{error}</div>}
         <div className="modal__fields">
           <label className="field">
             <span className="field__label mono">
@@ -213,6 +213,6 @@ function DepartmentModal({
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }

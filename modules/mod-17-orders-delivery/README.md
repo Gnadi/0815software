@@ -20,7 +20,7 @@ process, one SQLite file, no external services unless you wire them.
 
 | Layer   | Choice |
 | ------- | ------ |
-| API     | Node 20+ · Express 5 · TypeScript (strict) |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict) |
 | Storage | better-sqlite3 (single file) |
 | UI      | React 19 · Vite |
 | Tests   | Vitest + Supertest |
@@ -64,8 +64,19 @@ Local dev login: `admin` / `admin`.
   gapless — a refused document consumes no number. No route edits or
   deletes an order or a delivery note. A delivery note is dated when the
   goods left: not in the future, not before the order.
+- **A wrong delivery note is cancelled, not edited** (`manage`,
+  `test/cancel-delivery.test.ts`). It keeps number and lines, with the reason
+  and the person, and prints as cancelled; its quantities are open again, it can
+  no longer be billed, and MOD-03 takes the goods back — tried again every five
+  minutes while MOD-03 is away, and by *Book back*. Billed already, the draft or
+  invoice in MOD-04 goes first. The same form sent twice (a retry after a
+  timeout, `request_key`) writes one note.
 - **Cancelling stops what is still open** (`manage`): written delivery notes
   stay valid and billable; a fully delivered order has nothing to cancel.
+- **A customer can be erased, an order cannot** (`test/erase.test.ts`): name,
+  contact, address and notes go, number, lines and deliveries stay — not while
+  the order is open, nor before its retention period is over
+  (`server/retention.ts`: DE 8 years, AT 7, else 10, by the seller's VAT ID).
 - **The offer comes over exactly.** Only an `offer` transfer becomes an order;
   its lines and totals must add up (`validateTransfer`), and an offer becomes
   at most one order (idempotent on `<module>:<offer number>`).
@@ -73,7 +84,10 @@ Local dev login: `admin` / `admin`.
   (machine token) is a valid `delivery` transfer — the delivered quantities
   at the order's prices and discounts, the customer with the identity it
   arrived with. MOD-04 bills it once; the hand-back is recorded once, naming
-  the person who billed it.
+  the person who billed it. The transfer names the offer behind the order, so
+  an offer already billed as a whole is not billed again by delivery. When that
+  invoice is cancelled or its draft deleted, MOD-04 says so and the delivery is
+  *not invoiced* again.
 - **Stock follows the delivery note, never the other way round**
   (`test/settings-stock.test.ts`). With booking on and MOD-03 wired, writing a
   delivery note issues its article lines (services are skipped) from the
@@ -85,7 +99,11 @@ Local dev login: `admin` / `admin`.
   Settings and MOD-03 wired; `test/settings-stock.test.ts`). The ordered
   quantity per article goes to MOD-03, which derives what is still reserved
   as deliveries go out — each delivery note names its order. Changing an
-  article number reserves again; cancelling releases. A shortage never
+  article number reserves again; cancelling releases, and so does the last
+  delivery. What was delivered without being booked is no longer reserved
+  either; a delivery whose booking failed stays reserved until it is booked. A
+  release MOD-03 did not take is tried again every five minutes, and *Release
+  again* does it at once. A shortage never
   refuses the order: it is recorded as *short* with what is missing, a
   failure as *failed*, and *Reserve again* retries.
 - **The letterhead: Settings > PS-11 > environment, field by field**
@@ -125,10 +143,11 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `admin` | local admin login |
 | `SESSION_SECRET` | dev default | session HMAC key — **required** in production |
 | `SESSION_TTL_HOURS` | `12` | session lifetime |
+| `SESSION_REVALIDATE_SECONDS` / `SESSION_REVALIDATE_GRACE_SECONDS` | `60` / `900` | with PS-01: how often a session is checked again there, and how long it outlives a PS-01 that does not answer |
 | `IDENTITY_URL` / `IDENTITY_ORG` | — | sign in through PS-01 Identity |
 | `IDENTITY_PERMISSION` | — | legacy: one permission that admits as `manage` |
 | `AUDIT_URL` / `PLATFORM_SERVICE_TOKEN` | — | record changes on PS-07 Audit Log, with this module's own token |
-| `PEER_TOKEN` | — | the stack's module-to-module token: guards the transfer routes and the shell summary |
+| `PEER_TOKEN` | — | what this module presents to other modules; who may ask it is `PEER_CALLERS` (server/peer-callers.ts) |
 | `OFFERS_URL` | — | MOD-13 Offers, to confirm an accepted offer as an order |
 | `CUSTOMERS_URL` | — | PS-11 Customers: its `self` party is the letterhead (below Settings) |
 | `SELLER_REFRESH_MS` | `300000` | how often that party is re-read |
@@ -146,17 +165,21 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/orders` | view | one page; `?status=`, `?search=`, `?limit=`, `?offset=` → `{orders, total, limit, offset}` |
 | `GET /api/orders/:id` · `GET /api/orders/:id/pdf` | view | detail with lines, deliveries, history; the order confirmation |
 | `POST /api/orders` | edit | confirm an order entered by hand |
+| `GET /api/vat-rates` | view | what the seller's country charges (`shared/vat.ts`), and its standard rate |
 | `POST /api/orders/import-offer` | edit | `{offer_number}` — confirm an accepted MOD-13 offer (501 without `OFFERS_URL`) |
-| `POST /api/orders/:id/delivery-notes` | edit | `{lines:[{order_line_id, quantity}], delivered_on?, note?}` |
+| `POST /api/orders/:id/delivery-notes` | edit | `{lines:[{order_line_id, quantity}], delivered_on?, note?, request_key?}` |
 | `GET /api/delivery-notes/:id/pdf` | view | the delivery note, without prices |
 | `POST /api/orders/:id/reserve-stock` | edit | reserve (again) the order's articles in MOD-03 (501 without `INVENTORY_URL`) |
-| `POST /api/delivery-notes/:id/book-stock` | edit | book (again) its goods issue in MOD-03 (501 without `INVENTORY_URL`) |
+| `POST /api/delivery-notes/:id/cancel` | manage | `{reason}` — 409 once billed |
+| `POST /api/delivery-notes/:id/book-stock` | edit | book (again) its goods issue in MOD-03, or its return once cancelled (501 without `INVENTORY_URL`) |
 | `PUT /api/orders/:id/lines/:lineId/sku` | edit | `{sku}` — map a line to a MOD-03 article (empty = service) |
 | `GET /api/settings` | view | letterhead (with each field's source), stock booking, MOD-03's warehouses |
 | `PUT /api/settings` | manage | `{seller_name, seller_address[], seller_vat_id, stock_booking, stock_warehouse}` |
 | `POST /api/orders/:id/cancel` | manage | `{reason}` — cancel what is still open |
+| `POST /api/erasures` | manage | `{subject, dry_run?}` → `{erased, kept: [{ref, until}]}` — take a customer (email, contact or name) out of the orders |
 | `GET /api/delivery-notes/:number/transfer` | machine token | the delivery as a `delivery` document transfer |
 | `POST /api/delivery-notes/:number/invoiced` | machine token | `{reference, actor}` — MOD-04 took it over (idempotent) |
+| `POST /api/delivery-notes/:number/invoice-withdrawn` | machine token | `{reference, actor}` — that invoice is gone; ignored unless it is the one recorded |
 | `GET /api/summary` | machine token | what a shell shows (`docs/SHELL-CONTRACT.md`) |
 
 The order list is paged: `limit` defaults to 50, at most 200, `offset` from 0,
@@ -185,8 +208,9 @@ nothing is sent.
 - **Several warehouses per order.** One warehouse per installation reserves
   and issues the goods; picking lists and backorder automation are
   commissioned work.
-- **Returns and corrections of a delivery.** A delivery note is a fact; goods
-  coming back are a credit note in MOD-04 (and, later, a return document).
+- **Returns.** Goods that were delivered and come back are a credit note in
+  MOD-04 (and, later, a return document); cancelling a delivery note is for one
+  that was wrong.
 - **Changing an order.** Lines are fixed once confirmed. A different order is
   a cancellation of the rest and a new order.
 - **Prices other than the order's.** A delivery is billed at the price
@@ -216,6 +240,10 @@ What each one missing means — the module itself never needs any of them:
 
 `test/seller.test.ts` and `test/settings-stock.test.ts` run these cases with
 nothing wired, and the stack smoke test boots the module with no URLs at all.
+
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
 
 ## The shell contract — appearing on a dashboard
 

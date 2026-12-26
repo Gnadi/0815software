@@ -11,7 +11,7 @@ import type { Verdict } from './ebics/codes.js';
 import { checkCeilings, inspectPayload, type PayloadFacts } from './payload.js';
 import { austrianPaymentProblems } from './austrian.js';
 import { bankProfile } from './bank-registry.js';
-import type { BtfInput, Order, OrderDetail, OrderEvent, OrderStatus } from '../shared/types.js';
+import type { BtfInput, Order, OrderDetail, OrderEvent, OrderStatus, TransferOutcome } from '../shared/types.js';
 
 /**
  * Submitting a payment file.
@@ -109,10 +109,17 @@ const VOP_OPTION: Record<VopMode, string | null> = { default: null, opt_out: 'VO
  * no `URGVOO` — so this refuses to compose one rather than inventing a code
  * the bank never published. An operator who needs a combined option names it
  * on the BTF directly.
+ *
+ * ## The message version
+ *
+ * Where the market's table pins one (Germany), the BTF says the version of the
+ * file in hand, read from its namespace: announcing `.09` over a `.03` file is
+ * a refusal at the bank, whichever of the two it would have taken.
  */
 export function resolveBtf(
   connection: { bank_key: string; vop?: string | null },
   btf?: BtfInput,
+  payload?: Buffer,
 ): BtfInput {
   if (btf !== undefined) return btf;
   const profile = bankProfile(connection.bank_key);
@@ -120,7 +127,13 @@ export function resolveBtf(
     throw new DomainError(409, `this connection's bank profile "${connection.bank_key}" is not one this service knows`);
   }
 
-  return applyVop(profile.creditTransfer, (connection.vop ?? 'default') as VopMode);
+  const table = profile.creditTransfer;
+  const version = payload === undefined ? null : /xsd:pain\.001\.(\d{3})\.(\d{2})["']/.exec(payload.subarray(0, 2000).toString('latin1'));
+  const credit =
+    table.msg_version === undefined || !version
+      ? table
+      : { ...table, msg_variant: version[1]!, msg_version: version[2]! };
+  return applyVop(credit, (connection.vop ?? 'default') as VopMode);
 }
 
 /**
@@ -261,7 +274,7 @@ function eventsOfMany(db: Database.Database, orderIds: number[]): Map<number, Or
  *    a decision that can still be overtaken.
  */
 export function foldStatus(events: OrderEvent[]): OrderStatus {
-  const DECISIONS = new Set(['accepted', 'settled', 'rejected', 'failed']);
+  const DECISIONS = new Set(['accepted', 'settled', 'partial', 'rejected', 'contested', 'failed']);
   let status: OrderStatus = 'queued';
   let decided = false;
 
@@ -287,9 +300,13 @@ export function foldStatus(events: OrderEvent[]): OrderStatus {
       // path and not a contradiction. `failed` means UNKNOWN — the
       // conversation broke — so any later definite answer resolves it rather
       // than contradicting it.
-      const opposes =
-        (status === 'settled' && event.type === 'rejected') ||
-        (status === 'rejected' && event.type === 'settled');
+      //
+      // `partial` stands beside `settled` and `rejected` here: once the bank
+      // said how the file as a whole ended, or named the transfers it refused,
+      // a different ending contradicts it. Its own later refinements arrive as
+      // further `partial` events.
+      const ENDINGS = ['settled', 'rejected', 'partial'];
+      const opposes = ENDINGS.includes(status) && ENDINGS.includes(event.type) && status !== event.type;
       if (opposes) status = 'contested';
       // Terminal: once the record holds both answers, nothing later un-holds
       // them. A third event is more to read, not a resolution.
@@ -333,6 +350,22 @@ function connectionKeyOf(db: Database.Database, connectionId: number): string {
 
 // ── Reading ───────────────────────────────────────────────────────────
 
+export interface OrderFilter {
+  connection?: string;
+  /** The file's own MsgId: how a caller that lost the answer finds its order. */
+  msgId?: string;
+}
+
+function filterSql(filter: OrderFilter): { where: string; values: string[] } {
+  const terms: [string, string][] = [];
+  if (filter.connection) terms.push(['c.key = ?', filter.connection]);
+  if (filter.msgId) terms.push(['o.msg_id = ?', filter.msgId]);
+  return {
+    where: terms.length === 0 ? '' : `WHERE ${terms.map(([sql]) => sql).join(' AND ')}`,
+    values: terms.map(([, value]) => value),
+  };
+}
+
 /**
  * One page of orders, newest first. Status is folded from events, so the
  * page's events come in one query and the connection key is joined in —
@@ -340,15 +373,16 @@ function connectionKeyOf(db: Database.Database, connectionId: number): string {
  */
 export function listOrders(
   db: Database.Database,
-  opts: { connection?: string; limit?: number; offset?: number } = {},
+  opts: OrderFilter & { limit?: number; offset?: number } = {},
 ): Order[] {
+  const { where, values } = filterSql(opts);
   const rows = db
     .prepare(
       `SELECT o.*, c.key AS connection_key FROM orders o JOIN bank_connections c ON c.id = o.connection_id
-       ${opts.connection ? 'WHERE c.key = ?' : ''}
+       ${where}
        ORDER BY o.id DESC LIMIT ? OFFSET ?`,
     )
-    .all(...(opts.connection ? [opts.connection] : []), opts.limit ?? PAGE_DEFAULT_LIMIT, opts.offset ?? 0) as (OrderRow & {
+    .all(...values, opts.limit ?? PAGE_DEFAULT_LIMIT, opts.offset ?? 0) as (OrderRow & {
     connection_key: string;
   })[];
   const events = eventsOfMany(db, rows.map((r) => r.id));
@@ -356,23 +390,31 @@ export function listOrders(
 }
 
 /** How many orders the same filter matches in all — the page's `total`. */
-export function countOrders(db: Database.Database, opts: { connection?: string } = {}): number {
+export function countOrders(db: Database.Database, opts: OrderFilter = {}): number {
+  const { where, values } = filterSql(opts);
   return (
     db
       .prepare(
         `SELECT COUNT(*) AS n FROM orders o JOIN bank_connections c ON c.id = o.connection_id
-         ${opts.connection ? 'WHERE c.key = ?' : ''}`,
+         ${where}`,
       )
-      .get(...(opts.connection ? [opts.connection] : [])) as { n: number }
+      .get(...values) as { n: number }
   ).n;
 }
 
 export function orderDetail(db: Database.Database, publicIdValue: string): OrderDetail {
   const row = db.prepare('SELECT * FROM orders WHERE public_id = ?').get(publicIdValue) as OrderRow | undefined;
   if (row === undefined) throw new DomainError(404, `no order ${publicIdValue}`);
+  const events = eventsOf(db, row.id);
+  const order = toOrder(db, row, connectionKeyOf(db, row.connection_id), events);
+  // Only while `partial` is the verdict: on a contested order the list is one
+  // of two answers, and nobody may act on it.
+  const partial = order.status === 'partial' ? [...events].reverse().find((e) => e.type === 'partial') : undefined;
   return {
-    ...toOrder(db, row, connectionKeyOf(db, row.connection_id)),
-    events: eventsOf(db, row.id),
+    ...order,
+    events,
+    transfers: (partial?.meta.transfers as TransferOutcome[] | undefined) ?? [],
+    other_transfers: partial?.meta.others === 'settled' ? 'settled' : 'open',
   };
 }
 
@@ -390,7 +432,7 @@ export function previewOrder(
   input: SubmitInput,
 ): { msg_id: string; payload_sha256: string; amount_minor: number | null; tx_count: number | null; btf: BtfInput; problems: ReturnType<typeof checkCeilings> } {
   const connection = requireReady(db, input.connection);
-  const btf = resolveBtf(connection, input.btf);
+  const btf = resolveBtf(connection, input.btf, input.payload);
   const facts = inspectPayload(input.payload, btf);
   return {
     msg_id: facts.msgId,
@@ -410,6 +452,40 @@ export function previewOrder(
 
 // ── Submitting ────────────────────────────────────────────────────────
 
+/** Orders this process is talking to a bank about right now. */
+const inFlight = new Set<number>();
+
+/**
+ * Give an order whose upload died with the process the outcome it has: unknown.
+ *
+ * Without this it stays at `queued` or `initialised`, which reads as "being
+ * sent" to every caller for ever. A module that retries with its key was told
+ * the run had been submitted, and nobody ever looked.
+ */
+function closeAbandoned(db: Database.Database, orderId: number, now: () => string): boolean {
+  if (!['queued', 'initialised', 'transferred'].includes(foldStatus(eventsOf(db, orderId)))) return false;
+  recordOrderEvent(db, {
+    orderId,
+    type: 'failed',
+    at: now(),
+    actor: 'service',
+    meta: { message: 'the upload was interrupted before the bank answered — whether the bank has the file is unknown' },
+  });
+  return true;
+}
+
+/** At start-up nothing is in flight, so every order still under way was cut off. */
+export function closeInterruptedOrders(db: Database.Database, now: () => string = nowIso): number {
+  const open = db
+    .prepare(
+      `SELECT id FROM orders o WHERE NOT EXISTS (
+         SELECT 1 FROM order_events e WHERE e.order_id = o.id
+           AND e.type IN ('accepted', 'settled', 'partial', 'rejected', 'contested', 'failed'))`,
+    )
+    .all() as { id: number }[];
+  return open.filter((o) => !inFlight.has(o.id) && closeAbandoned(db, o.id, now)).length;
+}
+
 export interface SubmitResult {
   order: OrderDetail;
   /** True when an earlier submission of the same file produced this order. */
@@ -426,7 +502,7 @@ export interface SubmitResult {
  */
 export async function submitOrder(ctx: OrderContext, input: SubmitInput): Promise<SubmitResult> {
   const connection = requireReady(ctx.db, input.connection);
-  const btf = resolveBtf(connection, input.btf);
+  const btf = resolveBtf(connection, input.btf, input.payload);
   const at = (ctx.now ?? nowIso)();
 
   // 1. Replay, on the caller's key — SCOPED TO THIS CONNECTION.
@@ -440,6 +516,7 @@ export async function submitOrder(ctx: OrderContext, input: SubmitInput): Promis
       .prepare('SELECT * FROM orders WHERE connection_id = ? AND idempotency_key = ?')
       .get(connection.id, input.idempotencyKey) as OrderRow | undefined;
     if (existing !== undefined) {
+      if (!inFlight.has(existing.id)) closeAbandoned(ctx.db, existing.id, ctx.now ?? nowIso);
       return { order: orderDetail(ctx.db, existing.public_id), replayed: true };
     }
   }
@@ -463,7 +540,7 @@ export async function submitOrder(ctx: OrderContext, input: SubmitInput): Promis
     // again while MOD-04 went on reporting the run as submitted. Enumerating
     // what may replay, rather than what may not, is why this reads the way it
     // does.
-    if (previous.status !== 'accepted' && previous.status !== 'settled') {
+    if (!['accepted', 'settled', 'partial'].includes(previous.status)) {
       throw new DomainError(
         409,
         `this file was already submitted as ${previous.public_id} and is ${previous.status}. ` +
@@ -517,13 +594,18 @@ export async function submitOrder(ctx: OrderContext, input: SubmitInput): Promis
       type: 'queued',
       at,
       actor: ctx.actor ?? null,
-      meta: { sha256: facts.sha256 },
+      meta: { sha256: facts.sha256, blocks: facts.blocks },
     });
     return id;
   })();
 
   const row = ctx.db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId) as OrderRow;
-  await transmit(ctx, connection, row, { payload: input.payload, btf }, facts);
+  inFlight.add(orderId);
+  try {
+    await transmit(ctx, connection, row, { payload: input.payload, btf }, facts);
+  } finally {
+    inFlight.delete(orderId);
+  }
   return { order: orderDetail(ctx.db, row.public_id), replayed: false };
 }
 

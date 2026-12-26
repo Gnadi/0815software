@@ -172,6 +172,17 @@ describe('transfers', () => {
     expect((db.prepare('SELECT COUNT(*) AS c FROM movements').get() as { c: number }).c).toBe(movementCount);
   });
 
+  it('rejects one piece more than the source holds, though it holds some', async () => {
+    const pid = productId('CB-5001');
+    const held = (await stockRow('CB-5001')).levels[1]!;
+    expect(held).toBeGreaterThan(0);
+    const move = (quantity: number) => request(app).post('/api/transfers').set('Cookie', cookie).send({ product_id: pid, from_warehouse_id: 1, to_warehouse_id: 3, quantity });
+    await move(held + 1).expect(422);
+    expect((await stockRow('CB-5001')).levels[1]).toBe(held);
+    await move(held).expect(201);
+    expect((await stockRow('CB-5001')).levels[1] ?? 0).toBe(0);
+  });
+
   it('rejects a transfer to the same warehouse', async () => {
     const res = await request(app)
       .post('/api/transfers')

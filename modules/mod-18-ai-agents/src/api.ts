@@ -60,7 +60,8 @@ function send(method: string, values?: Record<string, unknown>): RequestInit {
  * What the server says about signing in: with single sign-on the credentials
  * belong to PS-01 Identity, without it to this module's own admin account.
  */
-export type AuthMode = { sso: false } | { sso: true; org: string };
+/** `defaultCredentials`: the shipped admin login still works here — a development install. */
+export type AuthMode = ({ sso: false } | { sso: true; org: string }) & { defaultCredentials: boolean };
 
 export const api = {
   login: (username: string, password: string, otp?: string) =>
@@ -132,7 +133,8 @@ export const api = {
   // What agents proposed to change (server/proposals.ts): only ever my own.
   proposals: (status?: ProposalStatus) => request<{ proposals: ProposalDetail[]; total: number }>(`/api/proposals?limit=100${status ? `&status=${status}` : ''}`),
   proposal: (id: number) => request<{ proposal: ProposalDetail }>(`/api/proposals/${id}`),
-  approveProposal: (id: number, args: Record<string, unknown>) => request<{ proposal: ProposalDetail }>(`/api/proposals/${id}/approve`, send('POST', { arguments: args })),
+  approveProposal: (id: number, args: Record<string, unknown>, repeat = false) => request<{ proposal: ProposalDetail }>(`/api/proposals/${id}/approve`, send('POST', { arguments: args, ...(repeat ? { repeat } : {}) })),
+  confirmProposal: (id: number) => request<{ proposal: ProposalDetail }>(`/api/proposals/${id}/confirm`, send('POST', {})),
   rejectProposal: (id: number, reason: string) => request<{ proposal: ProposalDetail }>(`/api/proposals/${id}/reject`, send('POST', { reason })),
 
   reports: (q: string, offset = 0) =>
@@ -266,7 +268,9 @@ export interface Screen extends ScreenSummary {
   person: string;
   url: string | null;
   host: string | null;
-  waiting: { reason: 'login' | 'second_factor' | 'captcha' | 'stuck' | 'confirm'; host: string | null; what: string | null; login_allowed: boolean | null } | null;
+  waiting: { reason: 'login' | 'second_factor' | 'captcha' | 'stuck' | 'confirm'; host: string | null; what: string | null; login_allowed: boolean | null; sending?: { to: string | null; method: string; fields: { name: string; value: string }[] } | null } | null;
+  signed_in?: boolean;
+  sign_in_pages?: { host: string; allowed: boolean }[];
   closes_at: string;
   events: { type: string; detail: Record<string, unknown> | null; actor: string; at: string }[];
 }

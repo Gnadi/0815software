@@ -1,6 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { isCalendarDay, requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { ACTIVITY_TYPES, type ActivityType, type FieldError } from '../shared/types.js';
 import {
@@ -22,8 +23,13 @@ import {
   revokeCookie,
   sessionRoutes,
   type SessionCheck,
+  usesDefaultCredentials,
 } from './auth.js';
-import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
+import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
+import { mountChangeLog } from './change-log.js';
+import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
 import { dealTransfer } from './transfer-export.js';
@@ -100,17 +106,15 @@ function optText(raw: unknown, field: string, errors: FieldError[], max = 500): 
 
 function optEmail(raw: unknown, field: string, errors: FieldError[]): string | null {
   const text = optText(raw, field, errors, 160);
-  if (text !== null && !/^\S+@\S+\.\S+$/.test(text)) {
+  if (text !== null && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(text)) {
     errors.push({ field, message: `${field} must look like an email address` });
   }
   return text;
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 function optDate(raw: unknown, field: string, errors: FieldError[]): string | null {
   if (raw === undefined || raw === null || raw === '') return null;
-  if (typeof raw !== 'string' || !DATE_RE.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) {
+  if (!isCalendarDay(raw)) {
     errors.push({ field, message: `${field} must be a date in YYYY-MM-DD format` });
     return null;
   }
@@ -223,12 +227,12 @@ export interface AppOptions {
    */
   checkSession?: SessionCheck | null;
   /**
-   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
+   * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /**
    * The shell origins allowed to embed this module and to sign users into it
    * (SHELL_ORIGIN). Empty — the default — leaves the handoff routes unmounted
@@ -284,7 +288,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // advertising them would send people at a password that cannot work. The org
   // slug is deployment configuration, not a secret.
   app.get('/api/auth-mode', (_req, res) => {
-    res.json(loginMode);
+    res.json({ ...loginMode, defaultCredentials: usesDefaultCredentials(auth) });
   });
 
   app.post('/api/login', async (req, res) => {
@@ -334,9 +338,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // Authenticated with the platform machine token, NOT a staff session: the
   // caller is another service in the same stack. With no token configured
   // every route below is closed, which is the standalone default.
-  function requireServiceToken(req: Request): void {
-    const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !safeServiceTokenEqual(provided, serviceToken)) {
+  function requireServiceToken(req: Request, scope: PeerScope): void {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], scope)) {
       throw new DomainError(401, 'Service token required');
     }
   }
@@ -349,12 +352,15 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // still exactly where it was in the pipeline, and moving it is the
   // salesperson's call, made in this module's own UI.
   app.get('/api/deals/:id/transfer', (req, res) => {
-    requireServiceToken(req);
+    requireServiceToken(req, 'transfer');
     // No party override: the company's own `party_id` is what PS-11 resolved
     // when this module registered it, so the export already carries the id the
     // rest of the stack knows this customer by.
     res.json(dealTransfer(db, Number(req.params.id)));
   });
+
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
 
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
@@ -374,7 +380,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       next();
       return;
     }
-        requireServiceToken(req);
+        requireServiceToken(req, 'read');
     res.json(moduleSummary(db, parseSummaryContext(req.query as Record<string, unknown>)));
   });
 
@@ -384,7 +390,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // destination is signed into the ticket rather than passed alongside it.
   if (handoff) {
     app.post('/api/session/handoff', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, path, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -395,7 +401,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     });
 
     app.post('/api/session/issue', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -433,6 +439,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth) });
   // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
@@ -571,7 +579,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.post('/api/deals', (req, res) => {
-    const id = createDeal(db, validateDeal(body(req)));
+    const id = createDeal(db, validateDeal(body(req)), actorOf(res, auth));
     void platform.audit({ actor: actorOf(res, auth), action: 'deal.created', resource: `deal:${id}` });
     // A new deal is looked after by whoever opened it, until it is handed on.
     const writer = actorOf(res, auth);
@@ -604,7 +612,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.delete('/api/deals/:id', (req, res) => {
     const id = Number(req.params.id);
     dealRow(db, id); // 404 if missing
-    db.prepare('DELETE FROM deals WHERE id = ?').run(id);
+    db.transaction(() => {
+      // As with a contact (contacts.ts): what hangs on this deal alone goes with it.
+      db.prepare('DELETE FROM activities WHERE deal_id = ? AND contact_id IS NULL').run(id);
+      db.prepare('DELETE FROM deals WHERE id = ?').run(id);
+    })();
     void platform.audit({ actor: actorOf(res, auth), action: 'deal.deleted', resource: `deal:${id}` });
     res.json({ ok: true });
   });
@@ -616,7 +628,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const stage = requiredText(input.stage, 'stage', errors, 40);
     const note = optText(input.note, 'note', errors, 500);
     if (errors.length > 0) fail(errors);
-    moveStage(db, id, stage, note);
+    moveStage(db, id, stage, note, actorOf(res, auth));
     void platform.audit({ actor: actorOf(res, auth), action: 'deal.stage_changed', resource: `deal:${id}`, after: { stage } });
     res.json(dealDetail(db, id));
   });
@@ -632,7 +644,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       : requiredText(stageRaw, 'stage', errors, 40);
     const note = optText(input.note, 'note', errors, 500);
     if (errors.length > 0) fail(errors);
-    reopenDeal(db, id, stage, note);
+    reopenDeal(db, id, stage, note, actorOf(res, auth));
     void platform.audit({ actor: actorOf(res, auth), action: 'deal.reopened', resource: `deal:${id}`, after: { stage } });
     res.json(dealDetail(db, id));
   });
@@ -723,6 +735,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

@@ -355,7 +355,7 @@ connection months later, and the table only ever grows.
 
 ## 7 · PS-06 File Storage
 
-*Files:* `server/storage.ts`, `app.ts`.
+*Files:* `server/storage.ts`, `app.ts`; retention in `test/retention.test.ts`.
 
 **P6-1 · A signed download URL is time-limited, and stays that way** — **L**
 *Steps:* `POST /api/objects/:b/:k/sign` with `ttl_seconds` of `0`, `-5`, `1e11`,
@@ -412,17 +412,26 @@ their tracks makes, and the surviving links still form a valid chain.
 *Steps:* two full refunds of one captured intent, in flight together.
 *Expected:* one succeeds, one 422s on the balance. *If it differs:* **STOP.**
 
-**P8-2 · A refund the PSP rejected leaves no trace of money moving** — **L**
-*Steps:* make the provider throw.
-*Expected:* the event, the ledger row and the idempotency claim are all rolled
-back, so a legitimate retry is not swallowed. *If it differs:* **STOP.**
+**P8-2 · A refund the PSP refused gives the balance back; one it never answered does not** — **L**
+*Steps:* answer a refund with a 400; answer the next with a dropped connection.
+*Expected:* after the 400 no debit, and the same idempotency key may try again.
+After the dropped connection the amount stays pending, a second refund is
+refused, and the tick finds out what became of it — one refund at the PSP, one
+debit. *If it differs:* **STOP.**
 
 **P8-3 · The real Stripe signature scheme verifies, and replays do not** — **L**
 *Steps:* a fixture signed `t=…,v1=…`; then the same body with a timestamp
 outside the tolerance.
 *Expected:* 202 then 403. *If it differs:* **STOP.**
 
-**P8-4 · Stripe accepts a real intent and its webhook reconciles** — **V**
+**P8-4 · A real Stripe test-mode payment, start to refund** — **V**
+*Steps:* with an `sk_test_…` key and a webhook endpoint, order in the shop and
+pay with card 4242 4242 4242 4242; repeat with 4000 0025 0000 3155 (3-D Secure)
+and by cancelling on Stripe's page; refund one through PS-08 and one in the
+Stripe dashboard; repeat one payment with the webhook endpoint switched off.
+*Expected:* each paid order is marked paid once, the cancelled one can be paid
+again from its status page, both refunds are in the ledger, and without the
+webhook the payment is noticed within a minute.
 *If it differs:* **STOP** — this is A5's last mile.
 
 ---
@@ -576,6 +585,18 @@ coverage from the registry. *If it differs:* **STOP.**
 
 **M-11 · Cancel restores exactly what checkout took** — **L** (MOD-07)
 *Expected:* cancel + re-place is stock-neutral. *If it differs:* **STOP.**
+
+**M-11a · A paid order gives the money back first** — **L** (MOD-07)
+*Steps:* mark an order paid, try to cancel it, record a refund, cancel it.
+*Expected:* 409, then `refunded` with person, date and reference, then
+cancelled with the stock back. *If it differs:* **STOP.**
+
+**M-11b · The shop opens to consumers only with its texts** — **L** (MOD-07)
+*Steps:* set the audience to everyone with the right of withdrawal blank, then
+fill it in; order as a private person; withdraw from it.
+*Expected:* 422 naming the field, then accepted; confirmation mail with the
+withdrawal text; a receipt with date and time; the withdrawal waits in the
+admin. *If it differs:* **STOP.**
 
 **M-12 · Totals are computed once, and everyone shares the answer** — **L**
 *Steps:* compare the API, the CSV export and the rendered document for one

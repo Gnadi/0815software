@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { PublicOffer as Offer } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDate, fmtEur, fmtQty } from '../format';
+import { fmtRate } from '../../shared/vat';
 
 interface Props {
   refId: string;
@@ -105,7 +106,7 @@ export function PublicOffer({ refId, token }: Props) {
                 <td className="table__num mono" style={{ textAlign: 'right' }}>
                   {line.discount_percent > 0 ? `${fmtQty(line.discount_percent)}%` : '—'}
                 </td>
-                <td className="table__num mono" style={{ textAlign: 'right' }}>{line.vat_rate}%</td>
+                <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtRate(line.vat_rate)}%</td>
                 <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(line.net_cents)}</td>
               </tr>
             ))}
@@ -129,7 +130,7 @@ export function PublicOffer({ refId, token }: Props) {
           .map((r) => (
             <div key={r.rate} className="totals__row mono">
               <span>
-                VAT {r.rate}% OF {fmtEur(r.base_cents)}
+                VAT {fmtRate(r.rate)}% OF {fmtEur(r.base_cents)}
               </span>
               <span className="table__num">{fmtEur(r.vat_cents)}</span>
             </div>
@@ -147,7 +148,7 @@ export function PublicOffer({ refId, token }: Props) {
         </>
       )}
 
-      {error && <div className="resource__error mono" style={{ marginTop: 24 }}>{error}</div>}
+      {error && <div className="resource__error mono" role="alert" style={{ marginTop: 24 }}>{error}</div>}
 
       {offer.decidable ? (
         <div className="public__decision">

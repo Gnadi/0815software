@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, type Catalogue } from './api';
 import { Login } from './components/Login';
+import { signedOut } from './session';
+import { useView, type Screens } from './view';
 import { Board } from './components/Board';
 import { PaneFrame } from './components/PaneFrame';
+import { Sheet } from './components/Sheet';
 import { PanePicker } from './components/PanePicker';
 import type { Board as BoardModel, PanePlacement } from '../shared/types';
 import { forgetOffline, isOffline, keepOffline, readOffline, signOutOfModules } from './frame';
 import { Account } from './components/Account';
 import { Inbox } from './components/Inbox';
+import { moduleNamed, useWanted } from './wanted';
 import { accountApi, disablePush, setBadge } from './account-api';
 
 /** What the installed app keeps to open without a connection (src/frame.ts) — the arrangement, no data. */
@@ -18,6 +22,10 @@ interface KeptOffline {
   boards: BoardModel[];
   active: number | null;
 }
+
+/** The board, or a module opened over it — with an address, so Back closes it. */
+type View = { name: 'board' } | { name: 'module'; id: string; path?: string };
+const SCREENS: Screens<View> = { board: [], module: ['id', 'path?'] };
 
 /** A phone: one module at a time, full screen, and a bar to switch. */
 const NARROW = '(max-width: 700px)';
@@ -50,7 +58,8 @@ export function App() {
   const [boards, setBoards] = useState<BoardModel[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [picking, setPicking] = useState(false);
-  const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [toast, setToast] = useState<{ text: string; bad?: boolean; undo?: () => void } | null>(null);
+  const toastTimer = useRef<number>(undefined);
   /** Started without a connection: the arrangement from this device, panes that can open offline. */
   const [offline, setOffline] = useState(false);
   const narrow = useNarrow();
@@ -58,14 +67,17 @@ export function App() {
   const [shown, setShown] = useState<number | null>(null);
   /** The account page or "waiting for you", over the board. */
   const [sheet, setSheet] = useState<'account' | 'inbox' | null>(null);
-  /** A module opened from a notification or the inbox that has no pane here. */
-  const [focus, setFocus] = useState<string | null>(null);
+  /** A module opened over the board: one record of it, or one that has no pane here. */
+  const { view, setView, restart } = useView<View>(SCREENS, { name: 'board' });
+  const focus = view.name === 'module' ? view.id : null;
   /** What waits for this person across the modules — the badge's number. */
   const [waiting, setWaiting] = useState<number | null>(null);
 
-  const say = useCallback((text: string, bad = false) => {
-    setToast({ text, bad });
-    window.setTimeout(() => setToast(null), 4000);
+  const say = useCallback((text: string, bad = false, undo?: () => void) => {
+    setToast({ text, bad, undo });
+    // Or the timer of the message before would take this one away.
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), undo ? 12_000 : 4000);
   }, []);
 
   const guard = useCallback(
@@ -162,46 +174,49 @@ export function App() {
     };
   }, [ready, offline, recount]);
 
-  /** Open a module: its pane on this board if it has one, otherwise over the board. */
+  /**
+   * Open a module. One record of it opens over the board, in a frame of its
+   * own: the pane may hold work of its own, which must stay as it is. The
+   * module as such is its pane, if this board has one.
+   */
   const openModule = useCallback(
-    (moduleId: string) => {
+    (moduleId: string, path: string, fromNotification = false) => {
       setSheet(null);
-      const pane = boards.find((b) => b.id === activeId)?.panes.find((p) => p.module_id === moduleId);
+      const peer = catalogue?.modules.find((m) => m.id === moduleId);
+      if (peer && !peer.embeddable && peer.publicUrl) {
+        // It signs in its own users and cannot be framed. After a notification
+        // it takes this tab: the browser blocks a new one that no click asked for.
+        if (fromNotification) window.location.assign(`${peer.publicUrl}${path}`);
+        else window.open(`${peer.publicUrl}${path}`, '_blank', 'noopener');
+        return;
+      }
+      const pane = path === '/' ? boards.find((b) => b.id === activeId)?.panes.find((p) => p.module_id === moduleId) : undefined;
       if (pane && narrow) setShown(pane.id);
-      else if (!pane) setFocus(moduleId);
+      else if (!pane) setView({ name: 'module', id: moduleId, path });
     },
-    [boards, activeId, narrow],
+    [boards, activeId, catalogue, narrow, setView],
   );
 
-  // A tapped notification: `?open=<module>` on a cold start, a message from
-  // the service worker when the app was already open.
-  useEffect(() => {
-    if (!ready) return;
-    const wanted = new URLSearchParams(window.location.search).get('open');
-    if (wanted) {
-      openModule(wanted);
-      window.history.replaceState(null, '', window.location.pathname);
-    }
-    const onMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'open' && typeof event.data.module === 'string') openModule(event.data.module);
-    };
-    navigator.serviceWorker?.addEventListener('message', onMessage);
-    return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
-  }, [ready, openModule]);
+  // A tapped notification opens the record it is about (src/wanted.ts).
+  useWanted(ready && !loggedOut, ({ module, path }) => {
+    const about = moduleNamed(catalogue?.modules ?? [], module);
+    if (about) openModule(about.id, path, true);
+  });
 
   const signOut = useCallback(() => {
     // A shared phone must stop showing this person's notifications too.
     void disablePush()
       .catch(() => undefined)
-      .then(() => signOutOfModules(catalogue?.modules ?? []))
-      .then(() => api.logout())
-      .catch(() => undefined)
-      .then(() => {
+      .then(() => signedOut(api.logout))
+      .then(async (out) => {
+        if (!out) return;
+        await signOutOfModules(catalogue?.modules ?? []).catch(() => undefined);
         forgetOffline(OFFLINE_KEY);
+        restart();
         setReady(false);
         setLoggedOut(true);
       });
-  }, [catalogue]);
+  }, [catalogue, restart]);
 
   /** Changes to the arrangement need the server; offline, they are refused with a word. */
   const online = useCallback(
@@ -232,23 +247,48 @@ export function App() {
     async (paneId: number) => {
       if (!active) return;
       try {
+        const gone = active.panes.find((p) => p.id === paneId);
         await api.removePane(active.id, paneId);
         await loadBoards();
+        if (!gone) return;
+        const { module_id, x, y, w, h } = gone;
+        say('REMOVED FROM THIS BOARD', false, () => {
+          setToast(null);
+          api
+            .addPane(active.id, module_id, { x, y, w, h })
+            .then(loadBoards)
+            .catch((err: unknown) => guard(err, 'Could not put the pane back'));
+        });
       } catch (err) {
         guard(err, 'Could not remove that pane');
       }
     },
-    [active, guard, loadBoards],
+    [active, guard, loadBoards, say],
   );
 
   const saveLayout = useCallback(
     async (placements: PanePlacement[]) => {
       if (!active) return;
+      // On screen at once: the next arrow key counts from here, not from what
+      // the server still answers with.
+      setBoards((current) =>
+        current.map((board) =>
+          board.id !== active.id
+            ? board
+            : {
+                ...board,
+                panes: board.panes.map((pane) => {
+                  const p = placements.find((it) => it.id === pane.id);
+                  return p ? { ...pane, x: p.x, y: p.y, w: p.w, h: p.h } : pane;
+                }),
+              },
+        ),
+      );
       try {
         await api.saveLayout(active.id, placements);
-        await loadBoards();
       } catch (err) {
         guard(err, 'Could not save the arrangement');
+        void loadBoards();
       }
     },
     [active, guard, loadBoards],
@@ -258,7 +298,7 @@ export function App() {
   if (!ready && bootError) {
     return (
       <div className="boot mono">
-        <p className="boot__error">{bootError}</p>
+        <p className="boot__error" role="alert">{bootError}</p>
         <button className="btn btn--primary" onClick={() => void boot()}>
           TRY AGAIN
         </button>
@@ -415,13 +455,20 @@ export function App() {
         />
       )}
       {focus && (
-        <div className="sheet sheet--frame" role="dialog" aria-label={moduleOf(focus)?.label ?? focus}>
+        <Sheet
+          className="sheet sheet--frame"
+          label={moduleOf(focus)?.label ?? focus}
+          onClose={() => {
+            setView({ name: 'board' });
+            recount();
+          }}
+        >
           <div className="sheet__head">
             <h2 className="sheet__title mono">{(moduleOf(focus)?.label ?? focus).toUpperCase()}</h2>
             <button
               className="btn mono"
               onClick={() => {
-                setFocus(null);
+                setView({ name: 'board' });
                 recount();
               }}
               aria-label="Close"
@@ -429,11 +476,20 @@ export function App() {
               ✕
             </button>
           </div>
-          <PaneFrame module={moduleOf(focus)} />
-        </div>
+          <PaneFrame module={moduleOf(focus)} view={view} path={view.name === 'module' ? view.path : undefined} />
+        </Sheet>
       )}
 
-      {toast && <div className={`toast mono${toast.bad ? ' toast--bad' : ''}`}>{toast.text}</div>}
+      {toast && (
+        <div className={`toast mono${toast.bad ? ' toast--bad' : ''}`} role={toast.bad ? 'alert' : 'status'}>
+          {toast.text}
+          {toast.undo && (
+            <button type="button" className="toast__undo" autoFocus onClick={toast.undo}>
+              UNDO
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

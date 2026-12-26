@@ -224,6 +224,40 @@ describe('the authorization server', () => {
     expect((await request(app).post('/oauth/token').type('form').send({ grant_type: 'authorization_code', code: late, code_verifier: wrong, client_id: CLIENT, redirect_uri: REDIRECT })).body.error).toBe('invalid_grant');
   });
 
+  it('refuses a code each on its own ground: late, another client, another redirect, a locked organization', async () => {
+    const cookie = await cookieFor('member@acme.test', 'demo-member');
+    // The right verifier every time: PKCE is not what refuses here.
+    const { verifier, challenge } = pkce();
+    const redeem = async (over: Record<string, string> = {}, before: () => void = () => undefined) => {
+      const page = await request(app).get('/oauth/authorize').query(authorizeQuery(challenge)).set('Cookie', cookie);
+      const decision = await request(app).post('/oauth/authorize/decision').set('Cookie', cookie).set('Origin', ISSUER).send({ ticket: ticketOf(page.text), approve: true });
+      const code = new URL(decision.body.redirect_to as string).searchParams.get('code')!;
+      before();
+      const res = await request(app).post('/oauth/token').type('form').send({ grant_type: 'authorization_code', code, code_verifier: verifier, client_id: CLIENT, redirect_uri: REDIRECT, ...over });
+      return res.body as { error?: string; access_token?: string };
+    };
+    const organization = (status: string) => db.prepare("UPDATE organizations SET status = ? WHERE slug = 'acme'").run(status);
+
+    expect((await redeem()).access_token).toBeTruthy();
+    expect(await redeem({ client_id: 'https://x.example/c.json' })).toMatchObject({ error: 'invalid_grant' });
+    expect(await redeem({ redirect_uri: 'https://claude.example/other' })).toMatchObject({ error: 'invalid_grant' });
+    expect(await redeem({}, () => void organization('suspended'))).toMatchObject({ error: 'invalid_grant' });
+    organization('active');
+    expect(await redeem({}, () => void (clock += 2 * 60_000))).toMatchObject({ error: 'invalid_grant' });
+  });
+
+  it('refreshes only for its own client, and not in a locked organization', async () => {
+    const { tokens } = await connect();
+    const refresh = (client_id: string) => request(app).post('/oauth/token').type('form').send({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id });
+    expect((await refresh('https://x.example/c.json').expect(400)).body.error).toBe('invalid_grant');
+    db.prepare("UPDATE organizations SET status = 'suspended' WHERE slug = 'acme'").run();
+    expect((await refresh(CLIENT).expect(400)).body.error).toBe('invalid_grant');
+    expect((await verify(tokens.access_token)).body.valid).toBe(false);
+    db.prepare("UPDATE organizations SET status = 'active' WHERE slug = 'acme'").run();
+    // Neither refusal spent the token.
+    await refresh(CLIENT).expect(200);
+  });
+
   it('rotates refresh tokens, and a reused one ends the connection', async () => {
     const { tokens } = await connect();
     const refreshed = await request(app).post('/oauth/token').type('form').send({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: CLIENT }).expect(200);

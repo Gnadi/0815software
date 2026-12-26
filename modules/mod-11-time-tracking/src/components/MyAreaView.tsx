@@ -59,8 +59,8 @@ export function MyAreaView({ onNavigate, onAuthLost }: { onNavigate: (view: View
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
-      {noRecord && <div className="resource__error mono">NO EMPLOYEE RECORD CARRIES YOUR LOGIN — ASK A MANAGER TO ADD YOUR EMAIL TO ONE</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
+      {noRecord && <div className="resource__error mono" role="alert">NO EMPLOYEE RECORD CARRIES YOUR LOGIN — ASK A MANAGER TO ADD YOUR EMAIL TO ONE</div>}
 
       {o && (
         <>

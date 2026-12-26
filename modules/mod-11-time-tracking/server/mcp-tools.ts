@@ -131,7 +131,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'leave_team_calendar',
     title: 'Abwesenheitskalender',
-    description: 'Who is away on which day of a month (leave, sick leave shown as "absent" where the person may not see the reason), with public holidays.',
+    description: 'Who is away on which day of a month (colleagues are shown as "absent", without the kind of leave), with public holidays.',
     route: 'GET /api/leave/calendar',
     inputSchema: {
       type: 'object',

@@ -1,6 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import {
   accessOf,
   actorOf,
@@ -14,6 +15,7 @@ import {
   revokeCookie,
   sessionRoutes,
   type SessionCheck,
+  usesDefaultCredentials,
 } from './auth.js';
 import {
   addWidget,
@@ -32,7 +34,10 @@ import {
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import type { PeerClient } from './peers.js';
 import type { ModuleSessions } from './sessions.js';
-import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
+import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
+import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { createGrants, type Grants } from './grants.js';
 import { accountRouter, collectShellInbox } from './account.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
@@ -49,6 +54,9 @@ function body(req: Request): Record<string, unknown> {
 const ACTIVITY_LIMIT = 50;
 /** How many parties the context picker offers at once. */
 const PARTY_LIMIT = 20;
+
+/** The modules whose figures the customer filter narrows (`party` in shared/summary.ts). */
+const PARTY_MODULES = ['mod-04-invoice-billing', 'mod-10-crm-lite', 'mod-13-offers'];
 /** Longest reference an action will forward to another module. */
 const MAX_ITEM_ID_LENGTH = 200;
 
@@ -104,7 +112,7 @@ export interface AppOptions {
    * below. This shell CONSUMES the token to call its peers; these two routes are
    * the other direction — another shell calling this one.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /**
    * The shell origins allowed to embed THIS module and to sign users into it.
    *
@@ -181,7 +189,7 @@ export function createApp({
   // advertising them would send people at a password that cannot work. The org
   // slug is deployment configuration, not a secret.
   app.get('/api/auth-mode', (_req, res) => {
-    res.json(loginMode);
+    res.json({ ...loginMode, defaultCredentials: usesDefaultCredentials(auth) });
   });
 
   // ── Shell handoff ────────────────────────────────────────────────────
@@ -190,15 +198,14 @@ export function createApp({
   // eleven other modules that accept a handoff; see handoff.ts for why the
   // destination is signed into the ticket rather than passed alongside it.
   if (handoff) {
-    const requireServiceToken = (req: Request): void => {
-      const provided = req.headers['x-service-token'];
-      if (!serviceToken || typeof provided !== 'string' || !safeServiceTokenEqual(provided, serviceToken)) {
+    const requireServiceToken = (req: Request, scope: PeerScope): void => {
+      if (!peerMay(serviceToken, req.headers['x-service-token'], scope)) {
         throw new DomainError(401, 'Service token required');
       }
     };
 
     app.post('/api/session/handoff', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, path, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -209,7 +216,7 @@ export function createApp({
     });
 
     app.post('/api/session/issue', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -270,6 +277,9 @@ export function createApp({
     res.json({ ok: true, username: actor, access, ...(verdict?.ok && verdict.recoveryCodes ? { recovery_codes: verdict.recoveryCodes } : {}) });
   });
 
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
+
   // ── Everything below requires a valid session ────────────────────────
   // Writes from pages of another origin are refused there (auth.ts:
   // crossSiteWrite); the shells and the operator's CORS allow-list are the
@@ -291,6 +301,7 @@ export function createApp({
         // Only the token: the module sessions held for the person stay.
         forget: (actor) => sessions.forgetIdentity(actor),
       },
+      relink: (res, token) => logins.relink(res.locals.sessionId as string, token),
       actorOf: (res) => actorOf(res, auth),
       inbox: (actor) =>
         collectShellInbox(
@@ -305,9 +316,13 @@ export function createApp({
   app.post('/api/logout', (_req, res) => {
     // Drop any module sessions held for this person: they were obtained so the
     // board could act as them, and the board is no longer theirs to act on.
-    sessions.forget(actorOf(res, auth));
-    grants.forget(actorOf(res, auth));
+    // Unless they are still signed in on another device, which acts by the same.
+    const actor = actorOf(res, auth);
     endSession(logins, res);
+    if (!logins.live().some((s) => s.actor === actor)) {
+      sessions.forget(actor);
+      grants.forget(actor);
+    }
     res.json({ ok: true });
   });
 
@@ -386,7 +401,18 @@ export function createApp({
     res.json({ context: writeContext(db, actorOf(res, auth), body(req)) });
   });
 
+  /**
+   * The customer list is read with the stack's token, so PS-11 cannot tell who
+   * is asking. It is open to whoever may see customers in one of the installed
+   * modules this filter works on — nobody learns a name here that no module
+   * would show them.
+   */
   app.get('/api/parties', async (req, res) => {
+    const actor = actorOf(res, auth);
+    const verdicts = PARTY_MODULES.filter((id) => peers.has(id)).map((id) => grants.levelFor(actor, id));
+    if (verdicts.length > 0 && !verdicts.some((v) => v.ok)) {
+      throw new DomainError(403, 'Choosing a customer needs access to a module that has customers');
+    }
     const search = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     res.json({ parties: await platform.parties(search, PARTY_LIMIT), configured: platform.hasCustomers() });
   });
@@ -400,11 +426,19 @@ export function createApp({
    * same three answers. The client splits the summaries across its widgets.
    *
    * The service token stays here. The browser never holds it, which is why the
-   * peers can treat it as a machine credential at all.
+   * peers can treat it as a machine credential at all. It also means a peer
+   * cannot tell who is asking, so the level PS-01 grants this person on THAT
+   * module is checked here, as for a pane, an action or the inbox: a board
+   * never shows more than signing in to the module would.
    */
   app.get('/api/summaries', async (_req, res) => {
-    const { context } = readPreferences(db, actorOf(res, auth));
-    res.json({ summaries: await peers.summaries(context), context });
+    const actor = actorOf(res, auth);
+    const { context } = readPreferences(db, actor);
+    const summaries = await peers.summaries(context, (moduleId) => {
+      const level = grants.levelFor(actor, moduleId);
+      return level.ok ? null : `is not shown: ${level.problem}`;
+    });
+    res.json({ summaries, context });
   });
 
   app.get('/api/activity', async (_req, res) => {
@@ -539,6 +573,11 @@ export function createApp({
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

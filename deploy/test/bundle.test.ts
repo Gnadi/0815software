@@ -11,10 +11,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BundleError, createBundle, FILES, imagesOfStack, renderLoadScript, sha256Hex } from '../bundle.mjs';
+import { BundleError, createBundle, FILES, imagesOfStack, renderLicences, renderLoadScript, sha256Hex } from '../bundle.mjs';
+import { THIRD_PARTY } from '../images.mjs';
 import { ENGINE_IMAGE, LOCAL_MODELS } from '../local-models.mjs';
 import { egressOf, parseArgs, planStack, renderCompose, renderReadme, writeStack } from '../provision.mjs';
 
+const CADDY = THIRD_PARTY.get('caddy')!.ref;
 const DIGEST = (n: number) => `sha256:${String(n).padStart(64, '0')}`;
 const REGISTRY = 'registry.example.com/erp';
 const BASE = ['--customer', 'firma', '--domain', 'erp.firma.internal', '--modules', 'mod-04-invoice-billing', '--network', 'internal', '--tls', 'internal'];
@@ -102,7 +104,7 @@ describe('an offline stack', () => {
 describe('making a bundle', () => {
   it('collects every image the stack names, monitoring and the backup image included', () => {
     const refs = imagesOfStack(offlineStack());
-    expect(refs).toEqual(expect.arrayContaining(['caddy:2-alpine', 'prom/prometheus:v2.53.0', `${REGISTRY}-mod-04-invoice-billing:1.2.3`, `${REGISTRY}-setup:1.2.3`]));
+    expect(refs).toEqual(expect.arrayContaining([CADDY, THIRD_PARTY.get('prom/prometheus')!.ref, `${REGISTRY}-mod-04-invoice-billing:1.2.3`, `${REGISTRY}-setup:1.2.3`]));
     expect(new Set(refs).size).toBe(refs.length);
   });
 
@@ -126,7 +128,9 @@ describe('making a bundle', () => {
     const pull = calls.findIndex((c) => c[0] === 'pull' && c[1].startsWith(`${mod}@sha256:`));
     expect(pull).toBeGreaterThanOrEqual(0);
     expect(calls[pull + 1]).toEqual(['tag', calls[pull][1], `${mod}:1.2.3`]);
-    expect(calls).toContainEqual(['pull', 'caddy:2-alpine']);
+    // Other publishers' images too: by the digest that was scanned, under the name the compose file has.
+    const caddy = calls.findIndex((c) => c[0] === 'pull' && c[1] === `caddy@${THIRD_PARTY.get('caddy')!.digest}`);
+    expect(calls[caddy + 1]).toEqual(['tag', calls[caddy][1], CADDY]);
     const saves = calls.filter((c) => c[0] === 'save');
     expect(saves).toHaveLength(1);
     expect(saves[0].slice(3).sort()).toEqual(imagesOfStack(out));
@@ -134,12 +138,19 @@ describe('making a bundle', () => {
     expect(result.meta.images.find((i: { ref: string }) => i.ref === `${mod}:1.2.3`)!.digest).toMatch(/^sha256:/);
   });
 
+  it('names whose software it hands over, and refuses an image it cannot name', () => {
+    const refs = [`${REGISTRY}-ps-01-identity:1.2.3`, CADDY, ENGINE_IMAGE];
+    const text = renderLicences(refs, `${REGISTRY}-`, LOCAL_MODELS[0]);
+    for (const part of [`${REGISTRY}-ps-01-identity:1.2.3`, 'Caddy, Apache-2.0', 'Ollama, MIT', LOCAL_MODELS[0].engineModel, '/THIRD-PARTY-NOTICES.txt', 'three years']) expect(text).toContain(part);
+    expect(() => renderLicences(['unknown/thing:1'], `${REGISTRY}-`, null)).toThrow(/name its licence/);
+  });
+
   it('writes checksums sha256sum can check, and a loader that is executable', async () => {
     const out = offlineStack();
     const bundle = join(out, 'bundle');
     await createBundle({ stack: out, out: bundle, docker: recorder().docker });
     const sums = readFileSync(join(bundle, FILES.sums), 'utf8').trim().split('\n');
-    expect(sums.map((l) => l.split('  ')[1])).toEqual([FILES.images, FILES.list, FILES.meta, FILES.loader]);
+    expect(sums.map((l) => l.split('  ')[1])).toEqual([FILES.images, FILES.list, FILES.meta, FILES.loader, FILES.licences]);
     for (const line of sums) {
       const [hex, name] = line.split('  ');
       expect(await sha256Hex(join(bundle, name))).toBe(hex);
@@ -152,7 +163,7 @@ describe('making a bundle', () => {
     const { calls, docker } = recorder();
     await createBundle({ stack: out, out: join(out, 'bundle'), pull: false, docker });
     const pulled = calls.filter((c) => c[0] === 'pull').map((c) => c[1]);
-    expect(pulled).toContain('caddy:2-alpine');
+    expect(pulled).toContain(`caddy@${THIRD_PARTY.get('caddy')!.digest}`);
     expect(pulled.filter((r) => r.startsWith(REGISTRY))).toEqual([]);
     expect(calls).toContainEqual(['image', 'inspect', '--format', '{{json .RepoDigests}}', `${REGISTRY}-mod-04-invoice-billing:1.2.3`]);
   });
@@ -225,7 +236,7 @@ describe('the loader', () => {
   it('loads nothing when the stack needs an image the bundle lacks', async () => {
     const { out, log, run } = await prepared();
     const compose = join(out, 'docker-compose.yml');
-    writeFileSync(compose, readFileSync(compose, 'utf8').replace('caddy:2-alpine', 'caddy:3-alpine'));
+    writeFileSync(compose, readFileSync(compose, 'utf8').replace(CADDY, 'caddy:3-alpine'));
     const res = run();
     expect(res.status).not.toBe(0);
     expect(res.stderr).toMatch(/needs caddy:3-alpine, which this bundle does not carry/);

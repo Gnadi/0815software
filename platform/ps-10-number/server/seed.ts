@@ -3,7 +3,7 @@ import { openDb } from './db.js';
 import { configFromEnv } from './config.js';
 import { configure } from './numbering.js';
 
-/** Idempotent demo data: a couple of typical numbering scopes. */
+/** Idempotent defaults: the two usual numbering scopes, with a yearly format. */
 export function seed(db: Database.Database): void {
   const existing = db.prepare('SELECT COUNT(*) AS n FROM sequences').get() as { n: number };
   if (existing.n > 0) return;

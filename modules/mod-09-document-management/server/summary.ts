@@ -80,7 +80,7 @@ export function moduleSummary(
         value: String(matters),
         unit: null,
         tone: 'neutral',
-        href: '/',
+        href: '/#matters',
       },
       {
         key: 'documents',
@@ -88,7 +88,7 @@ export function moduleSummary(
         value: String(documents),
         unit: null,
         tone: 'neutral',
-        href: '/',
+        href: '/#documents',
       },
       {
         key: 'versions',
@@ -96,7 +96,7 @@ export function moduleSummary(
         value: String(versions),
         unit: null,
         tone: 'neutral',
-        href: '/',
+        href: '/#documents',
       },
     ],
     lists: [],

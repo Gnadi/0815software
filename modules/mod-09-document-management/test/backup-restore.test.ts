@@ -60,7 +60,7 @@ afterEach(() => {
 
 describe('backup and restore', () => {
   it('brings back the document bytes, not just their metadata', async () => {
-    const app = createApp({ db, session, storageDir });
+    const app = createApp({ db, session, storageDir, maxUploadBytes: 1024 * 1024 });
     const login = await request(app).post('/api/login').send(ADMIN);
     const cookie = login.headers['set-cookie']![0]!.split(';')[0]!;
 
@@ -86,7 +86,7 @@ describe('backup and restore', () => {
     cpSync(storage, storageDir, { recursive: true });
     db = openDb(dbPath);
 
-    const restored = createApp({ db, session, storageDir });
+    const restored = createApp({ db, session, storageDir, maxUploadBytes: 1024 * 1024 });
     const after = await request(restored).post('/api/login').send(ADMIN);
     const cookie2 = after.headers['set-cookie']![0]!.split(';')[0]!;
 
@@ -106,7 +106,7 @@ describe('backup and restore', () => {
   it('would have restored a catalogue of missing files without the storage copy', async () => {
     // The point of copying the directory, stated as a test: with only the
     // database back, the metadata is there and the bytes are not.
-    const app = createApp({ db, session, storageDir });
+    const app = createApp({ db, session, storageDir, maxUploadBytes: 1024 * 1024 });
     const login = await request(app).post('/api/login').send(ADMIN);
     const cookie = login.headers['set-cookie']![0]!.split(';')[0]!;
     const matters = (await request(app).get('/api/matters').set('Cookie', cookie)).body
@@ -125,7 +125,7 @@ describe('backup and restore', () => {
     copyFileSync(snapshot, dbPath); // database only, on purpose
     db = openDb(dbPath);
 
-    const restored = createApp({ db, session, storageDir });
+    const restored = createApp({ db, session, storageDir, maxUploadBytes: 1024 * 1024 });
     const after = await request(restored).post('/api/login').send(ADMIN);
     const cookie2 = after.headers['set-cookie']![0]!.split(';')[0]!;
 

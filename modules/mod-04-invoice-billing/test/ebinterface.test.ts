@@ -14,6 +14,9 @@ import type { EInvoiceModel } from '../shared/einvoice.js';
 import { ebCategoryOf, ebInterfaceProblems, NO_VAT_ID, renderEbInterface } from '../shared/ebinterface.js';
 import { CASES } from './einvoice-cases.js';
 import { AT_BASE, AT_CASES } from './ebinterface-cases.js';
+import { itIs } from './clock.js';
+
+itIs('2026-12-15');
 
 /**
  * ebInterface 6.1 — the Austrian e-invoice (shared/ebinterface.ts).

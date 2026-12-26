@@ -4,19 +4,19 @@ import {
   admitService,
   checkCredentials,
   clearedCookie,
-  COOKIE_NAME,
   createToken,
   parseBearer,
-  parseCookies,
   SERVICE_HEADER,
   sessionCookie,
   verifyIdentityToken,
   verifyToken,
   type AuthConfig,
   type SeamFetch,
+  sessionCookieOf,
 } from './auth.js';
 import { DomainError, fail, pageParams } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
 import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
@@ -84,7 +84,7 @@ export function createApp(opts: AppOptions): express.Express {
   const requireCaller =
     (scope: string) =>
     (req: Request, res: Response, next: NextFunction): void => {
-      const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+      const token = parseBearer(req.headers.authorization) ?? sessionCookieOf(req);
       if (token && verifyToken(auth, token)) {
         next();
         return;
@@ -101,7 +101,7 @@ export function createApp(opts: AppOptions): express.Express {
       }
       if (token && auth.identityUrl) {
         const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-        void verifyIdentityToken(auth.identityUrl, token, doFetch)
+        void verifyIdentityToken(auth.identityUrl, auth.identityOrg, token, doFetch)
           .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
           .catch(() => res.status(401).json({ error: 'Authentication required' }));
         return;
@@ -268,6 +268,11 @@ export function createApp(opts: AppOptions): express.Express {
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

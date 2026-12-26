@@ -29,9 +29,15 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
   { method: 'GET', path: '/api/sessions', access: 'manage' },
   { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
+  // Who changed what (server/change-log.ts) shows colleagues' work.
+  { method: 'GET', path: '/api/change-log', access: 'manage' },
   // Cancelling the rest of an order is a decision with the customer, not
   // warehouse routine: confirming and delivering are `edit`, this is `manage`.
   { method: 'POST', path: '/api/orders/:id/cancel', access: 'manage' },
+  // The same for a delivery note taken back: it moves stock and what is billed.
+  { method: 'POST', path: '/api/delivery-notes/:id/cancel', access: 'manage' },
+  // Taking a person out of the records cannot be undone.
+  { method: 'POST', path: '/api/erasures', access: 'manage' },
   // The letterhead and where stock is issued from are the admin's settings.
   { method: 'PUT', path: '/api/settings', access: 'manage' },
   // The AI-apps screen (server/mcp.ts): keeping your own keys is anyone's,

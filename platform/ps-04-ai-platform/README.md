@@ -45,7 +45,7 @@ only).
 
 | Layer   | Choice                                      |
 | ------- | ------------------------------------------- |
-| API     | Node 20+ · Express 5 · TypeScript (strict)  |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict)  |
 | Storage | better-sqlite3 (single file, zero services) |
 | Tests   | Vitest + Supertest (offline, deterministic) |
 
@@ -54,12 +54,13 @@ uses the built-in `fetch`.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd platform/ps-04-ai-platform
 npm install
-npm run seed        # optional — the server also seeds an empty DB on boot
+npm run seed        # optional — in development the server also seeds an empty DB on boot;
+                    # production loads example data only with DEMO_DATA=true
 npm run dev:api     # API on http://localhost:4004
 ```
 
@@ -80,6 +81,20 @@ Configure a vendor (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
 `{"provider":"anthropic"|"openai"|"gemini"|"kimi"|"ollama", ...}` to use a
 real model — see [`.env.example`](./.env.example). Production build:
 `npm run build && npm start`.
+
+**What was said does not stay.** The call log keeps who asked which model,
+tokens and cost; the text of question and answer is blanked after
+`COMPLETIONS_RETENTION_DAYS` (default 90, 1–3650), and agent transcripts and
+cached embeddings with it. A caller that keeps its own record sends
+`keep_content: false`: the text is gone after an hour, which only serves a
+request repeated with the same `idempotency_key` (later such a repeat is a
+409). RAG documents are the caller's collection and stay until deleted.
+Pinned by `test/retention.test.ts`.
+
+**Personal data goes only where it may.** A call says `personal_data`; one
+that offers tools and does not say is taken as yes. An approved model without
+that approval is refused by id and passed over by class; the former call by
+`provider` name then answers only from the demo or the company's own Ollama.
 
 **A local model needs time.** One vendor call may take
 `PROVIDER_TIMEOUT_SECONDS` (default 120, 5–3600); a call over it is a 502
@@ -104,15 +119,18 @@ Prompt management requires the admin session. Errors are `{ error, details? }`.
 | `POST /api/login` · `POST /api/logout` | none | Admin session. |
 | `POST /api/chat/completions` | caller | `{messages\|prompt_key, variables?, provider?, model?}` → `{text, usage, provider}`. |
 | `GET /api/tiers` · `GET /api/usage` | caller · admin | Model classes and their order; usage per module (see *Models on the customer's own server*). |
+| `GET /api/export` | caller or admin | `?subject=` → everything held about one person (GDPR Art. 15). Searched for in kept questions, answers and knowledge texts. Scope `export`: the operator's token, `deploy/export-subject.mjs`. |
 | `POST /api/embeddings` | caller | `{input}` → cached deterministic vectors. |
 | `GET /api/prompts`, `GET /api/prompts/:key` | caller | Prompts + version details. |
 | `POST /api/prompts` | admin | Create a prompt (v1). |
 | `POST /api/prompts/:key/versions` | admin | Append a version. |
 | `PUT /api/prompts/:key/active` | admin | Set the active version. |
 | `POST /api/prompts/:key/render` | caller | Render the active template. |
-| `GET /api/completions`, `GET /api/completions/:id` | caller | Call log, newest first. The list is paged — `?limit=` (default 50, max 200), `?offset=` — and answers `{ completions, total, limit, offset }`. Prompts stay whole: configuration, not a growing record. |
+| `GET /api/completions`, `GET /api/completions/:id` | caller | Call log, newest first. The list is paged — `?limit=` (default 50, max 200), `?offset=` — and answers `{ completions, total, limit, offset }`. Prompts stay whole: configuration, not a growing record. The text of a call goes after `COMPLETIONS_RETENTION_DAYS`; model, tokens, cost and caller stay. |
+| `DELETE /api/completions/:id` | caller | Blank one call's text now. |
 | `POST /api/rag/documents` | caller | Ingest + embed a document. |
 | `POST /api/rag/search` | caller | Top-k cosine search. |
+| `DELETE /api/rag/documents/:id`, `DELETE /api/rag/collections/:collection` | caller | Take one document or a whole collection out, with its cached embeddings. |
 | `POST /api/extract` | caller (`extract`) | `{instructions, schema, text\|content_base64+content_type, tier\|provider, personal_data?}` → `{data, provider, model, routing?}`. Saves nothing; the text never in the log. |
 | `POST /api/agents/run` | caller | Bounded agent loop over the chat provider; `{goal, prompt_key?, max_steps?}`. |
 | `POST /api/images/generate` | caller | `{prompt}` → image (mock SVG data URI, or OpenAI when keyed). |
@@ -156,7 +174,20 @@ used by every caller (MOD-18's agents first). Built in `server/models.ts`.
   properties, required, `additionalProperties: false`, items, enum, bounds;
   no `$ref`) — the answer comes back parsed as `json` after PS-04 checked it.
   An answer outside the schema is a 502 with what was wrong, not an object
-  the caller trusts.
+  the caller trusts. Claude gets the schema as `output_config.format`, without
+  the bounds that API refuses; PS-04 checks those itself.
+- **An answer that did not finish says so.** `stop_reason` is `end` or
+  `tool_calls` only for a finished answer. `length`: cut off at the limit, the
+  text is a part. `refused`: the model or its vendor's filter stopped it.
+  Neither carries tool calls — a truncated argument object still parses. With
+  a `response_schema` both are a 502.
+- **An `idempotency_key` answers one request.** The same key with another
+  question, or from another caller or person, is a 409, not somebody else's
+  stored answer.
+- **What a model takes.** Claude models since Opus 4.7 refuse `temperature`,
+  the newest also a forced tool: PS-04 leaves the first out and puts the
+  second into the instructions. `POST /api/models/:id/test` asks one model for one small
+  structured answer, so an admin sees a refusal before a colleague does.
 - **Cost is derived.** Each call stores its tokens and its cost at the
   approved price in millionths of a cent; the month's spend is the sum of
   the log, never a running total. The budget is checked before the call —
@@ -175,10 +206,11 @@ used by every caller (MOD-18's agents first). Built in `server/models.ts`.
 | `GET /api/models` | caller (`chat`) | Approved, usable models. |
 | `GET /api/models/all` | admin | All, withdrawn ones too, with this month's spend. |
 | `POST /api/models` · `PATCH /api/models/:id` | admin | Approve; change price, budget, personal data, `withdrawn`. |
+| `POST /api/models/:id/test` | admin | One small structured answer → `{ok, error}`. |
 | `GET /api/connections` · `POST` · `PATCH /api/connections/:id` | admin | Connect a vendor; rename, re-key, re-point, disable. |
 | `GET /api/connections/:id/models` | admin | What the vendor offers, to approve from. |
 | `GET /api/model-changes` | admin | The change log, paged. |
-| `POST /api/chat/completions` with `model_id` | caller (`chat`) | `{model_id, messages, tools?, tool_choice?, response_schema?, personal_data?, actor?, idempotency_key?}` → `{text, tool_calls, stop_reason, json?, usage, cost_microcents}`. |
+| `POST /api/chat/completions` with `model_id` | caller (`chat`) | `{model_id, messages, tools?, tool_choice?, response_schema?, personal_data?, keep_content?, actor?, idempotency_key?}` → `{text, tool_calls, stop_reason, json?, usage, cost_microcents}`. |
 
 Pinned by `test/models.test.ts`: admin-only routes, encrypted keys, egress
 refusals, env connections, the tool loop and answer schema on the mock, no
@@ -274,6 +306,7 @@ Business Modules, over this API. The AI Platform depends on no Business
 Module. Set `IDENTITY_URL` (see [`.env.example`](./.env.example)) to verify
 end-user callers against PS-01's `POST /api/tokens/verify`; unset, the
 service runs standalone on its own admin/service-token.
+Only administrators of the organization named in `IDENTITY_ORG` are admitted, and the service refuses to start with `IDENTITY_URL` alone: every organization's owner holds `platform:admin` — of their own.
 
 ## Tests
 

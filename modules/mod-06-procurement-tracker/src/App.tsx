@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { AccessProvider, type AccessLevel } from './access';
 import type { AppConfig } from '../shared/types';
-import { api, ApiError } from './api';
+import { api } from './api';
 import { ExportView } from './components/ExportView';
 import { Login } from './components/Login';
 import { MatchingSettingsView } from './components/MatchingSettings';
@@ -13,62 +13,76 @@ import { RfqEditor } from './components/RfqEditor';
 import { RfqsView } from './components/RfqsView';
 import { SuppliersView } from './components/SuppliersView';
 import { AiApps } from './components/AiApps';
+import { ChangeLog } from './components/ChangeLog';
+import { NotRunning, SignInAgain, useSession } from './session';
+import { Draft } from './unsaved';
+import { useView, type Screens } from './view';
 
 export type View =
   | { name: 'rfqs' }
   | { name: 'rfq'; id: number }
   | { name: 'rfq-editor'; id: number | null }
-  | { name: 'pos' }
+  | { name: 'pos'; status?: string }
   | { name: 'po'; id: number }
   | { name: 'po-editor'; id: number | null }
   | { name: 'suppliers' }
   | { name: 'export' }
   | { name: 'matching' }
-  | { name: 'ai' };
+  | { name: 'ai' }
+  | { name: 'changes' };
 
-const NAV: { view: View; label: string }[] = [
+const NAV: { view: View; label: string; manage?: true }[] = [
   { view: { name: 'rfqs' }, label: 'RFQs' },
   { view: { name: 'pos' }, label: 'Purchase Orders' },
   { view: { name: 'suppliers' }, label: 'Suppliers' },
   { view: { name: 'export' }, label: 'ERP Export' },
   { view: { name: 'matching' }, label: 'Matching' },
   { view: { name: 'ai' }, label: 'AI apps' },
+  { view: { name: 'changes' }, label: 'Change log', manage: true },
 ];
+
+/** Every screen, and what its address carries (src/view.ts). */
+const SCREENS: Screens<View> = {
+  rfqs: [],
+  rfq: ['id'],
+  'rfq-editor': ['id'],
+  pos: ['status?'],
+  po: ['id'],
+  'po-editor': ['id'],
+  suppliers: [],
+  export: [],
+  matching: [],
+  ai: [],
+  changes: [],
+};
+
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => View> = {
+  rfqs: (id) => ({ name: 'rfq', id: Number(id) }),
+  pos: (id) => ({ name: 'po', id: Number(id) }),
+};
 
 export function App() {
   const [config, setConfig] = useState<AppConfig | null>(null);
-  const [loggedOut, setLoggedOut] = useState(false);
   const [access, setAccess] = useState<AccessLevel>('view');
-  const [view, setView] = useState<View>({ name: 'rfqs' });
+  const { view, setView, go, restart } = useView<View>(SCREENS, { name: 'rfqs' }, { passing: ['rfq-editor', 'po-editor'] });
 
-  const load = useCallback(async () => {
-    try {
-      // /api/config doubles as the session probe — and is the ONE
-      // source of approval rules and export profiles for the whole UI.
-      setConfig(await api.config());
-      setAccess((await api.me()).access);
-      setLoggedOut(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
-      else throw err;
-    }
-  }, []);
+  const session = useSession(async () => {
+    // /api/config doubles as the session probe — and is the ONE
+    // source of approval rules and export profiles for the whole UI.
+    setConfig(await api.config());
+    const me = await api.me();
+    setAccess(me.access);
+    return me.username;
+  }, restart);
+  const { onAuthLost } = session;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const onAuthLost = useCallback(() => {
-    setConfig(null);
-    setView({ name: 'rfqs' });
-    setLoggedOut(true);
-  }, []);
-
-  if (loggedOut) {
-    return <Login onSuccess={() => void load()} />;
-  }
-  if (!config) {
-    return <div className="boot mono">LOADING…</div>;
+  if (!session.running || !config) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
   }
 
   const activeNav =
@@ -81,17 +95,20 @@ export function App() {
   return (
     <AccessProvider level={access}>
       <div className="shell">
+        <SignInAgain session={session}>
+          <Login onSuccess={session.start} />
+        </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
             <span className="sidebar__num">MOD-06</span>
             <span>PROCUREMENT TRACKER</span>
           </div>
           <nav className="sidebar__nav">
-            {NAV.map(({ view: target, label }) => (
+            {NAV.filter((n) => !n.manage || access === 'manage').map(({ view: target, label }) => (
               <button
                 key={target.name}
                 className={`sidebar__item mono ${target.name === activeNav ? 'is-active' : ''}`}
-                onClick={() => setView(target)}
+                onClick={() => go(target)}
               >
                 {label}
               </button>
@@ -102,7 +119,7 @@ export function App() {
             <button
               className="sidebar__logout mono"
               onClick={() => {
-                void api.logout().then(onAuthLost);
+                void session.signOut(api.logout);
               }}
             >
               LOG OUT ↗
@@ -111,6 +128,7 @@ export function App() {
         </aside>
         <main className="main">
           {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
+          {view.name === 'changes' && <ChangeLog records={RECORDS} onOpen={setView} onAuthLost={onAuthLost} />}
           {view.name === 'rfqs' && (
             <RfqsView
               onOpen={(id) => setView({ name: 'rfq', id })}
@@ -128,14 +146,17 @@ export function App() {
             />
           )}
           {view.name === 'rfq-editor' && (
-            <RfqEditor
-              id={view.id}
-              onDone={(id) => setView(id === null ? { name: 'rfqs' } : { name: 'rfq', id })}
-              onAuthLost={onAuthLost}
-            />
+            <Draft>
+              <RfqEditor
+                id={view.id}
+                onDone={(id) => setView(id === null ? { name: 'rfqs' } : { name: 'rfq', id })}
+                onAuthLost={onAuthLost}
+              />
+            </Draft>
           )}
           {view.name === 'pos' && (
             <PosView
+              initialStatus={view.status}
               onOpen={(id) => setView({ name: 'po', id })}
               onNew={() => setView({ name: 'po-editor', id: null })}
               onAuthLost={onAuthLost}
@@ -152,12 +173,14 @@ export function App() {
             />
           )}
           {view.name === 'po-editor' && (
-            <PoEditor
-              id={view.id}
-              config={config}
-              onDone={(id) => setView(id === null ? { name: 'pos' } : { name: 'po', id })}
-              onAuthLost={onAuthLost}
-            />
+            <Draft>
+              <PoEditor
+                id={view.id}
+                config={config}
+                onDone={(id) => setView(id === null ? { name: 'pos' } : { name: 'po', id })}
+                onAuthLost={onAuthLost}
+              />
+            </Draft>
           )}
           {view.name === 'suppliers' && <SuppliersView onAuthLost={onAuthLost} />}
           {view.name === 'export' && <ExportView config={config} onAuthLost={onAuthLost} />}

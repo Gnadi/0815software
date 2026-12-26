@@ -132,6 +132,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
           invoiced: n.invoiced_at !== null,
           invoice_reference: n.invoice_reference,
           stock_status: n.stock_status,
+          cancelled: n.cancelled_at !== null,
           lines: n.lines.map((x) => ({ position: x.position, description: x.description, quantity: x.quantity })),
         })),
         reservation: d.reservation ? { status: d.reservation.status, note: d.reservation.note } : null,

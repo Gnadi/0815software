@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import type { AuthConfig } from '../server/auth.js';
-import { cancelOrder, createDeliveryNote, createOrder, listOrders, orderDetail, type OrderInput } from '../server/orders.js';
+import { cancelOrder, createDeliveryNote, createOrder, listOrders, ordersToDeliver, orderDetail, type OrderInput } from '../server/orders.js';
 import { ORDER_STATUSES, type OrderRow } from '../shared/types.js';
 
 /**
@@ -62,6 +62,17 @@ describe('GET /api/orders paging', () => {
       ids.push(...((await get(`/api/orders?limit=8&offset=${offset}`)).body.orders as OrderRow[]).map((o) => o.id));
     }
     expect(ids).toEqual(listOrders(db).map((o) => o.id));
+  });
+
+  it('a dashboard gets the orders still to deliver, within its dates', () => {
+    db.prepare("UPDATE orders SET order_date = '2026-06-01' WHERE id % 4 = 0").run();
+    for (const range of [{}, { from: '2026-05-05' }, { to: '2026-05-04' }, { from: '2027-01-01' }]) {
+      const expected = listOrders(db).filter(
+        (o) => (o.status === 'open' || o.status === 'partially_delivered') && o.order_date >= (range.from ?? '') && o.order_date <= (range.to ?? '9'),
+      );
+      expect(ordersToDeliver(db, range), JSON.stringify(range)).toEqual(expected);
+    }
+    expect(ordersToDeliver(db, {}).length).toBeGreaterThan(20);
   });
 
   it('filters the derived status before the page, as the detail derives it', async () => {

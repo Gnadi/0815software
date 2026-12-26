@@ -1,3 +1,4 @@
+import { businessDate } from './business-date.js';
 import type Database from 'better-sqlite3';
 import { fmtEur } from '../shared/money.js';
 import {
@@ -41,10 +42,10 @@ function orderItem(order: OrderRow): SummaryItem {
     id: order.ref,
     title: `${order.ref} · ${order.customer_name}`,
     subtitle: `${order.item_count} items · ${fmtEur(order.gross_cents)}`,
-    badge: order.payment_status === 'paid' ? order.status.toUpperCase() : 'UNPAID',
-    tone: order.payment_status === 'paid' ? 'good' : 'warn',
+    badge: order.payment_status === 'unpaid' ? 'UNPAID' : order.payment_status === 'refunded' ? 'REFUNDED' : order.status.toUpperCase(),
+    tone: order.payment_status === 'paid' ? 'good' : order.payment_status === 'refunded' ? 'neutral' : 'warn',
     at: order.created_at,
-    href: `/admin/orders/${order.id}`,
+    href: `/admin#order?id=${order.id}`,
   };
 }
 
@@ -62,14 +63,15 @@ export function moduleSummary(
   const applied = appliedFilters(context, SUPPORTED);
 
   let orders = listOrders(db);
-  if (context.from !== undefined) orders = orders.filter((o) => o.created_at.slice(0, 10) >= context.from!);
-  if (context.to !== undefined) orders = orders.filter((o) => o.created_at.slice(0, 10) <= context.to!);
+  if (context.from !== undefined) orders = orders.filter((o) => businessDate(new Date(o.created_at)) >= context.from!);
+  if (context.to !== undefined) orders = orders.filter((o) => businessDate(new Date(o.created_at)) <= context.to!);
 
   const live = orders.filter((o) => o.status !== 'cancelled');
   const unpaid = live.filter((o) => o.payment_status === 'unpaid');
-  const toShip = live.filter((o) => o.status === 'placed' || o.status === 'confirmed');
-  // Cancelled orders are excluded: revenue is what the shop actually took.
-  const revenue = live.filter((o) => o.payment_status === 'paid').reduce((acc, o) => acc + o.gross_cents, 0);
+  // Refunded and not cancelled yet: nobody is going to send that one.
+  const toShip = live.filter((o) => o.payment_status !== 'refunded').filter((o) => o.status === 'placed' || o.status === 'confirmed');
+  // Cancelled and refunded orders are excluded: revenue is what the shop actually took and kept.
+  const revenue = live.filter((o) => o.payment_status === 'paid').reduce((acc, o) => acc + o.gross_cents - o.refunded_cents, 0);
 
   return {
     summary_version: SUMMARY_VERSION,
@@ -82,7 +84,7 @@ export function moduleSummary(
         value: String(live.length),
         unit: null,
         tone: 'neutral',
-        href: '/admin/orders',
+        href: '/admin#orders',
       },
       {
         key: 'revenue',
@@ -90,7 +92,7 @@ export function moduleSummary(
         value: fmtEur(revenue),
         unit: null,
         tone: 'good',
-        href: '/admin/orders',
+        href: '/admin#orders',
       },
       {
         key: 'unpaid',
@@ -98,7 +100,7 @@ export function moduleSummary(
         value: String(unpaid.length),
         unit: 'orders',
         tone: unpaid.length > 0 ? 'bad' : 'good',
-        href: '/admin/orders',
+        href: '/admin#orders',
       },
       {
         key: 'to_ship',
@@ -106,7 +108,7 @@ export function moduleSummary(
         value: String(toShip.length),
         unit: 'orders',
         tone: toShip.length > 0 ? 'warn' : 'good',
-        href: '/admin/orders',
+        href: '/admin#orders',
       },
     ],
     lists: [
@@ -114,7 +116,7 @@ export function moduleSummary(
         key: 'recent_orders',
         label: 'Latest orders',
         items: orders.slice(0, LIST_LIMIT).map(orderItem),
-        href: '/admin/orders',
+        href: '/admin#orders',
       },
     ],
     context: { supported: SUPPORTED, applied },

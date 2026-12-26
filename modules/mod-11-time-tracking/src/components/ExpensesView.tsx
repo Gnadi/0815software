@@ -35,15 +35,19 @@ function cachedReference(): Reference {
 }
 
 interface Props {
+  /** From a link: the desk a claim lies on, and the claim. */
+  link?: { tab?: string; claim?: number };
   username: string;
   ownEmployeeId: number | null;
   onAuthLost: () => void;
 }
 
-export function ExpensesView({ username, ownEmployeeId, onAuthLost }: Props) {
+export function ExpensesView({ link, username, ownEmployeeId, onAuthLost }: Props) {
   const canManage = useCan('manage');
   const canEdit = useCan('edit');
-  const [tab, setTab] = useState<Tab>(canEdit && ownEmployeeId !== null ? 'capture' : canManage ? 'office' : 'claims');
+  const [tab, setTab] = useState<Tab>(
+    link?.tab === 'office' && canManage ? 'office' : link?.tab === 'claims' && ownEmployeeId !== null ? 'claims' : canEdit && ownEmployeeId !== null ? 'capture' : canManage ? 'office' : 'claims',
+  );
   const [kind, setKind] = useState<Capture>('receipt');
   const [reference, setReference] = useState<Reference>(cachedReference);
   const [online, setOnline] = useState(navigator.onLine);
@@ -150,7 +154,7 @@ export function ExpensesView({ username, ownEmployeeId, onAuthLost }: Props) {
       </div>
 
       {!online && <div className="lockbar mono">OFFLINE — CAPTURES ARE KEPT ON THIS DEVICE AND SENT WHEN THE CONNECTION IS BACK</div>}
-      {ownEmployeeId === null && !canManage && <div className="resource__error mono">No employee record carries {username} — ask a manager to add your email to it.</div>}
+      {ownEmployeeId === null && !canManage && <div className="resource__error mono" role="alert">No employee record carries {username} — ask a manager to add your email to it.</div>}
 
       <div className="tabs">
         {tabs
@@ -162,13 +166,16 @@ export function ExpensesView({ username, ownEmployeeId, onAuthLost }: Props) {
           ))}
       </div>
 
-      {beyond > 0 && <div className="resource__error mono">{beyond} more open item(s) not shown — claim these first.</div>}
+      {beyond > 0 && <div className="resource__error mono" role="alert">{beyond} more open item(s) not shown — claim these first.</div>}
       {message && (
-        <div className="lockbar mono" onClick={() => setMessage('')}>
-          {message}
+        <div className="lockbar mono" role="status">
+          {message}{' '}
+          <button type="button" className="rowbtn" onClick={() => setMessage('')}>
+            OK
+          </button>
         </div>
       )}
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {tab === 'capture' && (
         <>
@@ -187,8 +194,8 @@ export function ExpensesView({ username, ownEmployeeId, onAuthLost }: Props) {
       {tab === 'open' && (
         <ItemsPanel trips={trips} mileage={mileage} receipts={receipts} waiting={waiting} online={online} onChanged={saved} onSendNow={() => void sendWaiting()} onAuthLost={onAuthLost} />
       )}
-      {tab === 'claims' && <ClaimsPanel scope="mine" onAuthLost={onAuthLost} />}
-      {tab === 'office' && <ClaimsPanel scope="office" onAuthLost={onAuthLost} />}
+      {tab === 'claims' && <ClaimsPanel scope="mine" openId={link?.claim} onAuthLost={onAuthLost} />}
+      {tab === 'office' && <ClaimsPanel scope="office" openId={link?.claim} onAuthLost={onAuthLost} />}
       {tab === 'settings' && <ExpenseSettingsPanel onAuthLost={onAuthLost} />}
       {tab === 'account' && <BankAccountPanel onAuthLost={onAuthLost} />}
     </div>

@@ -12,7 +12,7 @@ import type {
 import { api, ApiError } from '../api';
 import { fmtDateTime, fmtMinutes, fmtRelative } from '../format';
 import { PriorityBadge, SlaBadge, StatusBadge } from './Badges';
-import { Can, useCan } from '../access';
+import { useCan } from '../access';
 import { AttachmentList, FilePicker, toUploads } from './Files';
 
 interface Props {
@@ -117,7 +117,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
   const [busy, setBusy] = useState(false);
   // Status, priority and assignment stay visible as state; only an agent who
   // can edit may change them.
-  const canEdit = useCan();
+  const mayEdit = useCan();
 
   const load = useCallback(async () => {
     try {
@@ -178,11 +178,14 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
         <button className="backlink mono" onClick={onBack}>
           ← BACK TO QUEUE
         </button>
-        {error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>}
+        {error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>}
       </div>
     );
   }
 
+  // Nobody is left to answer: the server takes nothing more on such a ticket.
+  const erased = ticket.erased_at !== null;
+  const canEdit = mayEdit && !erased;
   const agentName = ticket.assignee_name ?? '';
   const fileHref = (id: number) => api.attachmentUrl(ticket.ref, id);
   const opening = ticket.events.find((e) => e.type === 'created');
@@ -198,12 +201,15 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
           <div className="resource__eyebrow mono">{ticket.ref} · {ticket.channel.toUpperCase()} INTAKE</div>
           <h1 className="resource__title">{ticket.subject}</h1>
           <p className="resource__desc">
-            {ticket.requester_name} · {ticket.requester_email} · opened {fmtDateTime(ticket.created_at)}
+            {erased
+              ? `Requester erased ${fmtDateTime(ticket.erased_at!)} by ${ticket.erased_by} — the ticket takes nothing more`
+              : `${ticket.requester_name} · ${ticket.requester_email}`}{' '}
+            · opened {fmtDateTime(ticket.created_at)}
           </p>
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="detail">
         <div className="detail__main">
@@ -222,7 +228,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
             ))}
           </div>
 
-          <Can>
+          {canEdit && (
             <div className="composer">
               <div className="composer__tabs">
                 <button
@@ -239,7 +245,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
                 </button>
               </div>
               {canned.length > 0 && (
-                <select className="field__input composer__canned" value="" onChange={(e) => e.target.value && void applyCanned(Number(e.target.value))}>
+                <select aria-label="Canned response" className="field__input composer__canned" value="" onChange={(e) => e.target.value && void applyCanned(Number(e.target.value))}>
                   <option value="">Start from a canned response…</option>
                   {canned.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -248,7 +254,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
                   ))}
                 </select>
               )}
-              <textarea
+              <textarea aria-label={visibility === 'internal' ? 'Internal note' : 'Reply'}
                 className="field__input"
                 value={reply}
                 onChange={(e) => {
@@ -268,7 +274,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
                 </button>
               </div>
             </div>
-          </Can>
+          )}
         </div>
 
         <aside className="detail__side">

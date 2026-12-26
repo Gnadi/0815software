@@ -17,6 +17,7 @@ import type { OfferRow, OfferStatus } from '../shared/types.js';
  */
 
 const auth: AuthConfig = { username: 'admin', password: 'test-password', secret: 'test-secret', ttlHours: 1, secureCookie: false };
+const seller = { name: 'Beispiel GmbH', addressLines: ['Ring 1', '1010 Wien'], vatId: 'ATU00000000', email: 'offers@example.at' };
 const TODAY = '2026-07-20';
 
 let db: Database.Database;
@@ -26,7 +27,7 @@ let cookie: string;
 beforeEach(async () => {
   db = openDb(':memory:');
   seed(db);
-  app = createApp({ db, auth, clock: () => TODAY });
+  app = createApp({ db, auth, seller, clock: () => TODAY });
   const res = await request(app).post('/api/login').send({ username: 'admin', password: 'test-password' });
   cookie = res.headers['set-cookie']![0]!.split(';')[0]!;
   for (let i = 0; i < 60; i++) {
@@ -70,7 +71,7 @@ describe('GET /api/offers paging', () => {
   it('filters the derived status before the page, and every row is its detail’s', async () => {
     const all = listOffers(db, {}, TODAY);
     for (const row of all) {
-      const { intro: _i, terms: _t, discount_cents: _d, lines: _l, vat_breakdown: _v, events: _e, supersedes_number: _s, superseded_by_number: _b, public_token: _p, public_path: _pp, ...detail } =
+      const { intro: _i, terms: _t, discount_cents: _d, lines: _l, vat_breakdown: _v, events: _e, followups: _f, recipient: _r, revision_draft_id: _rd, supersedes_number: _s, superseded_by_number: _b, public_token: _p, public_path: _pp, ...detail } =
         offerDetail(db, row.id, { today: TODAY });
       expect(row).toEqual(detail);
     }

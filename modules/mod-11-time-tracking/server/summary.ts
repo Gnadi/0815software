@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { RATE_SQL } from './rates.js';
 import {
   appliedFilters,
   SUMMARY_VERSION,
@@ -8,7 +9,7 @@ import {
   type SummaryItem,
 } from '../shared/summary.js';
 import { absentOn } from './leave.js';
-import { flexOverview } from './flextime.js';
+import { accountsOverCap } from './flextime.js';
 import { overdueCount } from './planning.js';
 import { listProjects, rangeSummary, todayIso } from './tracking.js';
 import type { TimesheetRow } from '../shared/types.js';
@@ -64,7 +65,7 @@ function timesheetItem(row: TimesheetRow, employeeName: string): SummaryItem {
     badge: row.status.toUpperCase(),
     tone: row.status === 'approved' ? 'good' : row.status === 'submitted' ? 'warn' : 'neutral',
     at: row.week_start,
-    href: `/timesheets?employee=${row.employee_id}&week=${row.week_start}`,
+    href: `/#timesheets?employee=${row.employee_id}&week=${row.week_start}`,
   };
 }
 
@@ -86,7 +87,7 @@ function pendingTimesheets(db: Database.Database): { row: TimesheetRow; name: st
   // Sunday — with the rate their billable value is computed from, per entry.
   const entries = db
     .prepare(
-      `SELECT t.employee_id, t.week_start, te.minutes, te.billable, p.rate_cents
+      `SELECT t.employee_id, t.week_start, te.minutes, te.billable, ${RATE_SQL} AS rate_cents
          FROM timesheets t
          JOIN time_entries te ON te.employee_id = t.employee_id AND te.entry_date BETWEEN t.week_start AND date(t.week_start, '+6 days')
          JOIN projects p ON p.id = te.project_id
@@ -150,7 +151,7 @@ export function moduleSummary(
   const pending = pendingTimesheets(db);
 
   // A shell has no person behind it; counts only, so no absence reason shows.
-  const overCap = flexOverview(db, today, { actor: 'shell', access: 'view' }).filter((r) => r.over_cap > 0).length;
+  const overCap = accountsOverCap(db, today);
   const { n: leaveToDecide } = db.prepare("SELECT COUNT(*) AS n FROM leave_requests WHERE status = 'requested'").get() as { n: number };
 
   const billablePct =
@@ -167,7 +168,7 @@ export function moduleSummary(
         value: hours(range.total_minutes),
         unit: `h · ${from} → ${to}`,
         tone: 'neutral',
-        href: '/reports',
+        href: '/#summary',
       },
       {
         key: 'billable_hours',
@@ -175,7 +176,7 @@ export function moduleSummary(
         value: hours(range.billable_minutes),
         unit: 'h',
         tone: 'good',
-        href: '/reports',
+        href: '/#summary',
       },
       {
         key: 'billable_share',
@@ -184,7 +185,7 @@ export function moduleSummary(
         value: billablePct === null ? '—' : `${billablePct} %`,
         unit: null,
         tone: 'neutral',
-        href: '/reports',
+        href: '/#summary',
       },
       {
         key: 'pending_timesheets',
@@ -192,7 +193,7 @@ export function moduleSummary(
         value: String(pending.length),
         unit: 'submitted',
         tone: pending.length > 0 ? 'warn' : 'good',
-        href: '/timesheets',
+        href: '/#timesheets',
       },
       {
         key: 'absent_today',
@@ -200,7 +201,7 @@ export function moduleSummary(
         value: String(absentOn(db, today)),
         unit: 'people',
         tone: 'neutral',
-        href: '/absences',
+        href: '/#absences',
       },
       {
         key: 'leave_to_decide',
@@ -208,7 +209,7 @@ export function moduleSummary(
         value: String(leaveToDecide),
         unit: 'requests',
         tone: leaveToDecide > 0 ? 'warn' : 'good',
-        href: '/absences',
+        href: '/#absences',
       },
       {
         key: 'flex_over_cap',
@@ -216,7 +217,7 @@ export function moduleSummary(
         value: String(overCap),
         unit: 'people',
         tone: overCap > 0 ? 'warn' : 'good',
-        href: '/flexitime',
+        href: '/#flex',
       },
       {
         key: 'overdue_tasks',
@@ -224,7 +225,7 @@ export function moduleSummary(
         value: String(overdueCount(db, today)),
         unit: 'open',
         tone: overdueCount(db, today) > 0 ? 'warn' : 'good',
-        href: '/projects',
+        href: '/#projects',
       },
       {
         key: 'active_projects',
@@ -232,7 +233,7 @@ export function moduleSummary(
         value: String(projects.length),
         unit: null,
         tone: 'neutral',
-        href: '/projects',
+        href: '/#projects',
       },
     ],
     lists: [
@@ -240,7 +241,7 @@ export function moduleSummary(
         key: 'awaiting_approval',
         label: 'Awaiting approval',
         items: pending.slice(0, LIST_LIMIT).map(({ row, name }) => timesheetItem(row, name)),
-        href: '/timesheets',
+        href: '/#timesheets',
       },
     ],
     context: { supported: SUPPORTED, applied },

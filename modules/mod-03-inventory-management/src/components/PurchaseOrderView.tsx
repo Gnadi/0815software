@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { PurchaseOrderDetail, Warehouse } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDateTime, fmtQty } from '../format';
+import { decimalText, parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { StatusBadge } from './StatusBadge';
 import { ScanBox } from './ScanBox';
 import { Can, useCan } from '../access';
@@ -19,6 +21,7 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
   const [receiveQty, setReceiveQty] = useState<Record<number, string>>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [closing, setClosing] = useState<string | null>(null);
   // Receiving is a write: someone who can only view sees the PO, not the form.
   const canEdit = useCan();
 
@@ -63,8 +66,8 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
       api.receivePurchaseOrder(id, {
         warehouse_id: Number(warehouse),
         lines: Object.entries(receiveQty)
-          .filter(([, qty]) => qty !== '' && Number(qty) !== 0)
-          .map(([lineId, qty]) => ({ line_id: Number(lineId), quantity: Number(qty) })),
+          .map(([lineId, qty]) => ({ line_id: Number(lineId), quantity: qty.trim() === '' ? 0 : (parseDecimal(qty) ?? NaN) }))
+          .filter((line) => line.quantity !== 0),
       }),
     );
   }
@@ -75,7 +78,7 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
         <button className="backlink mono" onClick={onBack}>
           ← PURCHASE ORDERS
         </button>
-        <div className="resource__error mono">{error}</div>
+        <div className="resource__error mono" role="alert">{error}</div>
       </div>
     ) : (
       <div className="boot mono">LOADING…</div>
@@ -126,7 +129,13 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
         )}
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
+
+      {po.status === 'closed' && (
+        <p className="receive-bar__hint mono">
+          CLOSED {po.closed_at && fmtDateTime(po.closed_at)} BY {po.closed_by} — {po.close_reason}
+        </p>
+      )}
 
       {receivable && (
         <ScanBox
@@ -140,8 +149,8 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
               return;
             }
             setError('');
-            const current = Number((receiveQty[line.id] ?? '0').replace(',', '.')) || 0;
-            setReceiveQty({ ...receiveQty, [line.id]: String(current + 1) });
+            const current = parseDecimal(receiveQty[line.id] ?? '') ?? 0;
+            setReceiveQty({ ...receiveQty, [line.id]: decimalText(current + 1) });
           }}
         />
       )}
@@ -174,15 +183,11 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
                     {receivable && (
                       <td>
                         {open > 0 ? (
-                          <input
+                          <DecimalInput aria-label={`Receive now: ${line.sku}`}
                             className="field__input receive-input mono"
-                            type="number"
-                            step="any"
-                            min="0"
-                            max={open}
                             placeholder="0"
                             value={receiveQty[line.id] ?? ''}
-                            onChange={(e) => setReceiveQty({ ...receiveQty, [line.id]: e.target.value })}
+                            onText={(qty) => setReceiveQty({ ...receiveQty, [line.id]: qty })}
                           />
                         ) : (
                           <span className="mono table__id">COMPLETE</span>
@@ -214,6 +219,11 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
             <span className="receive-bar__hint mono">
               PARTIAL RECEIPTS ALLOWED · OVER-RECEIPT IS REJECTED
             </span>
+            {closing === null && (
+              <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => setClosing('')}>
+                CLOSE WITHOUT THE REST
+              </button>
+            )}
           </div>
         )}
         {po.status === 'draft' && (
@@ -222,6 +232,30 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
           </p>
         )}
       </form>
+
+      {receivable && closing !== null && (
+        <form
+          className="receive-bar"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run(async () => {
+              await api.closePurchaseOrder(id, closing);
+              setClosing(null);
+            });
+          }}
+        >
+          <label className="field receive-bar__warehouse">
+            <span className="field__label mono">WHY THE REST WILL NOT COME</span>
+            <input className="field__input" value={closing} onChange={(e) => setClosing(e.target.value)} maxLength={500} required autoFocus />
+          </label>
+          <button className="btn btn--primary" type="submit" disabled={busy}>
+            CLOSE ORDER →
+          </button>
+          <button className="btn btn--ghost" type="button" onClick={() => setClosing(null)}>
+            CANCEL
+          </button>
+        </form>
+      )}
     </div>
   );
 }

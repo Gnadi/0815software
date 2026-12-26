@@ -10,7 +10,7 @@ interface Props {
   onAuthLost: () => void;
 }
 
-const TYPE_LABELS = { invoice: 'INVOICE', cancellation: 'CANCELLATION', credit_note: 'CREDIT NOTE', payment: 'PAYMENT' } as const;
+const TYPE_LABELS = { invoice: 'INVOICE', cancellation: 'CANCELLATION', credit_note: 'CREDIT NOTE', payment: 'PAYMENT', payment_reversal: 'PAYMENT TAKEN BACK' } as const;
 
 export function CustomerLedger({ id, onBack, onOpenInvoice, onAuthLost }: Props) {
   const [ledger, setLedger] = useState<Ledger | null>(null);
@@ -30,7 +30,7 @@ export function CustomerLedger({ id, onBack, onOpenInvoice, onAuthLost }: Props)
     void load();
   }, [load]);
 
-  if (error) return <div className="resource__error mono">{error}</div>;
+  if (error) return <div className="resource__error mono" role="alert">{error}</div>;
   if (!ledger) return <div className="boot mono">LOADING…</div>;
 
   const { customer } = ledger;

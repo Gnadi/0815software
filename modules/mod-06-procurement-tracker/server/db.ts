@@ -1,4 +1,7 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
+import { bringUp } from './schema.js';
+import { SCHEMA_VERSION } from './schema-version.js';
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -26,8 +29,15 @@ import Database from 'better-sqlite3';
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
+  bringUp(db, SCHEMA_VERSION, schema);
+  return db;
+}
 
+function schema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS suppliers (
       id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -208,6 +218,10 @@ export function openDb(path: string): Database.Database {
       updated_by TEXT NOT NULL
     );
   `);
-
-  return db;
+  appendOnly(db, {
+    approvals: { erasable: ['note'], goesWith: ['purchase_orders', 'po_id'] },
+    po_submissions: { goesWith: ['purchase_orders', 'po_id'] },
+    goods_receipts: { mayChange: ['stock_status', 'stock_warehouse', 'stock_error'], erasable: ['note'] },
+    goods_receipt_lines: {},
+  });
 }

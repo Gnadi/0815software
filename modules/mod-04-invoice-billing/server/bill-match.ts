@@ -9,9 +9,11 @@ import { OfferFetchError, type InvoicedLine, type PlatformHooks } from './platfo
  *
  * - **MOD-06 decides.** It knows what was ordered, at which price, and what
  *   arrived. This module sends the net amount invoiced against the PO so far —
- *   this bill and the ones before it, not cancelled — so a second partial
- *   invoice is judged with the first, and a later bill never blames an
- *   earlier one.
+ *   this bill, the ones before it, and any later one already paid or in a
+ *   payment run; cancelled ones never — so a second partial invoice is judged
+ *   with the first, and a later open bill does not hold an earlier one. Money
+ *   that has left counts whichever came first: otherwise the first bill,
+ *   raised after the second was paid, would pay the order twice.
  * - **Every answer is kept** (`bill_match_checks`), append-only. A failed
  *   call is kept too but decides nothing: the last real answer stands, so an
  *   outage of MOD-06 neither pays a held bill nor holds a matched one.
@@ -23,28 +25,68 @@ import { OfferFetchError, type InvoicedLine, type PlatformHooks } from './platfo
  *   to a PO line. A line it counts as an issue — more than arrived or was
  *   ordered, above the PO price, a sizeable line not on the PO — holds the
  *   bill even when the amount matched: the same money can be the wrong goods.
+ * - **The order must be the creditor's.** A bill of somebody else naming a
+ *   real, delivered order is held. The two modules know a supplier by name
+ *   only (`sameCompany`); where they write it differently, one release says it
+ *   is the same company, and later bills of that creditor are not held for it.
  * - **Opt-in.** Without PROCUREMENT_URL nothing is asked and nothing held;
  *   the purchase order number is then a reference like any other.
  */
 
 interface CheckRow extends BillMatchCheck {
   bill_id: number;
+  creditor_id: number | null;
 }
 
-/** What has been invoiced against the bill's PO so far, net, up to this bill. */
+/** The bills of a PO that count towards `@id`'s verdict (see the header). */
+const COUNTED = `b.po_number = @po AND b.cancelled_at IS NULL
+  AND (b.id <= @id OR b.paid_at IS NOT NULL OR EXISTS (SELECT 1 FROM payment_run_items i WHERE i.bill_id = b.id AND i.active = 1))`;
+
+const LEGAL_FORMS = /\b(?:gmbh|mbh|ag|se|kgaa|kg|ohg|gbr|ug|haftungsbeschraenkt|eu|ek|og|sarl|sa|sas|srl|spa|bv|nv|ltd|limited|llc|inc|plc|co|und|and|cie)\b/g;
+
+/** A company name without what two people typing it write differently. */
+function plainName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/ä/g, 'ae')
+    .replace(/ö/g, 'oe')
+    .replace(/ü/g, 'ue')
+    .replace(/ß/g, 'ss')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f.]/g, '') // accents; e.U. → eu, m.b.H. → mbh
+    .replace(/gesellschaft mbh/g, 'gmbh')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\be ([uk])\b/g, 'e$1') // e. U., e. K.
+    .trim();
+}
+
+/**
+ * Whether two names are the same company as far as writing goes. A legal form
+ * left out is no difference; two different ones are (the Müller GmbH is not
+ * the Müller KG).
+ */
+export function sameCompany(a: string, b: string): boolean {
+  const [x, y] = [plainName(a), plainName(b)];
+  if (x === y) return true;
+  const stem = (name: string): string => name.replace(LEGAL_FORMS, ' ').replace(/\s+/g, ' ').trim();
+  const [sx, sy] = [stem(x), stem(y)];
+  return sx !== '' && sx === sy && (sx === x || sy === y);
+}
+
+/** What has been invoiced against the bill's PO so far, net — which bills count, see the header. */
 export function invoicedSoFar(db: Database.Database, billId: number): number {
   const bill = db.prepare('SELECT po_number FROM bills WHERE id = ?').get(billId) as { po_number: string | null } | undefined;
   if (!bill?.po_number) return 0;
   return (
     db
-      .prepare('SELECT COALESCE(SUM(net_cents), 0) AS n FROM bills WHERE po_number = ? AND cancelled_at IS NULL AND id <= ?')
-      .get(bill.po_number, billId) as { n: number }
+      .prepare(`SELECT COALESCE(SUM(b.net_cents), 0) AS n FROM bills b WHERE ${COUNTED}`)
+      .get({ po: bill.po_number, id: billId }) as { n: number }
   ).n;
 }
 
 /**
- * The lines invoiced against the bill's PO so far — this bill's and the ones
- * before it, not cancelled, like `invoicedSoFar`. Empty when this bill has
+ * The lines invoiced against the bill's PO so far, of the same bills as
+ * `invoicedSoFar`. Empty when this bill has
  * none: then only the amount is matched.
  */
 export function invoicedLinesSoFar(db: Database.Database, billId: number): InvoicedLine[] {
@@ -55,9 +97,9 @@ export function invoicedLinesSoFar(db: Database.Database, billId: number): Invoi
   return db
     .prepare(
       `SELECT l.item_id, l.description, l.quantity, l.net_cents FROM bill_lines l JOIN bills b ON b.id = l.bill_id
-        WHERE b.po_number = ? AND b.cancelled_at IS NULL AND b.id <= ? ORDER BY b.id, l.position`,
+        WHERE ${COUNTED} ORDER BY b.id, l.position`,
     )
-    .all(bill.po_number, billId) as InvoicedLine[];
+    .all({ po: bill.po_number, id: billId }) as InvoicedLine[];
 }
 
 /** Where the match stands — derived from the bill, its checks and releases. */
@@ -110,29 +152,50 @@ function matchOf(
   const lastError = checks.at(-1)?.result === 'error' ? checks.at(-1)! : null;
   const strip = (c: CheckRow | null): BillMatchCheck | null => {
     if (!c) return null;
-    const { bill_id: _b, ...check } = c;
+    const { bill_id: _b, creditor_id: _c, ...check } = c;
     return check;
   };
   if (!latest) return { state: 'not_checked', check: null, last_error: strip(lastError), release: null };
   const release = releaseOf(latest.id);
-  const state = latest.result === 'matched' && latest.line_issues === 0 ? 'matched' : release ? 'released' : 'held';
+  const state = latest.result === 'matched' && latest.line_issues === 0 && latest.supplier_differs === 0 ? 'matched' : release ? 'released' : 'held';
   return { state, check: strip(latest), last_error: strip(lastError), release };
+}
+
+/**
+ * Whether the order is somebody else's than the bill's creditor. Once a
+ * manager has released a bill of this creditor for this supplier's order, the
+ * two names are known to be one company.
+ */
+function differs(db: Database.Database, creditor: { id: number; name: string }, supplier: string | null): boolean {
+  if (!supplier || sameCompany(creditor.name, supplier)) return false;
+  return !db
+    .prepare(
+      `SELECT 1 FROM bill_match_releases r JOIN bill_match_checks c ON c.id = r.check_id
+        WHERE c.creditor_id = ? AND c.supplier_name = ? AND c.supplier_differs = 1`,
+    )
+    .get(creditor.id, supplier);
 }
 
 function record(db: Database.Database, billId: number, invoiced: number, actor: string, verdict: MatchVerdict | { result: 'unknown_po' | 'error'; message: string }): void {
   const v = verdict as Partial<MatchVerdict>;
   const lines = v.lines ?? [];
+  const creditor = db.prepare('SELECT c.id, c.name FROM bills b JOIN creditors c ON c.id = b.creditor_id WHERE b.id = ?').get(billId) as { id: number; name: string };
+  const supplier = typeof v.supplier_name === 'string' && v.supplier_name.trim() !== '' ? v.supplier_name.trim() : null;
+  const other = differs(db, creditor, supplier);
   db.prepare(
-    `INSERT INTO bill_match_checks (bill_id, result, message, ordered_cents, received_cents, invoiced_cents, tolerance_cents, line_issues, lines, actor, checked_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO bill_match_checks (bill_id, result, message, ordered_cents, received_cents, invoiced_cents, tolerance_cents, supplier_name, creditor_id, supplier_differs, line_issues, lines, actor, checked_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     billId,
     verdict.result,
-    verdict.message,
+    other ? `The order is ${supplier}'s, the bill would pay ${creditor.name} · ${verdict.message}` : verdict.message,
     v.ordered_cents ?? null,
     v.received_cents ?? null,
     invoiced,
     v.tolerance_cents ?? null,
+    supplier,
+    creditor.id,
+    other ? 1 : 0,
     // Counted here from the verdicts, so an answer that miscounts cannot release a line.
     lines.filter((l) => l.issue).length,
     JSON.stringify(lines),

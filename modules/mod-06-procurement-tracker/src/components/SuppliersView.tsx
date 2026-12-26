@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { FieldError, SupplierRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDate } from '../format';
 import { Can } from '../access';
+import { EraseContact } from './EraseContact';
+import { Modal } from './Modal';
 
 interface Props {
   onAuthLost: () => void;
@@ -26,13 +28,19 @@ export function SuppliersView({ onAuthLost }: Props) {
   const [formError, setFormError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
   const [busy, setBusy] = useState(false);
+  const [erasing, setErasing] = useState<SupplierRow | null>(null);
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
       const { suppliers } = await api.suppliers(search.trim() || undefined);
+      if (asked !== latest.current) return;
       setRows(suppliers);
       setError('');
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load suppliers');
     }
@@ -104,10 +112,10 @@ export function SuppliersView({ onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search name, contact, email"
           className="field__input toolbar__search"
           placeholder="Search name, contact, email…"
           value={search}
@@ -139,7 +147,7 @@ export function SuppliersView({ onAuthLost }: Props) {
                 <td className="table__num mono">{s.po_count}</td>
                 <td className="mono table__id">{fmtDate(s.created_at)}</td>
                 <td>
-                  <div className="table__rowactions">
+                  <div className="table__rowactions" style={{ flexWrap: 'wrap' }}>
                     <Can>
                       <button
                         className="rowbtn mono"
@@ -156,20 +164,20 @@ export function SuppliersView({ onAuthLost }: Props) {
                         EDIT
                       </button>
                     </Can>
-                    <Can>
-                      <button
-                        className="rowbtn rowbtn--danger mono"
-                        disabled={s.rfq_count > 0 || s.po_count > 0}
-                        title={
-                          s.rfq_count > 0 || s.po_count > 0
-                            ? 'Suppliers referenced by RFQs or POs cannot be deleted'
-                            : undefined
-                        }
-                        onClick={() => void remove(s)}
-                      >
-                        DELETE
-                      </button>
-                    </Can>
+                    {/* One nobody refers to is deleted, contact and all; any other stays and loses its person. */}
+                    {s.rfq_count === 0 && s.po_count === 0 ? (
+                      <Can>
+                        <button className="rowbtn rowbtn--danger mono" onClick={() => void remove(s)}>
+                          DELETE
+                        </button>
+                      </Can>
+                    ) : (
+                      <Can level="manage">
+                        <button className="rowbtn rowbtn--danger mono" onClick={() => setErasing(s)}>
+                          ERASE CONTACT
+                        </button>
+                      </Can>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -185,15 +193,16 @@ export function SuppliersView({ onAuthLost }: Props) {
         </table>
       </div>
 
+      {erasing && <EraseContact supplier={erasing} onClose={() => setErasing(null)} onErased={() => void load()} onAuthLost={onAuthLost} />}
+
       {form && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setForm(null)} />
+        <Modal onClose={() => setForm(null)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
             <div className="modal__eyebrow mono">{form.id === null ? 'NEW SUPPLIER' : 'EDIT SUPPLIER'}</div>
             <h2 className="modal__title">{form.id === null ? 'Create supplier' : form.name}</h2>
-            {formError && <div className="modal__error mono">{formError}</div>}
+            {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             {fieldErrors.length > 0 && (
-              <div className="modal__error mono">
+              <div className="modal__error mono" role="alert">
                 {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
               </div>
             )}
@@ -244,7 +253,7 @@ export function SuppliersView({ onAuthLost }: Props) {
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

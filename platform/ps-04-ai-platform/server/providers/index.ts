@@ -1,3 +1,4 @@
+import { longFetch } from '../long-fetch.js';
 import type { ChatMessage, ProviderName, Usage } from '../../shared/types.js';
 
 export interface ChatResult {
@@ -27,7 +28,8 @@ export const DEFAULT_PROVIDER_TIMEOUT_MS = 120_000;
 
 export function timedFetch(timeoutMs: number): FetchLike {
   return async (url, init) => {
-    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    // Not Node's fetch: it gives up after 300 s, whatever the limit here (long-fetch.ts).
+    const res = await longFetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
     return { ok: res.ok, status: res.status, json: () => res.json() };
   };
 }

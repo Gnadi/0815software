@@ -64,7 +64,8 @@ function sendInvoice(
   issueDate = todayIso(),
   paymentTermsDays = 14,
 ): { id: number; number: string } {
-  const id = createDraft(db, { customerId, paymentTermsDays, note: null, lines });
+  const taxExemptionCategory = lines.some((l) => l.vatRate === 0) ? ('AE' as const) : null;
+  const id = createDraft(db, { customerId, paymentTermsDays, note: null, lines, taxExemptionCategory });
   const { number } = finalizeInvoice(db, id, issueDate);
   return { id, number };
 }
@@ -194,6 +195,7 @@ describe('the views exist and the migration is idempotent', () => {
       'note',
       'invoice_status',
       'invoice_is_cancelled',
+      'reversed_cents',
     ]);
     expect(columns('report_credit_notes')).toEqual([
       'credit_note_number',
@@ -296,29 +298,38 @@ describe('the views exist and the migration is idempotent', () => {
     ).map((t) => t.name);
     expect(tables).toEqual([
       'accounting_settings',
+      'archive_deliveries',
+      'bill_documents',
       'bill_lines',
+      'bill_mailbox_settings',
       'bill_match_checks',
       'bill_match_releases',
       'bill_reading_settings',
       'bills',
       'credit_note_lines',
+      'credit_note_vat_rounding',
       'credit_notes',
       'creditor_history',
       'creditors',
       'customers',
       'dunning_notices',
       'dunning_settings',
+      'incoming_decisions',
+      'incoming_documents',
+      'incoming_mails',
       'invoice_counters',
       'invoice_lines',
       'invoices',
       'issued_documents',
       'online_payments',
+      'payment_reversals',
       'payment_run_items',
       'payment_runs',
       'payments',
       'recurring_invoices',
       'recurring_runs',
       'seller_settings',
+      'source_reports',
     ]);
     expect(tables.some((t) => t.startsWith('report_'))).toBe(false);
   });

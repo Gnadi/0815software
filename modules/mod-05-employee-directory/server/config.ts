@@ -1,3 +1,4 @@
+import { peerCallersFromEnv, type PeerTokens } from './peer-callers.js';
 import type { AuthConfig } from './auth.js';
 import { DEFAULT_BUSINESS_TIMEZONE, timeZoneProblem } from './business-date.js';
 import { shellOriginsFromEnv } from './hardening.js';
@@ -17,19 +18,22 @@ export interface ServerConfig {
   shellOrigins: string[];
   /**
    * The IANA zone business dates are days in (server/business-date.ts):
-   * the day onboarding windows and days-until-start count from.
+   * the day onboarding windows and days-until-start count from, and the one
+   * a last working day has to be past.
    * BUSINESS_TIMEZONE, Europe/Berlin when unset.
    */
   businessTimeZone: string;
   auth: AuthConfig;
   platform: PlatformConfig;
   /**
-   * PEER_TOKEN: the stack-wide credential modules present to EACH OTHER —
+   * PEER_TOKEN: what this module presents to OTHER MODULES, its own —
    * summaries, inboxes, transfers, the shell handoff. Not a Platform Service
    * credential: that is PLATFORM_SERVICE_TOKEN, this module's own, which each
    * service grants only what this module calls.
    */
   peerToken?: string;
+  /** Who may ask THIS module for something, and for what (PEER_CALLERS). */
+  peerCallers?: PeerTokens;
   sso: SsoConfig;
   /**
    * MCP_ALLOWED: the operator's brake on the MCP server (server/mcp.ts).
@@ -118,10 +122,14 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       identityPermission: env.IDENTITY_PERMISSION || undefined,
     },
     peerToken: env.PEER_TOKEN || undefined,
+    peerCallers: peerCallersFromEnv(env),
     mcpAllowed: booleanFromEnv('MCP_ALLOWED', env.MCP_ALLOWED, true),
     platform: {
       auditUrl: env.AUDIT_URL || undefined,
       serviceToken: env.PLATFORM_SERVICE_TOKEN || undefined,
+      // MOD-11 Time Tracking — when set, it is told somebody's last working day.
+      timeTrackingUrl: env.TIME_TRACKING_URL || undefined,
+      peerToken: env.PEER_TOKEN || undefined,
     },
   };
 }

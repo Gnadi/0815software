@@ -22,16 +22,22 @@ export function Catalogue({ onOpen }: { onOpen: (id: number) => void }) {
     const params = new URLSearchParams();
     if (category !== null) params.set('category', String(category));
     if (search.trim()) params.set('search', search.trim());
+    // An answer to the search before must not replace this one's.
+    let current = true;
     const timer = setTimeout(() => {
       shop
         .products(params)
         .then((res) => {
+          if (!current) return;
           setProducts(res.products);
           setError('');
         })
-        .catch(() => setError('Could not load products'));
+        .catch(() => current && setError('Could not load products'));
     }, 150);
-    return () => clearTimeout(timer);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
   }, [category, search]);
 
   return (
@@ -40,11 +46,11 @@ export function Catalogue({ onOpen }: { onOpen: (id: number) => void }) {
         <div>
           <p className="resource__eyebrow mono">CATALOGUE</p>
           <h1 className="resource__title">Everything in stock.</h1>
-          <p className="resource__desc">Gross prices, VAT included. No account needed until you say so — never.</p>
+          <p className="resource__desc">Prices include VAT. No account needed.</p>
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
         <div className="chips">
@@ -64,7 +70,7 @@ export function Catalogue({ onOpen }: { onOpen: (id: number) => void }) {
             </button>
           ))}
         </div>
-        <input
+        <input aria-label="Search products"
           className="field__input toolbar__search"
           placeholder="Search products…"
           value={search}

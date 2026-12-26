@@ -1,4 +1,30 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
+import { bringUp } from './schema.js';
+import { SCHEMA_VERSION } from './schema-version.js';
+
+/**
+ * Let a line table that is already there take every rate `shared/vat.ts` knows.
+ * A CHECK cannot be altered in SQLite, so the table is rebuilt from its OWN
+ * definition with only the CHECK changed — columns added to it since keep their
+ * place and their values. Same rows, same ids, same indexes.
+ */
+function widenVatRates(db: Database.Database, table: string): void {
+  const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as { sql: string };
+  if (sql.includes('4.9')) return;
+  const wider = sql
+    .replace(/vat_rate\s+INTEGER\s+NOT NULL\s+CHECK \(vat_rate IN \([\d, ]+\)\)/, 'vat_rate NUMERIC NOT NULL CHECK (vat_rate IN (0, 4.9, 7, 10, 13, 19, 20))')
+    .replace(/^CREATE TABLE\s+"?\w+"?/, `CREATE TABLE ${table}_widened`);
+  if (!wider.includes('4.9')) throw new Error(`${table}: the VAT rates of this database cannot be widened — its definition is not one this module wrote`);
+  const indexes = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL").all(table) as { sql: string }[];
+  db.transaction(() => {
+    db.exec(wider);
+    db.exec(`INSERT INTO ${table}_widened SELECT * FROM ${table}`);
+    db.exec(`DROP TABLE ${table}`);
+    db.exec(`ALTER TABLE ${table}_widened RENAME TO ${table}`);
+    for (const index of indexes) db.exec(index.sql);
+  })();
+}
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -27,8 +53,15 @@ import Database from 'better-sqlite3';
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
+  bringUp(db, SCHEMA_VERSION, schema);
+  return db;
+}
 
+function schema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS customers (
       id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,7 +104,7 @@ export function openDb(path: string): Database.Database {
       description      TEXT NOT NULL,
       quantity         REAL NOT NULL CHECK (quantity > 0),
       unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
-      vat_rate         INTEGER NOT NULL CHECK (vat_rate IN (0, 10, 20)),
+      vat_rate         NUMERIC NOT NULL CHECK (vat_rate IN (0, 4.9, 7, 10, 13, 19, 20)),
       discount_percent REAL NOT NULL DEFAULT 0 CHECK (discount_percent >= 0 AND discount_percent <= 100)
     );
     CREATE INDEX IF NOT EXISTS idx_lines_offer ON offer_lines (offer_id);
@@ -98,6 +131,9 @@ export function openDb(path: string): Database.Database {
   // exactly like MOD-04's (server/db.ts).
   const columns = (table: string): string[] =>
     (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+
+  // Until every rate MOD-04 can bill was allowed here, a line took 0, 10 or 20 %.
+  widenVatRates(db, 'offer_lines');
 
   // The PS-11 Customers party this customer is, when the master service is
   // wired. Null in a standalone deployment, which is why it is nullable.
@@ -128,5 +164,46 @@ export function openDb(path: string): Database.Database {
     db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_offers_origin ON offers (origin_reference)');
   }
 
-  return db;
+  // Who a sent offer went to and who sent it, as they were that day (JSON). A
+  // customer who moves, or our own new address, must not change a letter that
+  // is already out — nor who an accepted offer is billed to. NULL on a draft.
+  if (!columns('offers').includes('recipient')) {
+    db.transaction(() => {
+      db.exec(`
+        ALTER TABLE offers ADD COLUMN recipient TEXT;
+        ALTER TABLE offers ADD COLUMN sender TEXT;
+        -- The master data as it stands is the closest record left of the older ones.
+        UPDATE offers SET recipient = (
+          SELECT json_object('name', c.name, 'contact_person', c.contact_person, 'email', c.email, 'vat_id', c.vat_id, 'address', c.address)
+            FROM customers c WHERE c.id = offers.customer_id)
+         WHERE status <> 'draft';
+        -- An offer used to be superseded by the mere draft of a revision. Where
+        -- none was sent, what the customer holds still stands.
+        INSERT INTO offer_events (offer_id, event, actor, note, created_at)
+          SELECT o.id, 'revised', 'upgrade', 'Its revision was never sent: valid again', strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+            FROM offers o WHERE o.status = 'superseded'
+             AND NOT EXISTS (SELECT 1 FROM offers r WHERE r.supersedes_id = o.id AND r.status <> 'draft');
+        UPDATE offers SET status = 'sent' WHERE status = 'superseded'
+           AND NOT EXISTS (SELECT 1 FROM offers r WHERE r.supersedes_id = offers.id AND r.status <> 'draft');
+      `);
+    })();
+  }
+
+  // What other modules made of an accepted offer: an order in MOD-17, an
+  // invoice in MOD-04, that invoice gone again. Append-only like offer_events,
+  // but not one of them — it is their history, and changes no status here.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS offer_followups (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      offer_id   INTEGER NOT NULL REFERENCES offers(id),
+      kind       TEXT NOT NULL CHECK (kind IN ('ordered', 'billed', 'bill_withdrawn')),
+      reference  TEXT NOT NULL,
+      actor      TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE (offer_id, kind, reference)
+    );
+  `);
+  appendOnly(db, {
+    offer_events: { goesWith: ['offers', 'offer_id'] },
+  });
 }

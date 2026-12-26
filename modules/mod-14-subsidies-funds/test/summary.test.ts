@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { MODULE_ID } from '../server/summary.js';
+import { MODULE_ID, moduleSummary } from '../server/summary.js';
 import type { AuthConfig } from '../server/auth.js';
 import { isModulePath, SUMMARY_VERSION, validateSummary, type ModuleSummary } from '../shared/summary.js';
 
@@ -128,4 +128,14 @@ describe('the context a shell passes', () => {
     expect(body.context.applied).toEqual([]);
     expect(validateSummary(body)).toEqual([]);
   });
+});
+
+it('lists only deadlines still to come, whatever the program was left as', () => {
+  const list = openDb(':memory:');
+  const program = list.prepare("INSERT INTO programs (name, funding_body, category, funding_rate, max_grant_cents, application_deadline, status, created_at) VALUES (?, 'FFG', 'digital', 50, 1000000, ?, 'open', 'x')");
+  for (const day of ['01', '02', '03', '04', '05', '06', '07', '08']) program.run(`past ${day}`, `2026-10-${day}`);
+  program.run('today', '2026-11-09');
+  program.run('next', '2026-12-01');
+  const summary = moduleSummary(list, {}, { now: () => new Date('2026-11-09T09:00:00Z') });
+  expect(summary.lists.find((l) => l.key === 'upcoming_deadlines')!.items.map((i) => i.title)).toEqual(['today', 'next']);
 });

@@ -11,7 +11,7 @@ import { TLSSocket } from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { configFromEnv } from '../server/config.js';
-import { encodeHeader, renderMessage, smtpProvider, type SmtpConfig } from '../server/providers/smtp-email.js';
+import { encodeHeader, encodeSender, renderMessage, smtpProvider, type SmtpConfig } from '../server/providers/smtp-email.js';
 import { buildResolver } from '../server/providers/registry.js';
 import { openDb } from '../server/db.js';
 import { enqueue, tick } from '../server/queue.js';
@@ -201,6 +201,45 @@ describe('sending through the company’s mail server', () => {
     expect(fake.encrypted.every(Boolean)).toBe(true);
   });
 
+  it.each([
+    ['says nothing on port 465 — the TLS handshake never comes', 'tls', /no answer/, () => undefined],
+    [
+      'answers STARTTLS and then says nothing',
+      'starttls',
+      /no answer/,
+      (raw: Socket) => {
+        raw.write('220 hi\r\n');
+        raw.on('data', (d: Buffer) => {
+          if (d.toString().startsWith('EHLO')) raw.write('250-smtp.test\r\n250 STARTTLS\r\n');
+          else if (d.toString().startsWith('STARTTLS')) raw.write('220 go\r\n');
+        });
+      },
+    ],
+    [
+      'answers one byte at a time, for ever',
+      'starttls',
+      /did not take the mail/,
+      (raw: Socket) => {
+        const drip = setInterval(() => raw.write('2'), 50);
+        raw.on('close', () => clearInterval(drip));
+      },
+    ],
+  ] as [string, 'tls' | 'starttls', RegExp, (raw: Socket) => void][])('gives up on a server that %s', async (_what, security, error, behave) => {
+    const server = createServer((raw) => {
+      raw.on('error', () => undefined);
+      raw.resume(); // reads, so that it notices the client hanging up
+      behave(raw);
+    });
+    servers.push(server);
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const fake = { port: (server.address() as { port: number }).port } as Fake;
+    const outcome = await smtpProvider(config(fake, { security, timeoutMs: 250 })).send(mail());
+    // Not permanent: the queue tries it again later, and the next mail now.
+    expect(outcome.ok).toBe(false);
+    expect(outcome.permanent).toBeFalsy();
+    expect(outcome.error).toMatch(error);
+  });
+
   it('refuses to go on in the clear when the server offers no STARTTLS — and does not retry', async () => {
     const fake = await fakeSmtp({ starttls: false, auth: ['PLAIN'], user: 'rechnung@firma.test', password: 'geheim' });
     const outcome = await smtpProvider(config(fake)).send(mail());
@@ -279,8 +318,24 @@ describe('the message itself', () => {
     expect(decoded).toBe('Zahlungserinnerung für Rechnung RE-2026-0042 — bitte überweisen Sie bis Freitag');
   });
 
+  it('encodes a sender name with umlauts, and leaves its address and a plain one alone', () => {
+    expect(encodeSender('Firma GmbH <rechnung@firma.de>')).toBe('Firma GmbH <rechnung@firma.de>');
+    expect(encodeSender('rechnung@firma.de')).toBe('rechnung@firma.de');
+    for (const from of ['Müller GmbH <rechnung@firma.de>', '"Müller GmbH" <rechnung@firma.de>']) {
+      const [name, address] = encodeSender(from).split(' ');
+      expect(Buffer.from(name!.slice(10, -2), 'base64').toString('utf8')).toBe('Müller GmbH');
+      expect(address).toBe('<rechnung@firma.de>');
+    }
+  });
+
+  it('is plain text when nobody wrote it as HTML, so line breaks and < arrive', () => {
+    const text = renderMessage({ from: 'a@firma.de', to: 'b@beispiel.at', subject: 'x', body: 'Preis < 5\n\n<b>Zeile</b>', plain: true, date: new Date(0), messageId: '<1@firma.de>' });
+    expect(text).toContain('Content-Type: text/plain; charset=utf-8');
+    expect(Buffer.from(text.split('\r\n\r\n')[1]!, 'base64').toString('utf8')).toBe('Preis < 5\n\n<b>Zeile</b>');
+  });
+
   it('keeps every line within the limit of RFC 5322, however long the body', () => {
-    const text = renderMessage({ from: 'a@firma.de', to: 'b@beispiel.at', subject: 'x', html: `<p>${'Rechnung '.repeat(2000)}</p>`, date: new Date(0), messageId: '<1@firma.de>' });
+    const text = renderMessage({ from: 'a@firma.de', to: 'b@beispiel.at', subject: 'x', body: `<p>${'Rechnung '.repeat(2000)}</p>`, date: new Date(0), messageId: '<1@firma.de>' });
     for (const line of text.split('\r\n')) expect(line.length).toBeLessThanOrEqual(998);
     expect(text).toContain('Date: Thu, 01 Jan 1970 00:00:00 +0000');
   });

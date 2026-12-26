@@ -22,11 +22,10 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> /Contents 8 0 R >>
 endobj
 8 0 obj
-<< /Length 3027 >>
+<< /Length 2979 >>
 stream
-0 g BT /F2 26 Tf 56 763.89 Td (0815) Tj ET
-0.45 g BT /F3 6.5 Tf 56 749.89 Td (BEISPIEL GMBH \267 STANDARD BUSINESS SOFTWARE) Tj ET
-0 g BT /F4 13 Tf 484.68 763.89 Td (INVOICE) Tj ET
+0 g BT /F2 18 Tf 56 753.89 Td (Beispiel GmbH) Tj ET
+0 g BT /F4 13 Tf 484.68 753.89 Td (INVOICE) Tj ET
 0.8 w 0.2 G 56 735.89 m 539.28 735.89 l S
 0.45 g BT /F1 7 Tf 56 719.89 Td (Beispiel GmbH \267 Hauptstra\337e 1 \267 80331 M\374nchen \267 Deutschland) Tj ET
 0.45 g BT /F4 7 Tf 56 691.89 Td (BILL TO) Tj ET
@@ -77,8 +76,9 @@ stream
 0 g BT /F4 10 Tf 491.28 449.89 Td (637,78 \200) Tj ET
 0.3 g BT /F1 8.5 Tf 56 421.89 Td (Payment within 14 days of the invoice date \(due 2026-11-04\). Please reference INV-2026-0001 with your transfer.) Tj ET
 0.5 w 0.6 G 56 78 m 539.28 78 l S
-0.45 g BT /F3 7 Tf 56 64 Td (Beispiel GmbH \267 VAT DE123456789) Tj ET
-0.45 g BT /F3 7 Tf 56 53 Td (IBAN DE02 1203 0000 0000 2020 51 \267 BIC BYLADEM1001) Tj ET
+0.45 g BT /F3 7 Tf 56 64 Td (Beispiel GmbH) Tj ET
+0.45 g BT /F3 7 Tf 56 53 Td (VAT DE123456789) Tj ET
+0.45 g BT /F3 7 Tf 56 42 Td (IBAN DE02 1203 0000 0000 2020 51 \267 BIC BYLADEM1001) Tj ET
 0.45 g BT /F3 7 Tf 484.68 64 Td (INV-2026-0001) Tj ET
 endstream
 endobj
@@ -96,5 +96,5 @@ xref
 trailer
 << /Size 9 /Root 1 0 R >>
 startxref
-3756
+3708
 %%EOF

@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { AT_FOOD_RATE } from '../shared/vat.js';
 import {
   computeTotals,
   fitsQuantityDecimals,
@@ -7,6 +8,8 @@ import {
   QUANTITY_DECIMALS,
   type LineRounding,
   type Totals,
+  type VatRounding,
+  withVatRounding,
 } from '../shared/money.js';
 import type {
   CreditNote,
@@ -18,6 +21,8 @@ import type {
   Ledger,
   LedgerEntry,
   Payment,
+  PaymentReversal,
+  PaymentReversalKind,
   PaymentStatus,
   StoredStatus,
   TaxExemptionCategory,
@@ -25,7 +30,8 @@ import type {
 } from '../shared/types.js';
 import { DEFAULT_UNIT, type UnitCode } from '../shared/units.js';
 import { businessDate } from './business-date.js';
-import { lineNetSql } from './db.js';
+import { reportReleased } from './source-reports.js';
+import { lineNetSql, PAYMENT_MOVEMENTS_SQL } from './db.js';
 import type { Page, PageResult } from './paging.js';
 
 /** A LIKE pattern that matches the term literally — see the ESCAPE clauses below. */
@@ -78,6 +84,7 @@ export function getCustomer(db: Database.Database, id: number): Customer {
 
 interface InvoiceStoredRow {
   id: number;
+  origin_offer_number: string | null;
   number: string | null;
   customer_id: number;
   status: StoredStatus;
@@ -136,7 +143,7 @@ export function invoiceTotals(db: Database.Database, invoiceId: number): Totals 
 
 function paidCents(db: Database.Database, invoiceId: number): number {
   const row = db
-    .prepare('SELECT COALESCE(SUM(amount_cents), 0) AS paid FROM payments WHERE invoice_id = ?')
+    .prepare(`SELECT COALESCE(SUM(amount_cents), 0) AS paid FROM (${PAYMENT_MOVEMENTS_SQL}) WHERE invoice_id = ?`)
     .get(invoiceId) as { paid: number };
   return row.paid;
 }
@@ -171,7 +178,8 @@ function toCreditNote(db: Database.Database, note: CreditNoteStoredRow, invoiceN
     invoice_id: note.invoice_id,
     net_cents: lineNetCents(row, rounding),
   }));
-  const totals = computeTotals(lines, rounding);
+  const vatRounding = creditNoteVatRounding(db, note.id);
+  const totals = withVatRounding(computeTotals(lines, rounding), vatRounding);
   return {
     id: note.id,
     invoice_id: note.invoice_id,
@@ -181,12 +189,17 @@ function toCreditNote(db: Database.Database, note: CreditNoteStoredRow, invoiceN
     reason: note.reason,
     lines,
     vat_breakdown: totals.by_rate,
+    vat_rounding: vatRounding,
     net_cents: totals.net_cents,
     vat_cents: totals.vat_cents,
     gross_cents: totals.gross_cents,
     actor: note.actor,
     created_at: note.created_at,
   };
+}
+
+export function creditNoteVatRounding(db: Database.Database, creditNoteId: number): VatRounding[] {
+  return db.prepare('SELECT vat_rate, cents FROM credit_note_vat_rounding WHERE credit_note_id = ? ORDER BY vat_rate').all(creditNoteId) as VatRounding[];
 }
 
 export function getCreditNote(db: Database.Database, id: number): CreditNote {
@@ -296,29 +309,36 @@ export interface ListOptions {
  * their own bases. Deriving status and "overdue" here is what lets the
  * filters run before LIMIT — filtering a page afterwards would hand back
  * short pages and a `total` that counts rows the filter drops.
+ *
+ * `picked` says WHOSE money is derived: what the stored columns already settle
+ * (search, draft, cancelled, not yet due) or the ids given. Adding up every
+ * invoice ever issued to show fifty of them held the whole module up — the
+ * database answers one question at a time.
  */
-function invoiceListSql(opts: ListOptions, today: string): { sql: string; params: unknown[] } {
-  const search = opts.search?.trim();
+function invoiceListSql(opts: ListOptions, today: string, ids?: number[]): { sql: string; params: unknown[] } {
   const status = opts.status ?? null;
+  const picked = pickedSql(opts, today, ids);
   const sql = `
-    WITH inv_rate AS (
+    WITH picked AS MATERIALIZED (${picked.sql}), inv_rate AS (
       SELECT l.invoice_id, l.vat_rate, SUM(${lineNetSql('l', 'li')}) AS base
-      FROM invoice_lines l JOIN invoices li ON li.id = l.invoice_id
+      FROM picked CROSS JOIN invoice_lines l ON l.invoice_id = picked.id JOIN invoices li ON li.id = l.invoice_id
       GROUP BY l.invoice_id, l.vat_rate
     ), inv_money AS (
-      SELECT invoice_id, SUM(base) AS net, SUM(CAST(ROUND(base * vat_rate / 100.0) AS INTEGER)) AS vat
+      SELECT invoice_id, SUM(base) AS net, SUM(CAST(ROUND(base * ROUND(vat_rate * 100) / 10000.0) AS INTEGER)) AS vat
       FROM inv_rate GROUP BY invoice_id
     ), cn_rate AS (
       SELECT cn.invoice_id, l.credit_note_id, l.vat_rate, SUM(${lineNetSql('l', 'li')}) AS base
       FROM credit_note_lines l
       JOIN credit_notes cn ON cn.id = l.credit_note_id
       JOIN invoices li ON li.id = cn.invoice_id
+      WHERE cn.invoice_id IN (SELECT id FROM picked)
       GROUP BY cn.invoice_id, l.credit_note_id, l.vat_rate
     ), credited AS (
-      SELECT invoice_id, SUM(base + CAST(ROUND(base * vat_rate / 100.0) AS INTEGER)) AS cents
+      SELECT invoice_id, SUM(base + CAST(ROUND(base * ROUND(vat_rate * 100) / 10000.0) AS INTEGER) + COALESCE(
+               (SELECT vr.cents FROM credit_note_vat_rounding vr WHERE vr.credit_note_id = cn_rate.credit_note_id AND vr.vat_rate = cn_rate.vat_rate), 0)) AS cents
       FROM cn_rate GROUP BY invoice_id
     ), paid AS (
-      SELECT invoice_id, SUM(amount_cents) AS cents FROM payments GROUP BY invoice_id
+      SELECT invoice_id, SUM(amount_cents) AS cents FROM (${PAYMENT_MOVEMENTS_SQL}) WHERE invoice_id IN (SELECT id FROM picked) GROUP BY invoice_id
     ), money AS (
       SELECT i.id, i.number, i.customer_id, c.name AS customer_name, i.status AS stored_status,
              i.issue_date, i.due_date, i.created_at,
@@ -326,12 +346,12 @@ function invoiceListSql(opts: ListOptions, today: string): { sql: string; params
              COALESCE(m.net, 0) + COALESCE(m.vat, 0) AS gross_cents,
              CASE WHEN i.status = 'draft' THEN 0 ELSE COALESCE(cr.cents, 0) END AS credited_cents,
              COALESCE(p.cents, 0) AS paid_cents
-      FROM invoices i
+      FROM picked
+      JOIN invoices i ON i.id = picked.id
       JOIN customers c ON c.id = i.customer_id
       LEFT JOIN inv_money m ON m.invoice_id = i.id
       LEFT JOIN credited cr ON cr.invoice_id = i.id
       LEFT JOIN paid p ON p.invoice_id = i.id
-      ${search ? "WHERE i.number LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\'" : ''}
     ), owing AS (
       SELECT *, gross_cents - credited_cents AS owed_cents FROM money
     ), derived AS (
@@ -350,7 +370,7 @@ function invoiceListSql(opts: ListOptions, today: string): { sql: string; params
     SELECT * FROM listed
     WHERE (? IS NULL OR status = ?) AND (? = 0 OR overdue = 1)`;
   const params = [
-    ...(search ? [likeTerm(search), likeTerm(search)] : []),
+    ...picked.params,
     today,
     status,
     status,
@@ -358,6 +378,34 @@ function invoiceListSql(opts: ListOptions, today: string): { sql: string; params
   ];
   return { sql, params };
 }
+
+/** The ids of the invoices a filter can match, by their stored columns alone. */
+function pickedSql(opts: ListOptions, today: string, ids?: number[]): { sql: string; params: unknown[] } {
+  if (ids) return { sql: `SELECT id FROM invoices WHERE id IN (${ids.map(() => '?').join(',')})`, params: ids };
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  const search = opts.search?.trim();
+  if (search) {
+    clauses.push("(i.number LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\')");
+    params.push(likeTerm(search), likeTerm(search));
+  }
+  if (opts.status) {
+    clauses.push('i.status = ?');
+    // "Paid" is a sent invoice whose payments cover it — derived, never stored.
+    params.push(opts.status === 'paid' ? 'sent' : opts.status);
+  }
+  if (opts.overdueOnly) {
+    clauses.push("i.status = 'sent' AND i.due_date < ?");
+    params.push(today);
+  }
+  return {
+    sql: `SELECT i.id FROM invoices i JOIN customers c ON c.id = i.customer_id ${clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''}`,
+    params,
+  };
+}
+
+/** Do the stored columns decide the filter, so that no amount is needed to page and count? */
+const settledByColumns = (opts: ListOptions): boolean => !opts.overdueOnly && (opts.status === undefined || opts.status === 'draft' || opts.status === 'cancelled');
 
 interface ListedRow extends Omit<InvoiceRow, 'overdue'> {
   stored_status: StoredStatus;
@@ -388,10 +436,37 @@ export function listInvoicesPage(
   page: Page,
   today = todayIso(),
 ): PageResult<InvoiceRow> {
+  if (settledByColumns(opts)) {
+    const picked = pickedSql(opts, today);
+    const { total } = db.prepare(`SELECT COUNT(*) AS total FROM (${picked.sql})`).get(...picked.params) as { total: number };
+    const ids = db
+      .prepare(`SELECT id FROM invoices WHERE id IN (${picked.sql}) ${LIST_ORDER} LIMIT ? OFFSET ?`)
+      .pluck()
+      .all(...picked.params, page.limit, page.offset) as number[];
+    const { sql, params } = invoiceListSql(opts, today, ids);
+    return { rows: (db.prepare(`${sql} ${LIST_ORDER}`).all(...params) as ListedRow[]).map(fromListed), total };
+  }
+  // Whether an invoice is paid is known only from its amounts, so those are
+  // derived for every candidate — once, for the page and the count together.
   const { sql, params } = invoiceListSql(opts, today);
-  const rows = db.prepare(`${sql} ${LIST_ORDER} LIMIT ? OFFSET ?`).all(...params, page.limit, page.offset) as ListedRow[];
-  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM (${sql})`).get(...params) as { total: number };
-  return { rows: rows.map(fromListed), total };
+  const matching = `WITH matching AS MATERIALIZED (${sql})`;
+  const rows = db
+    .prepare(`${matching} SELECT *, (SELECT COUNT(*) FROM matching) AS total FROM matching ${LIST_ORDER} LIMIT ? OFFSET ?`)
+    .all(...params, page.limit, page.offset) as (ListedRow & { total: number })[];
+  // Past the last page there is no row to carry the count.
+  const total = rows[0]?.total ?? (page.offset === 0 ? 0 : (db.prepare(`SELECT COUNT(*) AS total FROM (${sql})`).get(...params) as { total: number }).total);
+  return { rows: rows.map(({ total: _t, ...row }) => fromListed(row)), total };
+}
+
+/** An invoice's payments, each with what was taken back of it. */
+export function paymentsOf(db: Database.Database, invoiceId: number): Payment[] {
+  const payments = db
+    .prepare('SELECT id, invoice_id, date, amount_cents, note, created_at, external_ref, actor FROM payments WHERE invoice_id = ? ORDER BY date, id')
+    .all(invoiceId) as Omit<Payment, 'reversals'>[];
+  const reversals = db
+    .prepare('SELECT r.* FROM payment_reversals r JOIN payments p ON p.id = r.payment_id WHERE p.invoice_id = ? ORDER BY r.id')
+    .all(invoiceId) as PaymentReversal[];
+  return payments.map((p) => ({ ...p, reversals: reversals.filter((r) => r.payment_id === p.id) }));
 }
 
 export function invoiceDetail(
@@ -402,9 +477,7 @@ export function invoiceDetail(
   const invoice = getInvoice(db, id);
   const { row, lines } = toRow(db, invoice, today);
   const totals = computeTotals(lines, roundingOf(invoice));
-  const payments = db
-    .prepare('SELECT * FROM payments WHERE invoice_id = ? ORDER BY date, id')
-    .all(id) as Payment[];
+  const payments = paymentsOf(db, id);
   return {
     ...row,
     payment_terms_days: invoice.payment_terms_days,
@@ -424,6 +497,14 @@ export function invoiceDetail(
     lines,
     vat_breakdown: totals.by_rate,
     payments,
+    origin_reference: invoice.origin_offer_number,
+    // Derived: earlier invoices for the same offer or delivery that no longer stand.
+    replaces:
+      invoice.origin_offer_number === null
+        ? []
+        : (db
+            .prepare("SELECT id, number FROM invoices WHERE origin_offer_number = ? AND status = 'cancelled' AND id < ? ORDER BY id")
+            .all(invoice.origin_offer_number, id) as { id: number; number: string }[]),
     credit_notes: invoice.status === 'draft' ? [] : creditNotesOf(db, id),
     creditable: invoice.status === 'sent' ? creditableByRate(db, id) : [],
   };
@@ -526,7 +607,7 @@ export function updateDraft(db: Database.Database, id: number, input: DraftInput
 }
 
 /** Drafts can be deleted (they have no number, so no gap). Anything else → 409. */
-export function deleteDraft(db: Database.Database, id: number): void {
+export function deleteDraft(db: Database.Database, id: number, actor = 'system'): void {
   const invoice = getInvoice(db, id);
   if (invoice.status !== 'draft') {
     throw new DomainError(
@@ -534,7 +615,10 @@ export function deleteDraft(db: Database.Database, id: number): void {
       `Only drafts can be deleted — ${invoice.number} keeps its number (cancel it instead)`,
     );
   }
-  db.prepare('DELETE FROM invoices WHERE id = ?').run(id);
+  db.transaction(() => {
+    reportReleased(db, id, actor);
+    db.prepare('DELETE FROM invoices WHERE id = ?').run(id);
+  })();
 }
 
 /**
@@ -570,7 +654,67 @@ export function assertFinalizable(db: Database.Database, id: number): InvoiceSto
   );
   if (imprecise.length > 0) throw new DomainError(422, 'Validation failed', imprecise);
 
+  // Why a line carries no VAT is part of the invoice, not of its e-invoice
+  // format (§ 14 Abs. 4 Nr. 8, § 14a Abs. 5 UStG; § 11 Abs. 1 Z 3 lit. e,
+  // Abs. 1a UStG-AT) — and without it no bookkeeping export can place the
+  // amount, for good: an issued invoice does not change.
+  const untaxed = db.prepare('SELECT 1 FROM invoice_lines WHERE invoice_id = ? AND vat_rate = 0').get(id) !== undefined;
+  if (untaxed && invoice.tax_exemption_category === null) {
+    throw new DomainError(422, 'Validation failed', [
+      { field: 'tax_exemption_category', message: 'The invoice has 0 % lines — say why no VAT is charged (exempt, reverse charge, intra-EU supply, export …)' },
+    ]);
+  }
+  if (untaxed && invoice.tax_exemption_category === 'E' && (invoice.tax_exemption_reason ?? '').trim() === '') {
+    throw new DomainError(422, 'Validation failed', [
+      { field: 'tax_exemption_reason', message: 'An exempt invoice names the legal ground, e.g. "Steuerfrei nach § 4 Nr. 14 UStG" or the Kleinunternehmer note' },
+    ]);
+  }
+
   return invoice;
+}
+
+/** Whether an invoice already carries this number — PS-10's answer is checked before it is used. */
+export function numberTaken(db: Database.Database, number: string): boolean {
+  return db.prepare('SELECT 1 FROM invoices WHERE number = ?').get(number) !== undefined;
+}
+
+/**
+ * The highest INV-<year>-<n> given so far, whoever counted: this module's own
+ * counter or PS-10. Whichever of the two counts next goes on after it, so
+ * wiring PS-10 in (or out) in the middle of a year issues no number twice.
+ */
+export function highestNumberOf(db: Database.Database, year: number): number {
+  const prefix = `INV-${year}-`;
+  const issued = db
+    .prepare(`SELECT MAX(CAST(substr(number, ?) AS INTEGER)) AS n FROM invoices WHERE number GLOB ? AND number NOT GLOB ?`)
+    .get(prefix.length + 1, `${prefix}[0-9]*`, `${prefix}*[^0-9]*`) as { n: number | null };
+  const counter = db.prepare('SELECT last_seq FROM invoice_counters WHERE year = ?').get(year) as { last_seq: number } | undefined;
+  return Math.max(issued.n ?? 0, counter?.last_seq ?? 0);
+}
+
+/**
+ * An issued invoice cannot be changed, so a slip in its date — 2035, 1999 —
+ * would sit in the wrong VAT period for good, in a number range of its own.
+ * A future date is refused; one before the last invoice's, or more than a
+ * year back, needs to be meant: numbers and dates would run apart.
+ */
+export function assertIssueDate(db: Database.Database, date: string, backdatingConfirmed: boolean, today = todayIso()): void {
+  if (date > today) {
+    throw new DomainError(422, 'Validation failed', [{ field: 'issue_date', message: `An invoice cannot be dated in the future (today is ${today})` }]);
+  }
+  if (backdatingConfirmed) return;
+  const last = db.prepare("SELECT number, issue_date FROM invoices WHERE status <> 'draft' ORDER BY issue_date DESC, id DESC LIMIT 1").get() as
+    | { number: string; issue_date: string }
+    | undefined;
+  const why =
+    last && date < last.issue_date
+      ? `${last.number} is already dated ${last.issue_date}; an earlier date puts numbers and dates out of order`
+      : date < addDays(today, -365)
+        ? 'It is more than a year ago'
+        : null;
+  if (why) {
+    throw new DomainError(409, `Date this invoice ${date}? ${why}. Send confirm_backdated: true if the date is right.`);
+  }
 }
 
 /**
@@ -595,6 +739,13 @@ export function finalizeInvoice(
 ): { number: string; issue_date: string; due_date: string } {
   const invoice = assertFinalizable(db, id);
   const issue = issueDate ?? todayIso();
+  // The rate is the one of the day the goods were supplied, not of the invoice.
+  const supplied = invoice.delivery_date ?? invoice.period_end ?? issue;
+  if (supplied < AT_FOOD_RATE.from && db.prepare('SELECT 1 FROM invoice_lines WHERE invoice_id = ? AND vat_rate = ?').get(id, AT_FOOD_RATE.rate)) {
+    throw new DomainError(422, 'Validation failed', [
+      { field: 'delivery_date', message: `${AT_FOOD_RATE.rate} % VAT applies to supplies from ${AT_FOOD_RATE.from} on; this one was supplied on ${supplied}` },
+    ]);
+  }
   const year = Number(issue.slice(0, 4));
   const due = addDays(issue, invoice.payment_terms_days);
 
@@ -603,16 +754,15 @@ export function finalizeInvoice(
     // local gapless per-year counter assigns it.
     let number: string;
     if (numberOverride) {
+      if (numberTaken(db, numberOverride)) throw new DomainError(409, `Number ${numberOverride} is already on another invoice — nothing was issued`);
       number = numberOverride;
     } else {
-      const counter = db
-        .prepare(
-          `INSERT INTO invoice_counters (year, last_seq) VALUES (?, 1)
-           ON CONFLICT (year) DO UPDATE SET last_seq = last_seq + 1
-           RETURNING last_seq`,
-        )
-        .get(year) as { last_seq: number };
-      number = `INV-${year}-${String(counter.last_seq).padStart(4, '0')}`;
+      const seq = highestNumberOf(db, year) + 1;
+      db.prepare(
+        `INSERT INTO invoice_counters (year, last_seq) VALUES (?, ?)
+         ON CONFLICT (year) DO UPDATE SET last_seq = excluded.last_seq`,
+      ).run(year, seq);
+      number = `INV-${year}-${String(seq).padStart(4, '0')}`;
     }
     db.prepare(
       "UPDATE invoices SET number = ?, status = 'sent', issue_date = ?, due_date = ?, line_rounding = ? WHERE id = ?",
@@ -652,9 +802,12 @@ export function cancelInvoice(
     );
   }
   const at = cancelledAt ?? nowIso();
-  db.prepare(
-    "UPDATE invoices SET status = 'cancelled', cancelled_at = ?, cancelled_on = ?, cancellation_reason = ?, cancelled_by = ? WHERE id = ?",
-  ).run(at, businessDate(new Date(at)), reason, cancelledBy ?? null, id);
+  db.transaction(() => {
+    db.prepare(
+      "UPDATE invoices SET status = 'cancelled', cancelled_at = ?, cancelled_on = ?, cancellation_reason = ?, cancelled_by = ? WHERE id = ?",
+    ).run(at, businessDate(new Date(at)), reason, cancelledBy ?? null, id);
+    reportReleased(db, id, cancelledBy ?? 'system');
+  })();
 }
 
 export interface PaymentInput {
@@ -701,9 +854,65 @@ export function recordPayment(db: Database.Database, id: number, input: PaymentI
     }
     const info = db
       .prepare(
-        'INSERT INTO payments (invoice_id, date, amount_cents, note, created_at, external_ref, actor) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO payments (invoice_id, date, amount_cents, note, created_at, external_ref, actor, attempt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       )
-      .run(id, input.date, input.amountCents, input.note, input.createdAt ?? nowIso(), input.externalRef ?? null, input.actor ?? null);
+      .run(
+        id,
+        input.date,
+        input.amountCents,
+        input.note,
+        input.createdAt ?? nowIso(),
+        input.externalRef ?? null,
+        input.actor ?? null,
+        input.externalRef ? correctedAway(db, id, input.externalRef) : 0,
+      );
+    return Number(info.lastInsertRowid);
+  })();
+}
+
+/** How many payments of this invoice from one booking were corrected away in full. */
+function correctedAway(db: Database.Database, invoiceId: number, externalRef: string): number {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM payments p
+       WHERE p.invoice_id = ? AND p.external_ref = ?
+         AND p.amount_cents = (SELECT SUM(r.amount_cents) FROM payment_reversals r WHERE r.payment_id = p.id AND r.kind = 'correction')`,
+    )
+    .get(invoiceId, externalRef) as { n: number };
+  return row.n;
+}
+
+export interface ReversalInput {
+  kind: PaymentReversalKind;
+  date: string;
+  /** Everything not yet taken back when left out. */
+  amountCents: number | null;
+  reason: string;
+  /** The person taking it back (rule 4). */
+  actor: string;
+}
+
+/**
+ * Take a payment back, in part or in full: a row beside it, never a change to
+ * it. Allowed on a cancelled invoice too — that is where a payment most often
+ * goes back — and the open amount, the dunning and the ledger follow by
+ * themselves, because all of them are derived.
+ */
+export function reversePayment(db: Database.Database, invoiceId: number, paymentId: number, input: ReversalInput): number {
+  getInvoice(db, invoiceId);
+  return db.transaction(() => {
+    const payment = paymentsOf(db, invoiceId).find((p) => p.id === paymentId);
+    if (!payment) throw new DomainError(404, 'Payment not found');
+    const left = payment.amount_cents - payment.reversals.reduce((sum, r) => sum + r.amount_cents, 0);
+    if (left === 0) throw new DomainError(409, 'This payment is already taken back in full');
+    const amount = input.amountCents ?? left;
+    const errors: { field: string; message: string }[] = [];
+    if (amount > left) errors.push({ field: 'amount_cents', message: `Only ${left} cents of this payment are left to take back` });
+    if (input.date < payment.date) errors.push({ field: 'date', message: `Not before the payment itself (${payment.date})` });
+    if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);
+    const info = db
+      .prepare('INSERT INTO payment_reversals (payment_id, kind, date, amount_cents, reason, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(paymentId, input.kind, input.date, amount, input.reason, input.actor, nowIso());
     return Number(info.lastInsertRowid);
   })();
 }
@@ -759,10 +968,7 @@ export function customerLedger(db: Database.Database, customerId: number): Ledge
       });
       credited += note.gross_cents;
     }
-    const payments = db
-      .prepare('SELECT * FROM payments WHERE invoice_id = ? ORDER BY date, id')
-      .all(invoice.id) as Payment[];
-    for (const payment of payments) {
+    for (const payment of paymentsOf(db, invoice.id)) {
       entries.push({
         date: payment.date,
         type: 'payment',
@@ -772,6 +978,17 @@ export function customerLedger(db: Database.Database, customerId: number): Ledge
         seq: seq++,
       });
       paid += payment.amount_cents;
+      for (const reversal of payment.reversals) {
+        entries.push({
+          date: reversal.date,
+          type: 'payment_reversal',
+          invoice_id: invoice.id,
+          number: invoice.number!,
+          amount_cents: reversal.amount_cents,
+          seq: seq++,
+        });
+        paid -= reversal.amount_cents;
+      }
     }
   }
 

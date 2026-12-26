@@ -5,18 +5,21 @@ import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 import { eurosToCents, fmtEur } from '../format';
 import { StatusBadge } from './Badges';
 import { Can } from '../access';
+import { Draft } from '../unsaved';
 
 interface Props {
   config: AppConfig;
+  /** From the address: only applications in this state. */
+  initialStatus?: string;
   onOpen: (id: number) => void;
   onAuthLost: () => void;
 }
 
-export function ApplicationsView({ config, onOpen, onAuthLost }: Props) {
+export function ApplicationsView({ config, initialStatus = '', onOpen, onAuthLost }: Props) {
   const [programs, setPrograms] = useState<ProgramOption[]>([]);
   const [search, setSearch] = useState('');
   const query = useDebounced(search.trim());
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(initialStatus);
   const [programId, setProgramId] = useState('');
   const [error, setError] = useState('');
   const [showForm, setShowForm] = useState(false);
@@ -109,55 +112,57 @@ export function ApplicationsView({ config, onOpen, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {showForm && (
-        <form className="form" onSubmit={(e) => void create(e)}>
-          <div className="form__grid">
+        <Draft>
+          <form className="form" onSubmit={(e) => void create(e)}>
+            <div className="form__grid">
+              <label className="field">
+                <span className="field__label mono">PROGRAM</span>
+                <select className="field__input" value={form.program_id} onChange={(e) => setForm({ ...form, program_id: e.target.value })} required>
+                  <option value="">Select an open program…</option>
+                  {programs.map((p) => (
+                    <option key={p.id} value={String(p.id)}>
+                      {p.name} · {p.funding_rate}% · max {fmtEur(p.max_grant_cents)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field__label mono">PROJECT TITLE</span>
+                <input className="field__input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
+              </label>
+              <label className="field">
+                <span className="field__label mono">ELIGIBLE COSTS (EUR)</span>
+                <input className="field__input" value={form.eligible} onChange={(e) => setForm({ ...form, eligible: e.target.value })} placeholder="100000.00" required />
+              </label>
+              <label className="field">
+                <span className="field__label mono">REQUESTED AMOUNT (EUR)</span>
+                <input className="field__input" value={form.requested} onChange={(e) => setForm({ ...form, requested: e.target.value })} placeholder="40000.00" required />
+              </label>
+              <label className="field">
+                <span className="field__label mono">CASE / REFERENCE NO.</span>
+                <input className="field__input" value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} />
+              </label>
+            </div>
             <label className="field">
-              <span className="field__label mono">PROGRAM</span>
-              <select className="field__input" value={form.program_id} onChange={(e) => setForm({ ...form, program_id: e.target.value })} required>
-                <option value="">Select an open program…</option>
-                {programs.map((p) => (
-                  <option key={p.id} value={String(p.id)}>
-                    {p.name} · {p.funding_rate}% · max {fmtEur(p.max_grant_cents)}
-                  </option>
-                ))}
-              </select>
+              <span className="field__label mono">NOTES</span>
+              <textarea className="field__input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
             </label>
-            <label className="field">
-              <span className="field__label mono">PROJECT TITLE</span>
-              <input className="field__input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
-            </label>
-            <label className="field">
-              <span className="field__label mono">ELIGIBLE COSTS (EUR)</span>
-              <input className="field__input" value={form.eligible} onChange={(e) => setForm({ ...form, eligible: e.target.value })} placeholder="100000.00" required />
-            </label>
-            <label className="field">
-              <span className="field__label mono">REQUESTED AMOUNT (EUR)</span>
-              <input className="field__input" value={form.requested} onChange={(e) => setForm({ ...form, requested: e.target.value })} placeholder="40000.00" required />
-            </label>
-            <label className="field">
-              <span className="field__label mono">CASE / REFERENCE NO.</span>
-              <input className="field__input" value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} />
-            </label>
-          </div>
-          <label className="field">
-            <span className="field__label mono">NOTES</span>
-            <textarea className="field__input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-          </label>
-          <div className="form__hint mono">The requested amount is checked against the funding cap on save (422 if it exceeds it).</div>
-          <div className="form__actions">
-            <button className="btn btn--primary" type="submit" disabled={busy}>
-              {busy ? 'SAVING…' : 'CREATE DRAFT →'}
-            </button>
-          </div>
-        </form>
+            <div className="form__hint mono">The requested amount is checked against the funding cap on save (422 if it exceeds it).</div>
+            <div className="form__actions">
+              <button className="btn btn--primary" type="submit" disabled={busy}>
+                {busy ? 'SAVING…' : 'CREATE DRAFT →'}
+              </button>
+            </div>
+          </form>
+        </Draft>
       )}
 
       <div className="toolbar">
-        <input className="field__input toolbar__search" placeholder="Search ref, title, reference…" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <select className="field__input toolbar__filter" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <input aria-label="Search ref, title, reference" className="field__input toolbar__search" placeholder="Search ref, title, reference…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select aria-label="Status" className="field__input toolbar__filter" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">ALL STATUS</option>
           {config.statuses.map((s) => (
             <option key={s} value={s}>
@@ -165,7 +170,7 @@ export function ApplicationsView({ config, onOpen, onAuthLost }: Props) {
             </option>
           ))}
         </select>
-        <select className="field__input toolbar__filter" value={programId} onChange={(e) => setProgramId(e.target.value)}>
+        <select aria-label="Program" className="field__input toolbar__filter" value={programId} onChange={(e) => setProgramId(e.target.value)}>
           <option value="">ALL PROGRAMS</option>
           {programs.map((p) => (
             <option key={p.id} value={String(p.id)}>
@@ -206,7 +211,7 @@ export function ApplicationsView({ config, onOpen, onAuthLost }: Props) {
                   <StatusBadge status={a.status} />
                 </td>
                 <td className="num mono">{fmtEur(a.requested_amount_cents)}</td>
-                <td className="num mono">{a.approved_amount_cents === null ? '—' : fmtEur(a.approved_amount_cents)}</td>
+                <td className="num mono">{a.granted_cents === null ? '—' : fmtEur(a.granted_cents)}</td>
                 <td className="num mono">{a.approved_amount_cents === null ? '—' : fmtEur(a.disbursed_cents)}</td>
                 <td className="num mono">{a.remaining_cents === null ? '—' : fmtEur(a.remaining_cents)}</td>
               </tr>

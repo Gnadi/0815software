@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { FieldError, GoodsIssue } from '../shared/types.js';
 import { DomainError, nowIso, round3, stockLevel } from './ledger.js';
-import { reservedQuantity } from './reservations.js';
+import { usableFor } from './reservations.js';
 
 /**
  * Goods issue for a delivery in another module — the stock side of a
@@ -17,6 +17,8 @@ import { reservedQuantity } from './reservations.js';
  *   the goods twice.
  * - **Ledger only.** One negative `goods_issue` movement per product, with
  *   the delivery note number as reference. Levels stay `SUM(quantity)`.
+ * - **Taken back, not deleted.** A cancelled delivery note writes the opposite
+ *   movements, once; its number cannot be issued again.
  */
 
 export interface GoodsIssueInput {
@@ -54,6 +56,7 @@ export function recordGoodsIssue(db: Database.Database, input: GoodsIssueInput):
     const existing = db
       .prepare('SELECT id FROM goods_issues WHERE source = ? AND reference = ?')
       .get(input.source, input.reference) as { id: number } | undefined;
+    if (existing && isCancelled(db, existing.id)) throw new DomainError(409, `${input.reference} was cancelled — it issues nothing any more`);
     if (existing) return { issue: issueById(db, existing.id), replayed: true };
 
     const errors: FieldError[] = [];
@@ -73,18 +76,18 @@ export function recordGoodsIssue(db: Database.Database, input: GoodsIssueInput):
       byProduct.set(product.id, { sku: line.sku, quantity: round3((seen?.quantity ?? 0) + line.quantity), index: seen?.index ?? i });
     });
     if (warehouse) {
-      // What other orders have reserved is not this delivery's to take.
+      // What other orders reserved first is not this delivery's to take.
       const own = input.orderReference ? { source: input.source, reference: input.orderReference } : undefined;
       for (const [productId, line] of byProduct) {
         const level = stockLevel(db, productId, warehouse.id);
-        const heldForOthers = reservedQuantity(db, productId, warehouse.id, own);
-        const usable = round3(level - heldForOthers);
+        const usable = Math.min(level, usableFor(db, productId, warehouse.id, level, own));
+        const heldForOthers = round3(level - usable);
         if (usable < line.quantity) {
           errors.push({
             field: `lines[${line.index}].quantity`,
             message:
               heldForOthers > 0
-                ? `Only ${Math.max(0, usable)} of ${line.sku} in ${input.warehouseCode} are free (${level} on hand, ${heldForOthers} reserved for other orders), not ${line.quantity}`
+                ? `Only ${usable} of ${line.sku} in ${input.warehouseCode} are free (${level} on hand, ${heldForOthers} reserved for other orders), not ${line.quantity}`
                 : `Only ${level} of ${line.sku} in ${input.warehouseCode}, not ${line.quantity}`,
           });
         }
@@ -97,12 +100,46 @@ export function recordGoodsIssue(db: Database.Database, input: GoodsIssueInput):
       .prepare('INSERT INTO goods_issues (source, reference, warehouse_id, actor, created_at, order_reference) VALUES (?, ?, ?, ?, ?, ?)')
       .run(input.source, input.reference, warehouse!.id, input.actor, at, input.orderReference ?? null);
     const insert = db.prepare(
-      `INSERT INTO movements (product_id, warehouse_id, type, quantity, reference, note, created_at)
-       VALUES (?, ?, 'goods_issue', ?, ?, ?, ?)`,
+      `INSERT INTO movements (product_id, warehouse_id, type, quantity, reference, note, actor, created_at)
+       VALUES (?, ?, 'goods_issue', ?, ?, ?, ?, ?)`,
     );
     for (const [productId, line] of byProduct) {
-      insert.run(productId, warehouse!.id, -line.quantity, input.reference, `${input.source} · ${input.actor}`, at);
+      insert.run(productId, warehouse!.id, -line.quantity, input.reference, `${input.source} · ${input.actor}`, input.actor, at);
     }
     return { issue: issueById(db, Number(info.lastInsertRowid)), replayed: false };
+  })();
+}
+
+const isCancelled = (db: Database.Database, id: number): boolean =>
+  db.prepare('SELECT cancelled_at FROM goods_issues WHERE id = ?').pluck().get(id) !== null;
+
+/**
+ * Take a goods issue back because its delivery note was cancelled: one opposite
+ * movement per product, into the warehouse it left. `booked` is false when no
+ * such issue was ever booked — nothing to do, and no error: the caller may not
+ * know whether its booking arrived.
+ */
+export function cancelGoodsIssue(
+  db: Database.Database,
+  input: { source: string; reference: string; actor: string },
+): { booked: boolean; issue: GoodsIssue | null; replayed: boolean } {
+  return db.transaction(() => {
+    const row = db
+      .prepare('SELECT id, warehouse_id FROM goods_issues WHERE source = ? AND reference = ?')
+      .get(input.source, input.reference) as { id: number; warehouse_id: number } | undefined;
+    if (!row) return { booked: false, issue: null, replayed: false };
+    const issue = issueById(db, row.id);
+    if (isCancelled(db, row.id)) return { booked: true, issue, replayed: true };
+    const at = nowIso();
+    const insert = db.prepare(
+      `INSERT INTO movements (product_id, warehouse_id, type, quantity, reference, note, actor, created_at)
+       VALUES (?, ?, 'goods_issue', ?, ?, ?, ?, ?)`,
+    );
+    // Its own note: `issueById` and the reservations read what LEFT by the issue's.
+    for (const line of issue.lines) {
+      insert.run(line.product_id, row.warehouse_id, line.quantity, input.reference, `${input.source} · cancelled · ${input.actor}`, input.actor, at);
+    }
+    db.prepare('UPDATE goods_issues SET cancelled_at = ?, cancelled_by = ? WHERE id = ?').run(at, input.actor, row.id);
+    return { booked: true, issue, replayed: false };
   })();
 }

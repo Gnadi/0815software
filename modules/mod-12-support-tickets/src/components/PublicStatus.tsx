@@ -28,7 +28,7 @@ function Rating({ ticket, onRate }: { ticket: PublicTicket; onRate: (score: numb
               </button>
             ))}
           </div>
-          <textarea className="field__input" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Anything you want to tell us? (optional)" maxLength={2000} />
+          <textarea aria-label="Anything you want to tell us? (optional)" className="field__input" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Anything you want to tell us? (optional)" maxLength={2000} />
           <button
             className="btn btn--primary"
             disabled={busy || score === 0}
@@ -150,7 +150,7 @@ export function PublicStatus({ ticketRef, token }: Props) {
 
         <div className="public__panel">
           <div className="panel__title mono">CONVERSATION</div>
-          {error && <div className="resource__error mono">{error}</div>}
+          {error && <div className="resource__error mono" role="alert">{error}</div>}
           <div className="thread">
             {ticket.events.map((ev, i) => (
               <div className="event" key={i}>
@@ -198,7 +198,7 @@ export function PublicStatus({ ticketRef, token }: Props) {
               THIS TICKET IS {ticket.status.toUpperCase()} — POSTING A FOLLOW-UP WILL REOPEN IT.
             </p>
           )}
-          <textarea
+          <textarea aria-label="Your reply"
             className="field__input"
             value={reply}
             onChange={(e) => setReply(e.target.value)}

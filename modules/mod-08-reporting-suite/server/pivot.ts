@@ -51,9 +51,9 @@ function aggregate(rows: Record<string, unknown>[], measure: string, agg: Aggreg
     case 'avg':
       return nums.reduce((a, b) => a + b, 0) / nums.length;
     case 'min':
-      return Math.min(...nums);
+      return nums.reduce((a, b) => Math.min(a, b)); // spreading 100,000 arguments overflows the stack
     case 'max':
-      return Math.max(...nums);
+      return nums.reduce((a, b) => Math.max(a, b));
   }
 }
 
@@ -69,14 +69,16 @@ function assertColumn(columns: string[], name: string, field: string): void {
   }
 }
 
-/** Distinct values of a column in first-seen order, labelled. */
-function distinct(rows: Record<string, unknown>[], column: string): { key: string; raw: unknown }[] {
-  const seen = new Map<string, unknown>();
+/** The rows by a column's value, in first-seen order. One pass: a filter per key is quadratic in a long result. */
+function groupBy(rows: Record<string, unknown>[], column: string): Map<string, Record<string, unknown>[]> {
+  const groups = new Map<string, Record<string, unknown>[]>();
   for (const row of rows) {
     const key = labelOf(row[column]);
-    if (!seen.has(key)) seen.set(key, row[column]);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
   }
-  return [...seen.entries()].map(([key, raw]) => ({ key, raw }));
+  return groups;
 }
 
 export function computePivot(result: QueryResult, config: PivotConfig): PivotResult {
@@ -96,14 +98,13 @@ export function computePivot(result: QueryResult, config: PivotConfig): PivotRes
   }
 
   const { rows } = result;
-  const rowKeys = distinct(rows, config.row);
+  const byRow = [...groupBy(rows, config.row)];
 
   // ── Flat pivot: no column dimension → a single value column. ─────────
   if (config.col === null) {
     const out: PivotResult = {
       columns: ['Value'],
-      rows: rowKeys.map(({ key }) => {
-        const subset = rows.filter((r) => labelOf(r[config.row]) === key);
+      rows: byRow.map(([key, subset]) => {
         const value = aggregate(subset, config.measure, config.aggregation);
         return { key, values: [value], total: value };
       }),
@@ -115,23 +116,16 @@ export function computePivot(result: QueryResult, config: PivotConfig): PivotRes
   }
 
   // ── Two-dimensional pivot. ───────────────────────────────────────────
-  const colKeys = distinct(rows, config.col);
-  const colLabels = colKeys.map((c) => c.key);
+  const byCol = groupBy(rows, config.col);
+  const colLabels = [...byCol.keys()];
 
-  const outRows = rowKeys.map(({ key: rk }) => {
-    const rowSubset = rows.filter((r) => labelOf(r[config.row]) === rk);
-    const values = colKeys.map(({ key: ck }) => {
-      const cell = rowSubset.filter((r) => labelOf(r[config.col!]) === ck);
-      return aggregate(cell, config.measure, config.aggregation);
-    });
-    const total = aggregate(rowSubset, config.measure, config.aggregation);
-    return { key: rk, values, total };
+  const outRows = byRow.map(([key, rowSubset]) => {
+    const cells = groupBy(rowSubset, config.col!);
+    const values = colLabels.map((ck) => aggregate(cells.get(ck) ?? [], config.measure, config.aggregation));
+    return { key, values, total: aggregate(rowSubset, config.measure, config.aggregation) };
   });
 
-  const columnTotals = colKeys.map(({ key: ck }) => {
-    const colSubset = rows.filter((r) => labelOf(r[config.col!]) === ck);
-    return aggregate(colSubset, config.measure, config.aggregation);
-  });
+  const columnTotals = [...byCol.values()].map((subset) => aggregate(subset, config.measure, config.aggregation));
 
   return {
     columns: colLabels,

@@ -46,7 +46,7 @@ function poItem(po: PoRow): SummaryItem {
     badge: po.status.toUpperCase(),
     tone: po.status === 'closed' ? 'good' : awaitingApproval(po) ? 'warn' : 'neutral',
     at: po.created_at,
-    href: `/purchase-orders/${po.id}`,
+    href: `/#po?id=${po.id}`,
   };
 }
 
@@ -58,7 +58,7 @@ function rfqItem(rfq: RfqRow): SummaryItem {
     badge: rfq.status.toUpperCase(),
     tone: rfq.status === 'awarded' ? 'good' : rfq.status === 'open' ? 'warn' : 'neutral',
     at: rfq.due_date ?? rfq.created_at,
-    href: `/rfqs/${rfq.id}`,
+    href: `/#rfq?id=${rfq.id}`,
   };
 }
 
@@ -108,7 +108,7 @@ export function moduleSummary(
         value: String(pending.length),
         unit: 'submitted',
         tone: pending.length > 0 ? 'warn' : 'good',
-        href: '/purchase-orders?status=submitted',
+        href: '/#pos?status=submitted',
       },
       {
         key: 'open_rfqs',
@@ -116,7 +116,7 @@ export function moduleSummary(
         value: String(openRfqs.length),
         unit: 'open',
         tone: 'neutral',
-        href: '/rfqs',
+        href: '/#rfqs',
       },
       {
         key: 'committed',
@@ -124,7 +124,7 @@ export function moduleSummary(
         value: fmtEur(committed),
         unit: null,
         tone: 'neutral',
-        href: '/purchase-orders',
+        href: '/#pos',
       },
     ],
     lists: [
@@ -132,13 +132,13 @@ export function moduleSummary(
         key: 'approval_queue',
         label: 'Waiting for approval',
         items: byAge.slice(0, LIST_LIMIT).map(poItem),
-        href: '/purchase-orders?status=submitted',
+        href: '/#pos?status=submitted',
       },
       {
         key: 'running_rfqs',
         label: 'RFQs in flight',
         items: byDue.slice(0, LIST_LIMIT).map(rfqItem),
-        href: '/rfqs',
+        href: '/#rfqs',
       },
     ],
     context: { supported: SUPPORTED, applied },

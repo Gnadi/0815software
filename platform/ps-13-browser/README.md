@@ -33,8 +33,14 @@ and what the approved rule says. Notifying the person is the caller's job.
    pinned at approval (`public` minus a block list, or `list`). With company
    data in the run only the listed websites open. Never `localhost`, private
    or internal hosts, IP literals, or anything but http/https.
-   *Pinned by* `test/sessions.test.ts` (“opens only where the rule allows”,
-   “with company data”).
+   A browser that is **signed in** — a remembered sign-in was loaded, or its
+   person was at a sign-in page — holds what is behind that sign-in, whatever
+   the run itself reads. Beyond the listed websites, the login list, the
+   websites it is signed in at and those its person went to themselves, it
+   opens another one only after a yes to the whole address; a click or
+   redirect there is held back. *Pinned by* `test/sessions.test.ts` (“opens
+   only where the rule allows”, “with company data”, “a browser that is
+   signed in”).
 2. **No secret in the agent's hands.** The agent never types into a
    password or one-time-code field (403, whatever it read somewhere). A
    sign-in, second factor or captcha — detected by the service from the page,
@@ -45,15 +51,24 @@ and what the approved rule says. Notifying the person is the caller's job.
    else — a colleague, the admin — gets 404 for the session. Taking over to
    sign in on a website not on the approval's login list is refused, unless
    the approval allows self-confirmation and the person confirms the real
-   address (recorded per person). *Pinned by* “lets only the run's person
-   take over”, “refuses a sign-in on a website off the login list”.
+   address (recorded per person). The page is looked at again before every
+   key and text they type, frames of other websites included, whatever they
+   took over for: one that asks for a password by then is refused the same
+   way. A host the administration blocked is out before any list — no taking
+   over, no typing, no remembered sign-in. *Pinned by* “lets only the run's
+   person take over”, “refuses a sign-in on a website off the login list”,
+   “typing into a sign-in page”, “a blocked sign-in website”.
 4. **A yes before anything leaves.** Sending a form, downloading, paying or
    ordering — and a button or link that deletes, cancels, withdraws or
    agrees to something — waits for the person's yes. Recognised from the
    element (form, link target, its words), so a site that hides an order
    behind an unlabelled control can slip past; a yes carries it out exactly once, a
-   no tells the agent so. Taking over cannot side-step an open question.
-   *Pinned by* “asks before sending, paying or downloading”.
+   no tells the agent so. Taking over cannot side-step an open question. The
+   person is shown where it goes and what is in the fields, and the yes holds
+   for exactly that: the element is read again before it is carried out, and
+   when its form, address or a visible value changed, nothing is sent. What
+   was in the fields is shown, never recorded. *Pinned by* “asks before
+   sending, paying or downloading”, “the yes and what it was given to”.
 5. **What the person types goes to the browser and nowhere else** — not
    into the history, not to the agent, which sees nothing while the person
    operates it.
@@ -64,12 +79,17 @@ and what the approved rule says. Notifying the person is the caller's job.
    `BROWSER_RETENTION_DAYS` (default 90) an ended session goes with its
    history — the one deletion, and never of an open session. *Pinned by*
    “forgets an ended session after 90 days”.
-7. **A page's own requests stay outside.** Images, scripts and XHR a page
-   makes may come from any public address, never from an internal one — the
-   browser shares a network with the stack's services. *Pinned by*
-   `test/sites.test.ts` (“lets a page fetch from anywhere public”) and the
-   real-Chromium test. Not covered: a public name that resolves to a private
-   address; close that at the host (below).
+7. **Nothing in the browser connects inside the network.** Images, scripts
+   and XHR a page makes may come from any public address, never from an
+   internal one. The DevTools guard refuses them by name; every connection of
+   the browser also goes through a proxy of the session's own
+   (`server/outbound.ts`), which decides on the resolved address — so shared
+   and service workers, WebSockets, beacons and a public name that points
+   inside are covered too. In a generated stack PS-13 is also on a Docker
+   network of its own, away from the other services. *Pinned by*
+   `test/sites.test.ts` (“lets a page fetch from anywhere public”, “connects
+   to the public internet”) and the real-Chromium test (“lets nothing in the
+   browser connect inside the network”).
 8. **A remembered sign-in is the person's choice, the website's cookies
    only, and never kept here.** Giving the browser back with `remember`
    cuts the cookies down to the sign-in websites of this session and holds
@@ -124,6 +144,7 @@ readiness and metrics.
 | ------------- | ----- | ------- |
 | `POST /api/sessions` | sessions | `{ref, person, rule, company_data, storage_state?}` → the session (the same one again for the same `ref` while open). `storage_state`: remembered sign-ins (≤ 1 MB). 429 when all browsers are busy. |
 | `GET /api/sessions/:id` | sessions | State and history. |
+| `GET /api/export` | export | `?subject=<email>` → everything held about one person (GDPR Art. 15): their sessions, events and confirmed websites. The operator's token, `deploy/export-subject.mjs`. |
 | `POST /api/sessions/:id/act` | sessions | `{action, arguments}` (open, read, click, type, select, back, upload, request_help) → `{status: done, text}` · `{status: waiting, wait, reason}` · `{status: declined}`. |
 | `GET /api/sessions/:id/waits/:wait?timeout_ms=` | sessions | Long-poll (≤ 25 s) for the person's answer. A session that closed meanwhile answers `{status: declined, ended: true}` — a caller whose run paused starts again rather than resumes. |
 | `POST /api/sessions/:id/sign-ins/take` | sessions | The sign-ins its person asked to remember, `[{host, state, expires_at}]` — handed over once. |
@@ -164,22 +185,25 @@ included; documents need the rule's yes, everything else only "not internal"
 — the live picture and the person's input.
 
 The Chromium binary comes from the image (`CHROMIUM_PATH`, or the one
-Playwright installed). Running as root, Chromium has no sandbox of its own and
-the container is the only fence: run the service as a user where the host
-allows Chromium's sandbox. The provisioned stack (`deploy/`) installs
+Playwright installed). Chromium's own sandbox needs a user who is not root
+and a kernel that lets them open namespaces, which a container without
+capabilities does not. There `BROWSER_SANDBOX=container` starts it without, and
+the container is the only fence; outside one, run the service as a user and the
+browser keeps its own. The provisioned stack (`deploy/`) installs
 Alpine's Chromium in the image and gives the container its own ceiling
-(2 GB, 1.5 CPUs, 1 GB shared memory), no capabilities and
-`no-new-privileges`. To keep a public name that resolves to a private
-address from reaching inside, block outgoing traffic from this container to
-private ranges at the host firewall — PS-13 itself never calls anything in
-the stack, it only answers. `test/chromium.test.ts` drives the real browser against a local website and
+(2 GB, 1.5 CPUs, 1 GB shared memory), a user who is not root, no capabilities and
+`no-new-privileges`, on a Docker network of its own with only those who drive,
+front and measure it. Blocking outgoing traffic from this container to
+private ranges at the host firewall is a further fence, for the case that a
+page breaks out of Chromium. The session's proxy speaks to the internet
+directly; a company proxy in front of it is not supported. `test/chromium.test.ts` drives the real browser against a local website and
 is skipped where none is installed.
 
 ## Data
 
 `sessions` (ref, caller, person, the pinned rule, company data, times),
 `session_events` (what happened: opened, visited, refused, action,
-needs_person, taken_over, given_back, confirm_asked, confirmed, declined,
+needs_person, taken_over, given_back, confirm_asked, confirmed, declined, not_sent, signed_in,
 paused, resumed, closed, sign_in_remembered, sign_ins_loaded, downloaded, download_discarded, upload_offered, uploaded, screenshot — addresses,
 hosts, element labels and a downloaded file's name, type, size and hash, never typed text, a cookie or a file's content; also sign_in_not_remembered),
 `person_login_sites` (websites a person confirmed for signing in). See

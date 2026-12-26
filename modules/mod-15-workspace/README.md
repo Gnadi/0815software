@@ -30,7 +30,7 @@ Runtime dependencies: `express`, `better-sqlite3`, `react`, `react-dom`, and
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-15-workspace
@@ -71,8 +71,9 @@ public one is what an iframe's `src` and a deep link must use, because a
 browser cannot reach a container name. Setting only the internal one is valid
 — that module's figures appear, but it cannot be embedded or linked to.
 
-Every module also needs the stack's `PEER_TOKEN`: it is what a module
-requires before it will answer a summary at all. (`PLATFORM_SERVICE_TOKEN` is
+Every module also needs to know this shell: it lists the SHA-256 of the
+shell's `PEER_TOKEN` in its `PEER_CALLERS` with `read,session`, or it answers
+no summary at all. Set up by hand, the same `PEER_TOKEN` on both sides does. (`PLATFORM_SERVICE_TOKEN` is
 something else — each module's own credential towards the Platform Services.)
 
 ```sh
@@ -147,7 +148,9 @@ and every cross-module action recorded under that account in the module it
 touched. Nothing is broken by it — the isolation is real code either way — but
 it is not what "per person" implies, so it is stated instead of assumed.
 
-Drag a widget by its header, resize it from the corner, add with **ADD
+Drag a widget by its header, resize it from the corner — or, by keyboard, focus
+its title: arrow keys move it, Shift and arrow keys resize it. ✕ removes it at
+once, and UNDO puts it back where it was for twelve seconds. Then add with **ADD
 WIDGET** — which lists what the peers actually offered on the last refresh, so
 a module that adds a tile in a new version appears here without this module
 changing. Widgets may overlap: the grid never moves something you did not
@@ -231,8 +234,8 @@ POST   /api/boards/:id/widgets         {kind, module_id, widget_key, x?, y?, w?,
 DELETE /api/boards/:id/widgets/:widgetId
 PUT    /api/boards/:id/layout          {widgets: [{id, x, y, w, h}]}
 PUT    /api/context                    {party?, party_name?, from?, to?} — 422 on a bad date or range
-GET    /api/parties                    ?q= — PS-11 parties for the context bar, {parties, configured}
-GET    /api/summaries                  every module's summary under the person's context
+GET    /api/parties                    ?q= — PS-11 parties for the context bar, {parties, configured}; 403 without a level on MOD-04, 10 or 13
+GET    /api/summaries                  every module's summary under the person's context; a module PS-01 grants them nothing on answers `ok: false` and is not asked
 GET    /api/activity                   {events, configured, readable} — PS-07, read as the person
 GET    /api/embed/:moduleId            ?path= → {url} a single-use signed-in URL; 409 if no level there
 POST   /api/actions/:id                {item_id} — runs a cross-module action as the person
@@ -270,6 +273,10 @@ GET    /api/notifications              ?limit=&offset= — one PS-03 page
 GET    /api/inbox                      what waits for me, across every module
 GET    /api/inbox/count                the badge's number
 ```
+
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
 
 ## Out of scope
 

@@ -79,15 +79,6 @@ function expectDefused(csv: string, payload: string, delimiter = ','): void {
   for (const cell of cells) expect(cell).not.toMatch(/^[=+@\t\r]/);
 }
 
-/**
- * As `expectDefused`, but for a payload that reached the file THROUGH the API:
- * text fields are trimmed on the way in, so the stored — and exported — value
- * is the trimmed one. The invariant that matters is unchanged.
- */
-function expectDefusedInput(csv: string, payload: string, delimiter = ','): void {
-  expectDefused(csv, payload.trim(), delimiter);
-}
-
 function employee(overrides: Partial<EmployeeRow> = {}): EmployeeRow {
   return {
     id: 1,
@@ -99,11 +90,12 @@ function employee(overrides: Partial<EmployeeRow> = {}): EmployeeRow {
     department_code: 'ENG',
     manager_id: null,
     manager_name: null,
+    manager_status: null,
     phone: '+49 30 123',
     location: 'Berlin',
     start_date: '2026-01-05',
     status: 'active',
-    offboarded_at: null,
+    last_day: null,
     created_at: '2026-01-05T09:00:00Z',
     direct_reports: 0,
     ...overrides,

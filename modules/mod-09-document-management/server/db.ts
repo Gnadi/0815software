@@ -1,11 +1,21 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
+import { bringUp } from './schema.js';
+import { SCHEMA_VERSION } from './schema-version.js';
 
 /** Open (or create) the database and make sure the schema exists. */
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
+  bringUp(db, SCHEMA_VERSION, schema);
+  return db;
+}
 
+function schema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -14,7 +24,19 @@ export function openDb(path: string): Database.Database {
       role          TEXT    NOT NULL CHECK (role IN ('admin', 'member')),
       password_hash TEXT    NOT NULL,
       token_version INTEGER NOT NULL DEFAULT 1,
-      created_at    TEXT    NOT NULL
+      created_at    TEXT    NOT NULL,
+      disabled_at   TEXT    -- set: cannot sign in (server/accounts.ts); never deleted
+    );
+
+    -- Append-only history of what was done to an account, and by whom
+    -- (actor NULL: the server itself, at start-up).
+    CREATE TABLE IF NOT EXISTS user_events (
+      id       INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id  INTEGER NOT NULL REFERENCES users(id),
+      kind     TEXT    NOT NULL CHECK (kind IN ('created', 'disabled', 'enabled', 'role_changed', 'password_set')),
+      detail   TEXT    NOT NULL DEFAULT '',
+      actor_id INTEGER REFERENCES users(id),
+      at       TEXT    NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS matters (
@@ -195,7 +217,25 @@ export function openDb(path: string): Database.Database {
   add('documents', documentColumns, 'legal_hold_reason', 'TEXT');
   add('documents', documentColumns, 'legal_hold_by', 'INTEGER REFERENCES users(id)');
   add('documents', documentColumns, 'legal_hold_at', 'TEXT');
+  add('documents', documentColumns, 'deleted_by', 'INTEGER REFERENCES users(id)');
+  add('users', columns('users'), 'disabled_at', 'TEXT');
+  // What PS-06 and PS-09 have not taken yet (server/mirror.ts). No foreign key:
+  // a destroyed document's copies are still to be removed.
+  db.exec(`CREATE TABLE IF NOT EXISTS mirror_jobs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    target      TEXT    NOT NULL CHECK (target IN ('files', 'search')),
+    document_id INTEGER NOT NULL,
+    version_no  INTEGER NOT NULL DEFAULT 0,
+    rev         INTEGER NOT NULL DEFAULT 0,
+    refused     INTEGER NOT NULL DEFAULT 0,
+    error       TEXT,
+    UNIQUE (target, document_id, version_no)
+  )`);
   add('matters', columns('matters'), 'retention_class_id', 'INTEGER REFERENCES retention_classes(id)');
-
-  return db;
+  appendOnly(db, {
+    document_events: { deletable: true },
+    share_events: { deletable: true },
+    user_events: {},
+    disposals: { mayChange: ['mirrors'] },
+  });
 }

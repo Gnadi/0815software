@@ -3,13 +3,14 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
-import { assertProductionConfig } from './guard.js';
+import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
 import { configFromEnv } from './config.js';
 import { readTimerSettings } from './timer.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 import { startReminderScheduler } from './reminders.js';
 import { buildPeople } from './people.js';
@@ -32,7 +33,8 @@ setBusinessTimeZone(readTimerSettings(db).timezone);
 
 // First start on an empty database: load the example data so the app is
 // usable immediately. A database with existing data is never touched.
-seed(db);
+// Not in production, unless DEMO_DATA=true (server/guard.ts).
+if (demoDataFromEnv()) seed(db);
 
 // When running the compiled server (dist/server/server/index.js), the built
 // client lives at dist/client. In dev (tsx) it usually doesn't exist yet —
@@ -43,7 +45,7 @@ const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')
 
 const platform = buildPlatform(config.platform);
 const app = createApp({
-  mcpAllowed: config.mcpAllowed, db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins });
+  mcpAllowed: config.mcpAllowed, db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.peerCallers, shellOrigins: config.shellOrigins });
 
 
 // Notifications to people and the clock checks behind them
@@ -57,7 +59,7 @@ const people = buildPeople({
 });
 startWatch(db, people, watchTime);
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[mod-11] time tracking API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-11] serving client from ${staticDir}`);
   // Reminders tick only with PS-03 wired; what is sent is switched on in Settings.
@@ -66,3 +68,4 @@ app.listen(config.port, () => {
     console.warn('[mod-11] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }
 });
+stopCleanly(server, db);

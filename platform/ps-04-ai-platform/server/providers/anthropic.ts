@@ -1,5 +1,6 @@
 import type { ChatMessage } from '../../shared/types.js';
 import { approxTokens, type ChatProvider, type ChatResult, type FetchLike } from './index.js';
+import { ANTHROPIC_MAX_TOKENS } from './wire.js';
 
 /**
  * Real Anthropic adapter — a single `fetch` to the Messages API, no SDK,
@@ -26,18 +27,21 @@ export function anthropicProvider(apiKey: string, fetchImpl: FetchLike): ChatPro
           'x-api-key': apiKey,
           'anthropic-version': '2023-06-01',
         },
-        body: JSON.stringify({ model, max_tokens: 1024, system: system || undefined, messages: turns }),
+        body: JSON.stringify({ model, max_tokens: ANTHROPIC_MAX_TOKENS, system: system || undefined, messages: turns }),
       });
       if (!res.ok) throw new Error(`Anthropic HTTP ${res.status}`);
 
       const data = (await res.json()) as {
         content?: { type: string; text?: string }[];
+        stop_reason?: string;
         usage?: { input_tokens?: number; output_tokens?: number };
       };
       const text = (data.content ?? [])
         .filter((b) => b.type === 'text')
         .map((b) => b.text ?? '')
         .join('');
+      // This route's answer has no field for how it ended: a refusal is an error, not an empty answer.
+      if (data.stop_reason === 'refusal') throw new Error('Anthropic: the model declined to answer');
       return {
         text,
         usage: {

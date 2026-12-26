@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type Database from 'better-sqlite3';
 import { openDb } from '../server/db.js';
 import { confirmIntent, createIntent, getIntentRow, intentDetail, refundIntent } from '../server/payments.js';
-import type { PaymentProvider } from '../server/providers/index.js';
+import { ProviderRejected, type PaymentProvider } from '../server/providers/index.js';
 
 /**
  * The refundable balance has to be claimed before the PSP call, not after.
@@ -18,11 +18,11 @@ const T0 = Date.parse('2026-07-01T00:00:00Z');
 const slowProvider: PaymentProvider = {
   name: 'slow',
   async confirm() {
-    return { settled: true };
+    return { state: 'paid' };
   },
   async refund() {
     await new Promise((r) => setTimeout(r, 10));
-    return { settled: true };
+    return { state: 'succeeded' };
   },
 };
 
@@ -79,7 +79,7 @@ describe('concurrent refunds', () => {
     const failing: PaymentProvider = {
       ...slowProvider,
       async refund() {
-        throw new Error('psp declined');
+        throw new ProviderRejected('psp declined');
       },
     };
 
@@ -136,7 +136,7 @@ describe('refund idempotency', () => {
     const failing: PaymentProvider = {
       ...slowProvider,
       async refund() {
-        throw new Error('psp declined');
+        throw new ProviderRejected('psp declined');
       },
     };
     await expect(refundIntent(db, failing, getIntentRow(db, id), 8_000, T0, 'refund-4')).rejects.toThrow();

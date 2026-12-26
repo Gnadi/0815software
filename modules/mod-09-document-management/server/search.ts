@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import type Database from 'better-sqlite3';
 import { EXTRACTOR_VERSION, extract, type Extracted } from './extract.js';
@@ -46,18 +47,19 @@ export function reindexDocument(db: Database.Database, documentId: number): void
 /**
  * Read every version that has no text yet (or was read by an older reader),
  * then rebuild the search index. `all` re-reads everything — the admin's
- * "Re-index". Missing files are counted, not fatal: the index still covers
- * the rest.
+ * "Re-index". Missing files are counted, and files that no longer are what was
+ * uploaded named — not fatal: the index still covers the rest.
  */
-export function refreshText(db: Database.Database, storageDir: string, opts: { all?: boolean } = {}): { read: number; missing: number } {
+export function refreshText(db: Database.Database, storageDir: string, opts: { all?: boolean } = {}): { read: number; missing: number; damaged: string[] } {
   const versions = db
     .prepare(
-      `SELECT v.id, v.storage_path, v.content_type, v.filename FROM document_versions v
+      `SELECT v.id, v.storage_path, v.content_type, v.filename, v.sha256, 'document ' || v.document_id || ' v' || v.version_no AS name FROM document_versions v
        LEFT JOIN version_text t ON t.version_id = v.id
        ${opts.all ? '' : 'WHERE t.version_id IS NULL OR t.extractor < ?'}
        ORDER BY v.id`,
     )
-    .all(...(opts.all ? [] : [EXTRACTOR_VERSION])) as { id: number; storage_path: string; content_type: string; filename: string }[];
+    .all(...(opts.all ? [] : [EXTRACTOR_VERSION])) as { id: number; storage_path: string; content_type: string; filename: string; sha256: string; name: string }[];
+  const damaged: string[] = [];
   let read = 0;
   let missing = 0;
   for (const v of versions) {
@@ -66,11 +68,16 @@ export function refreshText(db: Database.Database, storageDir: string, opts: { a
       missing++;
       continue;
     }
-    storeVersionText(db, v.id, readFileSync(path), v.content_type, v.filename);
+    const bytes = readFileSync(path);
+    if (createHash('sha256').update(bytes).digest('hex') !== v.sha256) {
+      damaged.push(v.name);
+      continue;
+    }
+    storeVersionText(db, v.id, bytes, v.content_type, v.filename);
     read++;
   }
   rebuildIndex(db);
-  return { read, missing };
+  return { read, missing, damaged };
 }
 
 export function rebuildIndex(db: Database.Database): void {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BoardTask } from '../../shared/types';
 import { ApiError, planning } from '../api';
 import { fmtEffort, MoveButtons, STATUS_LABEL } from './ProjectBoard';
@@ -22,10 +22,16 @@ export function MyTasksView({ onAuthLost }: { onAuthLost: () => void }) {
     [onAuthLost],
   );
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
-      setTasks((await planning.myTasks(showDone)).tasks);
+      const { tasks } = await planning.myTasks(showDone);
+      if (asked !== latest.current) return;
+      setTasks(tasks);
     } catch (err) {
+      if (asked !== latest.current) return;
       handle(err);
     }
   }, [showDone, handle]);
@@ -57,7 +63,7 @@ export function MyTasksView({ onAuthLost }: { onAuthLost: () => void }) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
         <label className="inline-check mono">

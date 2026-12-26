@@ -59,16 +59,16 @@ export function OrdersAdmin({
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search ref / company / customer / email"
           className="field__input toolbar__search"
-          placeholder="Search ref / customer / email…"
+          placeholder="Search ref / company / customer / email…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select
+        <select aria-label="Status"
           className="field__input toolbar__filter"
           value={status}
           onChange={(e) => setStatus(e.target.value)}
@@ -80,7 +80,7 @@ export function OrdersAdmin({
             </option>
           ))}
         </select>
-        <select
+        <select aria-label="Payment"
           className="field__input toolbar__filter"
           value={payment}
           onChange={(e) => setPayment(e.target.value)}
@@ -123,13 +123,13 @@ export function OrdersAdmin({
           <tbody>
             {orders.map((order) => (
               <tr key={order.id} onClick={() => onOpen(order.id)} style={{ cursor: 'pointer' }}>
-                <td className="mono">{order.ref}</td>
+                <td className="mono"><button type="button" className="linklike">{order.ref}</button></td>
                 <td className="table__id mono">{fmtDateTime(order.created_at)}</td>
-                <td>{order.customer_name}</td>
+                <td>{order.company ?? order.customer_name}</td>
                 <td className="table__num mono">{order.item_count}</td>
                 <td className="table__num mono">{fmtEur(order.gross_cents)}</td>
                 <td><StatusBadge status={order.status} /></td>
-                <td><PaymentBadge status={order.payment_status} /></td>
+                <td><PaymentBadge status={order.payment_status} refunded={order.refunded_cents} /></td>
               </tr>
             ))}
             {orders.length === 0 && (

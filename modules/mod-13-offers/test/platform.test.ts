@@ -18,13 +18,13 @@ async function cookie(app: Express): Promise<string> {
   const res = await request(app).post('/api/login').send({ username: 'admin', password: 'test-password' });
   return res.headers['set-cookie']![0]!.split(';')[0]!;
 }
-const offer = { customer_id: 1, title: 'Test offer', valid_until: '2026-12-31', lines: [{ description: 'Svc', quantity: 1, unit_price_cents: 10000, vat_rate: 20 }] };
+const offer = { customer_id: 1, title: 'Test offer', valid_until: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10), lines: [{ description: 'Svc', quantity: 1, unit_price_cents: 10000, vat_rate: 20 }] };
 beforeEach(() => { db = openDb(':memory:'); seed(db); });
 
 describe('platform integration on offer send', () => {
   it('audits the send and emails the customer the acceptance link', async () => {
     const audits: AuditInfo[] = []; const notes: NotifyInfo[] = [];
-    const app = appWith({ async audit(i) { audits.push(i); }, async notify(i) { notes.push(i); } });
+    const app = appWith({ ...noopPlatform, async audit(i) { audits.push(i); }, async notify(i) { notes.push(i); } });
     const c = await cookie(app);
     const created = await request(app).post('/api/offers').set('Cookie', c).send(offer);
     await request(app).post(`/api/offers/${created.body.id}/send`).set('Cookie', c).send({}).expect(200);
@@ -49,11 +49,11 @@ describe('SSO login-exchange', () => {
     await request(createApp({ db, auth, seller }))
       .get('/api/auth-mode')
       .expect(200)
-      .expect({ sso: false });
+      .expect({ sso: false, defaultCredentials: false });
     await request(createApp({ db, auth, seller, loginMode: { sso: true, org: 'acme' } }))
       .get('/api/auth-mode')
       .expect(200)
-      .expect({ sso: true, org: 'acme' });
+      .expect({ sso: true, org: 'acme', defaultCredentials: false });
   });
 
   it('reads the login mode off the same config the verifier switches on', () => {
@@ -68,12 +68,12 @@ describe('SSO login-exchange', () => {
   it('lets PS-01 decide the login, bypassing local credentials', async () => {
     // The injected verifier stands in for a configured PS-01: it approves
     // despite a wrong local password, so the module must still issue a session.
-    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage' }) });
+    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage', recoveryCodes: null, identityToken: 'ps01-session', permissions: [] }) });
     await request(app).post('/api/login').send({ username: 'admin', password: 'wrong-password' }).expect(200);
   });
 
   it('rejects when PS-01 rejects, even with correct local credentials', async () => {
-    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: false }) });
+    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: false, reason: 'rejected' }) });
     await request(app).post('/api/login').send({ username: 'admin', password: 'test-password' }).expect(401);
   });
 

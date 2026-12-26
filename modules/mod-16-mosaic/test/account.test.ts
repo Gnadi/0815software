@@ -7,8 +7,8 @@ import express from 'express';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { createPeerClient } from '../server/peers.js';
-import { buildLoginVerifier, loginModeOf } from '../server/sso.js';
-import type { AuthConfig } from '../server/auth.js';
+import { buildLoginVerifier, buildSessionCheck, loginModeOf } from '../server/sso.js';
+import { openSessions, type AuthConfig, type SessionVerdict } from '../server/auth.js';
 // The account page against the REAL services: PS-01 decides about passwords,
 // codes and permissions, PS-03 about devices and preferences; the shell only
 // carries the person's requests. Booted in-process, like MOD-02's sso-e2e.
@@ -22,7 +22,7 @@ import { seed as seedNotify } from '../../../platform/ps-03-notification-hub/ser
 import { generateVapidKeys } from '../../../platform/ps-03-notification-hub/server/webpush.js';
 import { serviceCaller } from '../../../platform/ps-03-notification-hub/server/callers.js';
 
-const auth: AuthConfig = { username: 'admin', password: 'local-only', secret: 'test-secret', ttlHours: 1, secureCookie: false };
+const auth: AuthConfig = { username: 'admin', password: 'local-only', secret: 'test-secret', ttlHours: 1, secureCookie: false, revalidateSeconds: 0 };
 const TOKEN = 'stack-token';
 const KEYS = { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' };
 
@@ -71,8 +71,8 @@ beforeAll(async () => {
       module: 'mod-13-offers',
       count: 3,
       items: [
-        { id: 'o-2', kind: 'expiring', title: 'An offer expires soon', detail: 'AN-0002', tone: 'warn', at: '2026-11-10', href: '/offers/2' },
-        { id: 'o-1', kind: 'approval', title: 'An offer waits for approval', detail: 'AN-0001', tone: 'neutral', at: '2026-11-01', href: '/offers/1' },
+        { id: 'o-2', kind: 'expiring', title: 'An offer expires soon', detail: 'AN-0002', tone: 'warn', at: '2026-11-10', href: '/#offer?id=2' },
+        { id: 'o-1', kind: 'approval', title: 'An offer waits for approval', detail: 'AN-0001', tone: 'neutral', at: '2026-11-01', href: '/#offer?id=1' },
       ],
     });
   });
@@ -105,6 +105,8 @@ beforeAll(async () => {
       timeoutMs: 2000,
     }),
     verifyLogin: buildLoginVerifier(sso),
+    // As in production, but asked on every request: what ends at PS-01 ends here at once.
+    checkSession: buildSessionCheck(sso),
     loginMode: loginModeOf(sso),
     identityUrl,
     notification: { url: notifyUrl, serviceToken: TOKEN },
@@ -139,7 +141,8 @@ describe('the account page, through the shell, decided by PS-01', () => {
       .send({ otp: totp(secret, Date.now() - 30_000) })
       .expect(200);
     expect(done.body.recovery_codes).toHaveLength(10);
-    // The page keeps working on the fresh PS-01 token.
+    // The page keeps working on the fresh PS-01 token, and so does the session.
+    expect((await request(shell).get('/api/me').set('Cookie', cookie)).status).toBe(200);
     expect((await request(shell).get('/api/account').set('Cookie', cookie)).body.mfa.totp_enabled).toBe(true);
 
     const again = await request(shell).post('/api/login').send({ username: 'member@acme.test', password: 'demo-member' });
@@ -199,15 +202,44 @@ describe('notifications for the person, through the shell, kept by PS-03', () =>
       .expect(200);
     expect((await request(shell).get('/api/notify/devices').set('Cookie', cookie)).body.devices).toHaveLength(2);
 
-    // Signing out everywhere else keeps this device's subscription only.
+    // Signing out everywhere else keeps this device's subscription only — and its session.
+    const elsewhere = await signIn('admin@acme.test', 'demo-admin');
     const out = await request(shell)
       .post('/api/account/sessions/revoke')
       .set('Cookie', cookie)
       .send({ keep_endpoint: 'https://web.push.apple.com/b2' })
       .expect(200);
     expect(out.body.devices_removed).toBe(1);
+    expect((await request(shell).get('/api/me').set('Cookie', cookie)).status).toBe(200);
+    expect((await request(shell).get('/api/me').set('Cookie', elsewhere)).status).toBe(401);
     const left = (await request(shell).get('/api/notify/devices').set('Cookie', cookie)).body.devices;
     expect(left.map((d: { device: string }) => d.device)).toEqual(['iPad']);
+  });
+
+  it('signing out on one device leaves the other able to open modules', async () => {
+    const phone = await signIn('admin@acme.test', 'demo-admin');
+    const desk = await signIn('admin@acme.test', 'demo-admin');
+    const before = (await request(shell).get('/api/inbox').set('Cookie', desk).expect(200)).body;
+    expect(before.items.length).toBeGreaterThan(0);
+    await request(shell).post('/api/logout').set('Cookie', phone).expect(200);
+    expect((await request(shell).get('/api/me').set('Cookie', phone)).status).toBe(401);
+    expect((await request(shell).get('/api/inbox').set('Cookie', desk).expect(200)).body).toEqual(before);
+    expect((await request(shell).get('/api/account').set('Cookie', desk)).body.signed_in_recently).toBe(true);
+  });
+
+  it('an answer about the exchanged token does not end the session that has the new one', async () => {
+    let answer: (v: SessionVerdict) => void = () => undefined;
+    const sessions = openSessions(openDb(':memory:'), auth, () => new Promise((resolve) => (answer = resolve)));
+    const token = sessions.create('a@acme.test', 'manage', { kind: 'token', token: 'old' });
+    const reading = sessions.read(token);
+    sessions.relink(token.split('.')[1]!, 'new');
+    answer({ status: 'ended' });
+    expect(await reading).toMatchObject({ actor: 'a@acme.test' });
+
+    // About the token it has, it does.
+    const again = sessions.read(token);
+    answer({ status: 'ended' });
+    expect(await again).toBeNull();
   });
 
   it('only an administrator reads or changes the stack defaults', async () => {

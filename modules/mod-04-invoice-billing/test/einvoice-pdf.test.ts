@@ -7,7 +7,10 @@ import { openDb } from '../server/db.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
 import { unicodeOf } from '../server/fonts.js';
-import { A4, textWidth, winAnsiCodes, wrapText } from '../server/pdf.js';
+import { A4, letterhead, Page, textWidth, winAnsiCodes, wrapText } from '../server/pdf.js';
+import { itIs } from './clock.js';
+
+itIs('2026-12-15');
 
 /**
  * The PDF says what the XML says — review findings M1 and M2 in
@@ -97,6 +100,23 @@ describe('M2 · the PDF names the seller as the XML does', () => {
       expect(texts).toContain('TAX NO 143/123/45678 · HRB 12345');
       // What the footer used to say: "Beispiel GmbH · VAT " and "IBAN … · BIC ".
       expect(texts.filter((t) => /(VAT|BIC) $/.test(t))).toEqual([]);
+    }
+  });
+});
+
+describe('the letterhead', () => {
+  it('names the seller alone, not who wrote the software, and a long name stays clear of the title', async () => {
+    const id = await issued(lines);
+    const pdf = await download(`/api/invoices/${id}/pdf`);
+    expect(shown(pdf)[0]).toBe('Beispiel GmbH');
+    expect(shown(pdf).join('\n')).not.toMatch(/0815|BUSINESS SOFTWARE/i);
+
+    for (const name of ['HUBER', 'WERKZEUGMASCHINENBAU HUBER & SÖHNE GESELLSCHAFT MBH & CO KG']) {
+      const page = new Page();
+      letterhead(page, name, 'CREDIT NOTE · CANCELLATION');
+      const [, size] = /\/F2 ([\d.]+) Tf/.exec(page.content())!;
+      expect(56 + textWidth('F2', Number(size), name)).toBeLessThan(A4.width - 56 - textWidth('F4', 13, 'CREDIT NOTE · CANCELLATION') - 15);
+      expect(Number(size) === 18).toBe(name === 'HUBER');
     }
   });
 });

@@ -7,7 +7,7 @@ import type { APIRoute } from 'astro';
 //   CONTACT_FROM_EMAIL — must be a verified Resend domain
 export const prerender = false;
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@.]+\.[^\s@]+$/;
 
 // Field length caps — generous for humans, a wall for abuse
 const MAX_NAME = 200;

@@ -224,13 +224,41 @@ describe('merging duplicates', () => {
     expect(res.body.details[0].field).toBe('into');
   });
 
-  it('refuses to archive or erase a party that was merged away', async () => {
+  it('refuses to archive or edit a party that was merged away', async () => {
     const a = await resolve({ name: 'Alpha GmbH', vat_id: 'ATU1' });
     const b = await resolve({ name: 'Alpha Two', vat_id: 'ATU2' });
     await merge(b.party.id, a.party.id);
     const archived = await request(app).post(`/api/parties/${b.party.id}/archive`).set(svc());
     expect(archived.status).toBe(409);
     expect(archived.body.error).toContain(String(a.party.id));
+    const edited = await request(app).patch(`/api/parties/${b.party.id}`).set(svc()).send({ email: 'x@y.example' });
+    expect(edited.status).toBe(409);
+    expect(edited.body.error).toContain(String(a.party.id));
+  });
+
+  it.each(['survivor', 'first duplicate', 'second duplicate'])('erases every record of a merged person, asked for by the %s', async (which) => {
+    const person = { contact_person: 'Ada Muster', address_lines: ['Weg 1', '1010 Wien'], iban: 'AT611904300234573201' };
+    const a = await resolve({ name: 'Ada Muster', email: 'ada@one.example' });
+    const b = await resolve({ name: 'Ada Muster', email: 'ada@two.example', source: 'mod-10-crm-lite', external_id: '5', ...person });
+    const c = await resolve({ name: 'A. Muster', email: 'ada@three.example', ...person });
+    const other = await resolve({ name: 'Bleibt GmbH', email: 'x@bleibt.example' });
+    await merge(c.party.id, b.party.id);
+    await merge(b.party.id, a.party.id);
+
+    const id = { survivor: a, 'first duplicate': b, 'second duplicate': c }[which]!.party.id;
+    const erased = await request(app).post(`/api/parties/${id}/erase`).set(svc());
+    expect(erased.status).toBe(200);
+    expect(erased.body.party.id).toBe(a.party.id);
+    const dump = JSON.stringify(db.prepare('SELECT * FROM parties WHERE id <> ?').all(other.party.id));
+    expect(dump).not.toMatch(/Ada|Muster|example|Weg 1|AT61/);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM parties WHERE erased_at IS NULL').get()).toEqual({ n: 1 });
+
+    // The module still has its copy and syncs it: the person stays gone.
+    const again = await resolve({ name: 'Ada Muster', email: 'ada@two.example', source: 'mod-10-crm-lite', external_id: '5', ...person });
+    expect(again).toMatchObject({ matched_on: 'ref', created: false, party: { id: a.party.id, name: `[erased party ${a.party.id}]`, email: null, contact_person: null, iban: null, address_lines: [] } });
+    expect((await request(app).patch(`/api/parties/${a.party.id}`).set(svc()).send({ email: 'ada@one.example' })).status).toBe(409);
+    expect((await merge(other.party.id, a.party.id)).status).toBe(409);
+    expect((await merge(a.party.id, other.party.id)).status).toBe(409);
   });
 });
 
@@ -255,7 +283,7 @@ describe('migration 002', () => {
       .run(id, 'mod-04-invoice-billing', '42', 'T');
     fresh.prepare('INSERT INTO idempotency (key, party_id, created_at) VALUES (?, ?, ?)').run('k1', id, 'T');
 
-    expect(runMigrations(fresh, MIGRATIONS)).toBe(1);
+    expect(runMigrations(fresh, MIGRATIONS)).toBe(MIGRATIONS.length - 1);
 
     const party = fresh.prepare('SELECT * FROM parties WHERE id = ?').get(id) as Record<string, unknown>;
     expect(party.name).toBe('Legacy GmbH');
@@ -304,5 +332,38 @@ describe('migration 002', () => {
   it('leaves a freshly opened database fully migrated and referentially sound', () => {
     expect(db.pragma('foreign_key_check')).toEqual([]);
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+  });
+});
+
+describe('a reference that was put on the wrong company', () => {
+  // What a shared email did before a VAT id could veto it.
+  async function wronglyLinked(): Promise<{ alpha: number }> {
+    const alpha = (await resolve({ name: 'Alpha GmbH', email: 'office@tax.example', vat_id: 'ATU11111111', source: 'mod-13', external_id: '1' })).party.id;
+    db.prepare("INSERT INTO party_refs (party_id, source, external_id, created_at) VALUES (?, 'mod-13', '2', '2026-01-01T00:00:00Z')").run(alpha);
+    return { alpha };
+  }
+  const beta = { name: 'Beta GmbH', email: 'office@tax.example', vat_id: 'ATU22222222', source: 'mod-13', external_id: '2' };
+
+  it('moves to the right one, once', async () => {
+    const { alpha } = await wronglyLinked();
+    const first = await resolve(beta);
+    expect(first).toMatchObject({ created: true, party: { name: 'Beta GmbH', vat_id: 'ATU22222222' } });
+    expect(first.party.id).not.toBe(alpha);
+    expect(await resolve(beta)).toMatchObject({ matched_on: 'ref', created: false, party: { id: first.party.id } });
+    expect((await resolve({ name: 'Alpha GmbH', source: 'mod-13', external_id: '1' })).party.id).toBe(alpha);
+  });
+
+  it('stays where only the name or only the VAT id differs', async () => {
+    const { alpha } = await wronglyLinked();
+    expect((await resolve({ ...beta, name: 'ALPHA  GmbH' })).party.id).toBe(alpha);
+    expect((await resolve({ ...beta, vat_id: 'ATU-11111111' })).party.id).toBe(alpha);
+    expect((await resolve({ ...beta, vat_id: null })).party.id).toBe(alpha);
+  });
+
+  it('stays where the two records were merged on purpose', async () => {
+    const alpha = (await resolve({ name: 'Alpha GmbH', vat_id: 'ATU11111111' })).party.id;
+    const id = (await resolve(beta)).party.id;
+    expect((await merge(id, alpha)).status).toBe(200);
+    expect(await resolve(beta)).toMatchObject({ matched_on: 'ref', party: { id: alpha } });
   });
 });

@@ -11,6 +11,8 @@ import {
   type Prefs,
 } from '../account-api';
 import { QrCode } from './QrCode';
+import { Sheet } from './Sheet';
+import { fmtDate } from '../when';
 
 /**
  * The person's account page — copy-in for both shells (server/account.ts is
@@ -124,7 +126,7 @@ function TwoFactor({ state, reload, say }: { state: AccountState; reload: () => 
     <>
       <p className="account__status mono">
         {on
-          ? `ON SINCE ${state.mfa?.enabled_at?.slice(0, 10)} · ${state.mfa?.recovery_codes_left} RECOVERY CODES LEFT`
+          ? `ON SINCE ${fmtDate(state.mfa?.enabled_at)} · ${state.mfa?.recovery_codes_left} RECOVERY CODES LEFT`
           : 'OFF — YOUR PASSWORD ALONE SIGNS YOU IN.'}
         {state.organization?.mfa_required ? ' · REQUIRED BY YOUR ORGANIZATION' : ''}
       </p>
@@ -352,7 +354,7 @@ function Notifications({ say }: { say: (t: string, bad?: boolean) => void }) {
         <ul className="account__devices mono">
           {devices.map((d) => (
             <li key={d.id}>
-              {d.device ?? 'A device'} · SINCE {d.created_at.slice(0, 10)}
+              {d.device ?? 'A device'} · SINCE {fmtDate(d.created_at)}
               <button className="btn mono" onClick={() => void accountApi.removeDevice({ id: d.id }).then(load).catch((e) => say(message(e), true))}>
                 REMOVE
               </button>
@@ -523,7 +525,7 @@ export function Account({ onClose, onSignInAgain }: { onClose: () => void; onSig
   useEffect(reload, [reload]);
 
   return (
-    <div className="sheet" role="dialog" aria-label="Your account">
+    <Sheet className="sheet" label="Your account" onClose={onClose}>
       <div className="sheet__head">
         <h2 className="sheet__title mono">YOUR ACCOUNT{state?.user ? ` · ${state.user.email}` : ''}</h2>
         <button className="btn mono" onClick={onClose} aria-label="Close">
@@ -575,6 +577,6 @@ export function Account({ onClose, onSignInAgain }: { onClose: () => void; onSig
         </Section>
       )}
       {toast && <div className={`toast mono${toast.bad ? ' toast--bad' : ''}`}>{toast.text}</div>}
-    </div>
+    </Sheet>
   );
 }

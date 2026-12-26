@@ -39,6 +39,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     }),
+  /** Whether the example accounts exist here — readable before signing in. */
+  authMode: () => request<{ demoAccounts: boolean }>('/api/auth-mode'),
   logout: () => request<{ ok: true }>('/api/logout', { method: 'POST' }),
   me: () => request<{ customer: CustomerProfile }>('/api/me'),
   changePassword: (currentPassword: string, newPassword: string) =>

@@ -72,6 +72,13 @@ describe('public download hardening', () => {
     }
   });
 
+  it('hands out a name with a dash, a euro sign or an umlaut', async () => {
+    const res = await request(app).get(await store("Angebot – Müller's 5€.pdf", 'x', 'application/pdf')).expect(200);
+    const header = res.headers['content-disposition'] as string;
+    expect(header).toContain(`filename="Angebot _ M_ller's 5_.pdf"`);
+    expect(decodeURIComponent(/filename\*=UTF-8''(\S+)$/.exec(header)![1]!)).toBe("Angebot – Müller's 5€.pdf");
+  });
+
   it('keeps a hostile key out of the Content-Disposition header', () => {
     // A quote would otherwise end the quoted string and let the key inject
     // further header parameters.

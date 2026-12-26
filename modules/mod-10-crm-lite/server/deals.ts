@@ -161,7 +161,7 @@ export function dealDetail(db: Database.Database, id: number): DealDetail {
  * transaction, so from the very first moment the invariant holds:
  * deals.stage === the latest stage event's to_stage.
  */
-export function createDeal(db: Database.Database, input: DealInput): number {
+export function createDeal(db: Database.Database, input: DealInput, actor: string): number {
   getCompany(db, input.companyId);
   if (input.primaryContactId !== null) {
     const contact = db.prepare('SELECT id FROM contacts WHERE id = ?').get(input.primaryContactId);
@@ -180,7 +180,7 @@ export function createDeal(db: Database.Database, input: DealInput): number {
       )
       .run(input.title, input.companyId, input.primaryContactId, input.valueCents, stage, input.note, createdAt);
     const dealId = Number(info.lastInsertRowid);
-    appendStageEvent(db, dealId, null, stage, 'open', null, createdAt);
+    appendStageEvent(db, dealId, null, stage, 'open', null, actor, createdAt);
     return dealId;
   })();
 }
@@ -192,12 +192,13 @@ function appendStageEvent(
   toStage: string,
   kind: StageEventKind,
   note: string | null,
+  actor: string,
   at: string,
 ): void {
   db.prepare(
-    `INSERT INTO deal_stage_events (deal_id, from_stage, to_stage, kind, note, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-  ).run(dealId, fromStage, toStage, kind, note, at);
+    `INSERT INTO deal_stage_events (deal_id, from_stage, to_stage, kind, note, actor, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).run(dealId, fromStage, toStage, kind, note, actor, at);
 }
 
 /** Edit a deal's descriptive fields (never its stage — that goes through moveStage). */
@@ -226,7 +227,7 @@ export function updateDeal(
  *   - Moving a won/lost (terminal) deal → 409. A terminal deal can only
  *     leave its stage through `reopenDeal`.
  */
-export function moveStage(db: Database.Database, id: number, toStage: string, note: string | null, at?: string): void {
+export function moveStage(db: Database.Database, id: number, toStage: string, note: string | null, actor: string, at?: string): void {
   const deal = getDealRow(db, id);
   if (!isStageKey(toStage)) {
     throw new DomainError(422, 'Validation failed', [{ field: 'stage', message: `Unknown stage "${toStage}"` }]);
@@ -242,7 +243,7 @@ export function moveStage(db: Database.Database, id: number, toStage: string, no
   }
   const when = at ?? nowIso();
   db.transaction(() => {
-    appendStageEvent(db, id, deal.stage, toStage, 'move', note, when);
+    appendStageEvent(db, id, deal.stage, toStage, 'move', note, actor, when);
     db.prepare('UPDATE deals SET stage = ? WHERE id = ?').run(toStage, id);
   })();
 }
@@ -252,7 +253,7 @@ export function moveStage(db: Database.Database, id: number, toStage: string, no
  * appends a `reopen` stage event (recorded forever) and moves the deal
  * to a non-terminal stage. Reopening a deal that is not terminal → 409.
  */
-export function reopenDeal(db: Database.Database, id: number, toStage: string, note: string | null, at?: string): void {
+export function reopenDeal(db: Database.Database, id: number, toStage: string, note: string | null, actor: string, at?: string): void {
   const deal = getDealRow(db, id);
   if (!isTerminal(deal.stage)) {
     throw new DomainError(409, 'Only won or lost deals can be reopened');
@@ -267,7 +268,7 @@ export function reopenDeal(db: Database.Database, id: number, toStage: string, n
   }
   const when = at ?? nowIso();
   db.transaction(() => {
-    appendStageEvent(db, id, deal.stage, toStage, 'reopen', note, when);
+    appendStageEvent(db, id, deal.stage, toStage, 'reopen', note, actor, when);
     db.prepare('UPDATE deals SET stage = ? WHERE id = ?').run(toStage, id);
   })();
 }

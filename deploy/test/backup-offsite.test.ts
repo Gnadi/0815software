@@ -20,6 +20,7 @@ import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -27,18 +28,22 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  truncateSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   archiveName,
   checkConfig,
   parseArchiveName,
   restore,
   runBackup,
+  shortOfSpace,
   stackNameOf,
   verifyBackups,
 } from '../backup.mjs';
@@ -48,11 +53,25 @@ import { _test as retentionKeys, selectRetained } from '../lib/backup-retention.
 import { openTarget } from '../lib/backup-targets.mjs';
 import { signV4 } from '../lib/s3.mjs';
 
+// Every case starts processes — tar, openssl, node — and outlasts the default 5 s on a loaded machine.
+vi.setConfig({ testTimeout: 60_000 });
+
 const fixtures = fileURLToPath(new URL('./fixtures', import.meta.url));
 const PASSPHRASE = 'correct-horse-battery-staple-42';
 const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'latin1');
 
-const fakeDb = (label: string) => Buffer.concat([SQLITE_HEADER, Buffer.from(`${label}:${randomBytes(8).toString('hex')}`)]);
+/** A real database: `verify` opens it. Enough rows for a page beyond the schema's. */
+function fakeDb(label: string): Buffer {
+  const file = join(tmp, `${label}-${randomBytes(4).toString('hex')}.db`);
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
+  const insert = db.prepare('INSERT INTO t (v) VALUES (?)');
+  for (let i = 0; i < 200; i++) insert.run(`${label}:${randomBytes(32).toString('hex')}`);
+  db.close();
+  const bytes = readFileSync(file);
+  rmSync(file);
+  return bytes;
+}
 
 let tmp: string;
 const savedPath = process.env.PATH;
@@ -104,7 +123,10 @@ function makeStack(name: string, backupEnv: Record<string, string>) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'docker-compose.yml'), 'services: {}\n');
   writeFileSync(join(dir, '.env'), 'PS01_SESSION_SECRET=s3cr3t-from-the-old-host\n');
-  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ customer: 'blaustern' }));
+  writeFileSync(
+    join(dir, 'manifest.json'),
+    JSON.stringify({ customer: 'blaustern', services: [{ composeName: 'ps11' }], modules: [{ subdomain: 'mod09' }] }),
+  );
   writeBackupEnv(dir, backupEnv);
   return dir;
 }
@@ -219,6 +241,13 @@ function s3Env(fake: Fake) {
 }
 
 // ── the nightly run ─────────────────────────────────────────────────────────
+
+/** Changes how one container of the fake Docker behaves. */
+const setService = (root: string, svc: string, change: Record<string, unknown>) => {
+  const file = join(root, 'services.json');
+  const services = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...services, [svc]: { ...services[svc], ...change } }));
+};
 
 describe('backup run → folder target and S3 target', () => {
   let fake: Fake;
@@ -338,6 +367,33 @@ describe('backup run → folder target and S3 target', () => {
     expect(JSON.stringify(fake.alerts[0])).toContain('mod09');
   });
 
+  it('a service whose snapshot would fill the disk is not snapshotted, and the run says so', async () => {
+    const { root } = makeContainers();
+    // The folders come from the module's own list, read as it is shipped.
+    copyFileSync(
+      fileURLToPath(new URL('../../modules/mod-09-document-management/scripts/backup-files.mjs', import.meta.url)),
+      join(root, 'mod09', 'app', 'scripts', 'backup-files.mjs'),
+    );
+    // Eight TiB that take no room here: a sparse file.
+    const scan = join(root, 'mod09', 'data', 'storage', 'a', 'scan.tif');
+    writeFileSync(scan, '');
+    truncateSync(scan, 2 ** 43);
+    const stack = makeStack('stack', { BACKUP_TARGETS: makeFolderTarget() });
+    const status = await runBackup(stack);
+    expect(status.ok).toBe(false);
+    expect(status.services).toEqual({ backedUp: ['ps11'], failed: ['mod09'] });
+    expect(status.errors.join('\n')).toMatch(/snapshot of mod09 failed: no room for its snapshot in \/?.*backups: it needs about 83886\d\d MiB, \d+ MiB are free/);
+    expect(existsSync(join(root, 'mod09', 'data', 'backups')) ? readdirSync(join(root, 'mod09', 'data', 'backups')) : []).toEqual([]);
+  });
+
+  it('room is what is written and a reserve for the live databases', () => {
+    const mib = 1024 * 1024;
+    expect(shortOfSpace(100 * mib, 164 * mib)).toBeNull();
+    expect(shortOfSpace(100 * mib, 163 * mib)).toBe('needs about 164 MiB, 163 MiB are free');
+    // Nobody could say: the snapshot is tried, as before.
+    expect(shortOfSpace(100 * mib, null)).toBeNull();
+  });
+
   it('a failed run also reaches the administrators through PS-03 when the stack runs it', async () => {
     const { root } = makeContainers({ failMod09: true });
     // PS-03 ships scripts/ops-event.mjs (and no backup script in this fixture);
@@ -377,6 +433,93 @@ describe('backup run → folder target and S3 target', () => {
     expect(status.services.backedUp.length).toBe(2);
     // …unless that is what was asked for.
     expect((await runBackup(stack, { localOnly: true })).ok).toBe(true);
+  });
+
+  it.each([
+    ['stopped or restarting', { running: false }, /snapshot of mod09 failed: is not running/],
+    ['not answering', { node: false }, /snapshot of mod09 failed: did not answer/],
+    ['without a backup script', { script: false }, /snapshot of mod09 failed: has no scripts\/backup\.mjs/],
+  ])('a module that is %s is a failure, never a container without data', async (_what, change, error) => {
+    const { root } = makeContainers();
+    setService(root, 'mod09', change);
+    if ('script' in change) rmSync(join(root, 'mod09', 'app', 'scripts', 'backup.mjs'));
+    const stack = makeStack('stack', { BACKUP_TARGETS: makeFolderTarget(), BACKUP_ALERT_URL: `${fake.url}/alert`, BACKUP_HEARTBEAT_URL: `${fake.url}/heartbeat` });
+    const status = await runBackup(stack);
+    expect(status.ok).toBe(false);
+    expect(status.services).toEqual({ backedUp: ['ps11'], failed: ['mod09'] });
+    expect(status.errors.join('\n')).toMatch(error);
+    expect(fake.heartbeats).toBe(0);
+    expect(fake.alerts).toHaveLength(1);
+    // …and the restore drill does not call that archive good either.
+    await expect(verifyBackups(stack)).rejects.toThrow(/lacks mod09/);
+  });
+
+  it('a compose file written by hand has no manifest: its ps* services must all be there', async () => {
+    const { root } = makeContainers();
+    const stack = makeStack('stack', { BACKUP_TARGETS: makeFolderTarget() });
+    rmSync(join(stack, 'manifest.json'));
+    expect((await runBackup(stack)).ok).toBe(true);
+    setService(root, 'ps11', { running: false });
+    expect((await runBackup(stack)).errors.join()).toMatch(/snapshot of ps11 failed: is not running/);
+  });
+
+  it('a mistake in backup.env is alerted and recorded, not left as last night’s success', async () => {
+    makeContainers();
+    const stack = makeStack('stack', { BACKUP_TARGETS: makeFolderTarget(), BACKUP_ALERT_URL: `${fake.url}/alert` });
+    expect((await runBackup(stack)).ok).toBe(true);
+    writeFileSync(join(stack, 'backup.env'), `${readFileSync(join(stack, 'backup.env'), 'utf8')}BACKUP_TARGET=/typo\n`);
+    const status = await runBackup(stack);
+    expect(status.ok).toBe(false);
+    expect(JSON.stringify(fake.alerts)).toContain('unknown setting BACKUP_TARGET');
+    expect(JSON.parse(readFileSync(join(stack, 'backup-status.json'), 'utf8')).ok).toBe(false);
+  });
+
+  it('a status file that cannot be written does not swallow the alert', async () => {
+    makeContainers({ failMod09: true });
+    const stack = makeStack('stack', { BACKUP_TARGETS: makeFolderTarget(), BACKUP_ALERT_URL: `${fake.url}/alert` });
+    mkdirSync(join(stack, 'backup-status.json')); // stands in for a full disk
+    expect((await runBackup(stack)).ok).toBe(false);
+    expect(fake.alerts).toHaveLength(1);
+  });
+
+  it('a failed snapshot still prunes, so a full volume frees itself', async () => {
+    const { root } = makeContainers({ failMod09: true });
+    const backups = join(root, 'mod09', 'data', 'backups');
+    for (let d = 1; d <= 5; d++) mkdirSync(join(backups, `run-2026110${d}T020000Z`), { recursive: true });
+    mkdirSync(join(backups, 'run-20261107T020000Z')); // what the failing script got to write
+    const stack = makeStack('stack', { BACKUP_TARGETS: makeFolderTarget(), BACKUP_KEEP_LOCAL: '2' });
+    await runBackup(stack, { now: new Date(Date.UTC(2026, 10, 7, 2)) });
+    expect(readdirSync(backups).sort()).toEqual(['run-20261104T020000Z', 'run-20261105T020000Z']);
+  });
+
+  it('works in a folder of its own inside BACKUP_WORK_DIR and leaves everything else there', async () => {
+    makeContainers();
+    const disk = join(tmp, 'big-disk');
+    mkdirSync(join(disk, 'photos'), { recursive: true });
+    writeFileSync(join(disk, 'photos', 'party.jpg'), 'not ours');
+    const leftover = join(disk, '0815-backup-blaustern-killed');
+    mkdirSync(leftover);
+    utimesSync(leftover, new Date(0), new Date(0));
+    const stack = makeStack('stack', { BACKUP_TARGETS: makeFolderTarget(), BACKUP_WORK_DIR: disk });
+    expect((await runBackup(stack)).ok).toBe(true);
+    await verifyBackups(stack);
+    await restore(stack, {});
+    expect(readdirSync(disk)).toEqual(['photos']); // a killed run’s plain snapshots are cleared, too
+    expect(readFileSync(join(disk, 'photos', 'party.jpg'), 'utf8')).toBe('not ours');
+  });
+
+  it('one run at a time per stack; the lock of a killed run expires', async () => {
+    makeContainers();
+    const stack = makeStack('stack', { BACKUP_TARGETS: makeFolderTarget() });
+    const first = runBackup(stack);
+    await expect(runBackup(stack)).rejects.toThrow(/another backup or restore/);
+    await expect(restore(stack, { apply: true, yes: true })).rejects.toThrow(/another backup or restore/);
+    expect((await first).ok).toBe(true);
+    writeFileSync(join(stack, '.backup.lock'), 'killed');
+    await expect(runBackup(stack)).rejects.toThrow(/another backup/);
+    utimesSync(join(stack, '.backup.lock'), new Date(0), new Date(0));
+    expect((await runBackup(stack)).ok).toBe(true);
+    expect(existsSync(join(stack, '.backup.lock'))).toBe(false);
   });
 
   it('fails when nothing at all could be backed up', async () => {
@@ -430,7 +573,117 @@ describe('restore onto a new host', () => {
 
     const calls = readFileSync(join(root, 'calls.log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
     const order = calls.map((c: string[]) => c[1]).filter((c: string) => ['stop', 'create', 'run', 'up'].includes(c));
-    expect(order).toEqual(['stop', 'create', 'run', 'run', 'up']); // stopped before written, started after
+    // Stopped before written, started after; what was there is dropped only once both made it.
+    expect(order).toEqual(['stop', 'create', 'run', 'run', 'run', 'run', 'up']);
+    expect(calls.filter((c: string[]) => c[1] === 'run').map((c: string[]) => c.at(-1))).toEqual(['apply', 'apply', 'keep', 'keep']);
+    expect(readdirSync(join(root, 'ps11', 'data')).filter((n) => n.includes('before-restore'))).toEqual([]);
+  });
+
+  /** A stack with an archive, whose data has moved on since. */
+  async function movedOn() {
+    const { root } = makeContainers();
+    const stack = makeStack('stack', { BACKUP_TARGETS: makeFolderTarget() });
+    expect((await runBackup(stack)).ok).toBe(true);
+    const now = { ps11: fakeDb('ps11-today'), mod09: fakeDb('mod09-today') };
+    writeFileSync(join(root, 'ps11', 'data', 'data.db'), now.ps11);
+    writeFileSync(join(root, 'ps11', 'data', 'data.db-wal'), 'wal of today');
+    writeFileSync(join(root, 'mod09', 'data', 'data.db'), now.mod09);
+    writeFileSync(join(root, 'mod09', 'data', 'storage', 'a', 'contract.pdf'), 'PDF-2');
+    const calls = () =>
+      readFileSync(join(root, 'calls.log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)[1] as string).filter((c) => ['stop', 'create', 'start', 'run', 'up'].includes(c));
+    return { root, stack, now, calls };
+  }
+
+  it('puts every service back to today when one of them cannot be restored', async () => {
+    // Half a stack from yesterday and half from today: numbers given out twice,
+    // payments without their invoice — and nobody would be told which is which.
+    const { root, stack, now, calls } = await movedOn();
+    setService(root, 'mod09', { failRestore: true });
+    await expect(restore(stack, { apply: true, yes: true })).rejects.toThrow(/mod09 could not be restored[\s\S]*data from before[\s\S]*runs again/);
+    expect(readFileSync(join(root, 'ps11', 'data', 'data.db')).equals(now.ps11)).toBe(true);
+    expect(readFileSync(join(root, 'ps11', 'data', 'data.db-wal'), 'utf8')).toBe('wal of today');
+    expect(readFileSync(join(root, 'mod09', 'data', 'data.db')).equals(now.mod09)).toBe(true);
+    expect(readFileSync(join(root, 'mod09', 'data', 'storage', 'a', 'contract.pdf'), 'utf8')).toBe('PDF-2');
+    expect(readdirSync(join(root, 'mod09', 'data')).filter((n) => /restor/.test(n))).toEqual([]);
+    expect(calls().at(-1)).toBe('up');
+  });
+
+  it('leaves a new host stopped when a service fails, and says who holds what', async () => {
+    const { root, stack, calls } = await movedOn();
+    rmSync(join(root, 'ps11', 'data'), { recursive: true });
+    mkdirSync(join(root, 'ps11', 'data'));
+    setService(root, 'mod09', { failRestore: true });
+    await expect(restore(stack, { apply: true, yes: true })).rejects.toThrow(/stays stopped[\s\S]*ps11: was empty before the restore[\s\S]*Do not start it/);
+    expect(readdirSync(join(root, 'ps11', 'data'))).toEqual([]);
+    expect(calls()).not.toContain('up');
+  });
+
+  it('keeps the data from before the first attempt when a restore was killed in between', async () => {
+    const { root, stack } = await movedOn();
+    const original = fakeDb('the-real-one');
+    writeFileSync(join(root, 'ps11', 'data', 'data.db.before-restore'), original);
+    setService(root, 'mod09', { failRestore: true });
+    await expect(restore(stack, { apply: true, yes: true })).rejects.toThrow(/data from before/);
+    expect(readFileSync(join(root, 'ps11', 'data', 'data.db')).equals(original)).toBe(true);
+  });
+
+  it('touches nothing when an image is missing, and lets the stack run on', async () => {
+    const { root, stack, now, calls } = await movedOn();
+    process.env.FAKE_DOCKER_FAIL = 'create';
+    try {
+      await expect(restore(stack, { apply: true, yes: true })).rejects.toThrow(/nothing was restored/);
+    } finally {
+      delete process.env.FAKE_DOCKER_FAIL;
+    }
+    expect(calls()).toEqual(['stop', 'create', 'start']);
+    expect(readFileSync(join(root, 'ps11', 'data', 'data.db')).equals(now.ps11)).toBe(true);
+  });
+
+  it('does not stop the stack for an archive that holds a service it does not have', async () => {
+    const { root, stack, calls } = await movedOn();
+    const services = JSON.parse(readFileSync(join(root, 'services.json'), 'utf8'));
+    delete services.mod09;
+    writeFileSync(join(root, 'services.json'), JSON.stringify(services));
+    await expect(restore(stack, { apply: true, yes: true })).rejects.toThrow(/mod09 is in the archive, but not in this stack/);
+    expect(calls()).toEqual([]);
+  });
+
+  it('says what the archive does not know, before and after', async () => {
+    const { stack } = await movedOn();
+    const said: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((line) => void said.push(String(line)));
+    try {
+      await restore(stack, {});
+      const before = said.splice(0).join('\n');
+      await restore(stack, { apply: true, yes: true });
+      for (const text of [before, said.join('\n')]) {
+        expect(text).toMatch(/number ranges/);
+        expect(text).toMatch(/payment runs with the bank statement/);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('snapshots as whoever owns the database, and leaves the time of the last good backup for the monitoring', async () => {
+    const { root } = makeContainers();
+    const stack = makeStack('stack', { BACKUP_TARGETS: makeFolderTarget() });
+    mkdirSync(join(stack, 'monitoring', 'textfile'), { recursive: true });
+    const from = Math.floor(Date.now() / 1000);
+    expect((await runBackup(stack)).ok).toBe(true);
+    const owner = statSync(join(root, 'ps11', 'data', 'data.db'));
+    const calls = readFileSync(join(root, 'calls.log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]);
+    const snapshots = calls.filter((c) => c.at(-1) === 'scripts/backup.mjs');
+    expect(snapshots).toHaveLength(2);
+    for (const c of snapshots) expect(c[c.indexOf('-u') + 1]).toBe(`${owner.uid}:${owner.gid}`);
+    const metric = join(stack, 'monitoring', 'textfile', 'backup.prom');
+    const at = Number(/^stack_backup_last_success_timestamp_seconds (\d+)$/m.exec(readFileSync(metric, 'utf8'))![1]);
+    expect(at).toBeGreaterThanOrEqual(from);
+    // A failed night must not look like a fresh backup.
+    const old = readFileSync(metric, 'utf8');
+    setService(root, 'mod09', { fail: true });
+    expect((await runBackup(stack)).ok).toBe(false);
+    expect(readFileSync(metric, 'utf8')).toBe(old);
   });
 
   it('brings Caddy\u2019s own certificate authority back, so devices that trust its root keep trusting the stack', async () => {
@@ -453,6 +706,20 @@ describe('restore onto a new host', () => {
     await restore(newStack, {});
     expect(readFileSync(join(newStack, 'certs', 'caddy-ca', 'root.key'), 'utf8')).toBe('ROOT KEY');
     expect(statSync(join(newStack, 'certs', 'caddy-ca', 'root.key')).mode & 0o077).toBe(0);
+  });
+
+  it('names who has to be erased again: everybody erased since the archive was made', async () => {
+    makeContainers();
+    const nas = makeFolderTarget();
+    const stack = makeStack('stack', { BACKUP_TARGETS: nas });
+    writeFileSync(join(stack, 'erasures.txt'), '# day, who, where\n2020-01-01 long.gone@example.com, shop\n');
+    await runBackup(stack);
+    const today = new Date().toISOString().slice(0, 10);
+    writeFileSync(join(stack, 'erasures.txt'), `2020-01-01 long.gone@example.com, shop\n${today} ada@example.com, shop and PS-11\n\nno day, still a person\n`);
+    const { eraseAgain, dest } = await restore(stack, { apply: true, yes: true });
+    expect(eraseAgain).toEqual([`${today} ada@example.com, shop and PS-11`, 'no day, still a person']);
+    // It travels in the archive, for the host that is lost whole.
+    expect(readFileSync(join(dest, 'stack', 'erasures.txt'), 'utf8')).toContain('long.gone@example.com');
   });
 
   it('keeps an existing .env and says where the archived one is', async () => {
@@ -482,6 +749,16 @@ describe('verify (the restore drill) and check', () => {
     bytes[bytes.length - 40] ^= 0x01;
     writeFileSync(path, bytes);
     await expect(verifyBackups(stack)).rejects.toThrow(/does not decrypt/);
+  });
+
+  it('verify reads the databases themselves: a damaged page inside a perfect archive fails it', async () => {
+    const { root, dbs } = makeContainers();
+    const stack = makeStack('stack', { BACKUP_TARGETS: makeFolderTarget() });
+    const damaged = Buffer.from(dbs.mod09);
+    damaged.fill(0xff, damaged.length - 4096, damaged.length - 2048); // the header stays intact
+    writeFileSync(join(root, 'mod09', 'data', 'data.db'), damaged);
+    expect((await runBackup(stack)).ok).toBe(true);
+    await expect(verifyBackups(stack)).rejects.toThrow(/mod09\/backup-.*\.db is (damaged|not a readable)/);
   });
 
   it('verify fails when the passphrase in backup.env is not the one the archive was made with', async () => {

@@ -4,7 +4,9 @@ name: Mobile
 # built, started on a scratch database with its demo data, signed into, and
 # every view of its navigation measured at 360 × 740, 390 × 844 and 1280 × 800
 # by deploy/mobile-check.mjs — no sideways scrolling, 44 px touch targets,
-# 16 px form fields. A failing view leaves its screenshot as an artifact.
+# 16 px form fields — and every editor and dialog those views open. A failing
+# view leaves its screenshot as an artifact. Then deploy/ui-flows.mjs clicks
+# through the module's money paths and asks the server what arrived.
 #
 # test.yml stays offline. This job downloads a browser: Playwright's Chromium,
 # at the version pinned below.
@@ -14,11 +16,15 @@ on:
     paths:
       - 'modules/**'
       - 'deploy/mobile-check.mjs'
+      - 'deploy/ui-flows.mjs'
+      - 'deploy/lib/ui.mjs'
       - '.github/workflows/mobile.yml'
   pull_request:
     paths:
       - 'modules/**'
       - 'deploy/mobile-check.mjs'
+      - 'deploy/ui-flows.mjs'
+      - 'deploy/lib/ui.mjs'
       - '.github/workflows/mobile.yml'
 
 permissions:
@@ -55,8 +61,8 @@ jobs:
           - mod-18-ai-agents
     name: phone / ${{ matrix.module }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Build platform/clients (before the module install)
@@ -74,9 +80,11 @@ jobs:
           echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
       - name: Measure every view on a phone and a desktop
         run: node deploy/mobile-check.mjs ${{ matrix.module }} --shots mobile-shots
+      - name: Click through the module's money paths
+        run: node deploy/ui-flows.mjs ${{ matrix.module }} --skip-build
       - name: Keep the screenshots of what failed
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mobile-shots-${{ matrix.module }}
           path: mobile-shots

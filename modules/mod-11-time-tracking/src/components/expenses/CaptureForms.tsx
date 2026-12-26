@@ -5,10 +5,13 @@ import type { ExpenseTrip } from '../../../shared/expense-types';
 import type { RatesInForce } from '../../api';
 import { ApiError } from '../../api';
 import { fmtEur, todayIso } from '../../format';
+import { parseDecimal } from '../../numbers';
 import { qrFromPhoto, shrinkPhoto } from '../../pwa/image';
 import { capture } from '../../pwa/sync';
+import { DecimalInput } from '../DecimalInput';
 import { QrScanner } from '../QrScanner';
 import { CATEGORY_LABEL, VEHICLE_LABEL, fmtMinutes, parseEuro } from './common';
+import { fmtDateTime } from '../../when';
 
 /**
  * Capturing on the phone: a receipt (its QR code read here, or typed), a
@@ -180,7 +183,7 @@ export function ReceiptForm({ owner, openTrips, onSaved, onAuthLost }: FormProps
         <div className="capture__code">
           <div className="mono field__label">FROM THE TILL CODE · {code.receipt.cashbox_id} · NO. {code.receipt.receipt_id}</div>
           <div className="capture__total">{fmtEur(code.receipt.total_cents)}</div>
-          <div className="mono">{code.receipt.issued_at.replace('T', ' ')}</div>
+          <div className="mono">{fmtDateTime(code.receipt.issued_at)}</div>
           <div className="mono">
             {rksvVatLines(code.receipt, special ?? 1900)
               .map((l) => `${l.rate_bp / 100} %: ${fmtEur(l.gross_cents)}`)
@@ -262,7 +265,7 @@ export function ReceiptForm({ owner, openTrips, onSaved, onAuthLost }: FormProps
           COMPANY CARD
         </button>
       </div>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <button className="btn btn--primary capture__save" disabled={busy}>
         {busy ? 'SAVING…' : 'SAVE RECEIPT'}
       </button>
@@ -415,7 +418,7 @@ export function TripForm({ owner, reference, onSaved, onAuthLost }: FormProps) {
           <div className="capture__sum mono">ABOUT {fmtEur(total)} — THE SERVER PRICES IT WITH THE RATES IN FORCE ON THE DAY</div>
         </div>
       )}
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <button className="btn btn--primary capture__save" disabled={busy}>
         {busy ? 'SAVING…' : 'SAVE TRIP'}
       </button>
@@ -435,7 +438,7 @@ export function DriveForm({ owner, reference, openTrips, onSaved, onAuthLost }: 
   const [passengers, setPassengers] = useState(0);
   const [tripId, setTripId] = useState('');
   const { busy, error, setError, run } = useSubmit(onSaved, onAuthLost);
-  const tenths = Math.round(Number(km.replace(',', '.')) * 10);
+  const tenths = Math.round((parseDecimal(km) ?? NaN) * 10);
   const kind = vehicle === 'car' ? 'mileage_car' : vehicle === 'motorbike' ? 'mileage_motorbike' : 'mileage_bicycle';
   const preview = Number.isFinite(tenths) && tenths > 0 ? mileageCents(tenths, vehicle, passengers, { vehicle_cents: rate(reference.rates, kind) ?? 0, passenger_cents: rate(reference.rates, 'mileage_passenger') ?? 0 }) : null;
 
@@ -479,7 +482,7 @@ export function DriveForm({ owner, reference, openTrips, onSaved, onAuthLost }: 
         </label>
         <label className="field">
           <span className="field__label mono">KILOMETRES</span>
-          <input className="field__input" inputMode="decimal" placeholder="185,4" value={km} onChange={(e) => setKm(e.target.value)} required />
+          <DecimalInput required placeholder="185,4" value={km} onText={setKm} />
         </label>
         <label className="field">
           <span className="field__label mono">WITH</span>
@@ -510,7 +513,7 @@ export function DriveForm({ owner, reference, openTrips, onSaved, onAuthLost }: 
         </label>
       </div>
       {preview !== null && <div className="capture__sum mono">ABOUT {fmtEur(preview)}</div>}
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <button className="btn btn--primary capture__save" disabled={busy}>
         {busy ? 'SAVING…' : 'SAVE DRIVE'}
       </button>

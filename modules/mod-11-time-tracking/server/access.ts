@@ -29,6 +29,8 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
   { method: 'GET', path: '/api/sessions', access: 'manage' },
   { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
+  // Who changed what (server/change-log.ts) shows colleagues' work.
+  { method: 'GET', path: '/api/change-log', access: 'manage' },
   // Approval locks a week for payroll and billing.
   { method: 'POST', path: '/api/timesheets/approve', access: 'manage' },
   // The other half of approving.
@@ -39,6 +41,7 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/employees', access: 'manage' },
   { method: 'PUT', path: '/api/employees/:id', access: 'manage' },
   { method: 'DELETE', path: '/api/employees/:id', access: 'manage' },
+  { method: 'POST', path: '/api/employees/:id/erase', access: 'manage' },
   { method: 'POST', path: '/api/projects', access: 'manage' },
   { method: 'POST', path: '/api/projects/import-offer', access: 'manage' },
   { method: 'PUT', path: '/api/projects/:id', access: 'manage' },
@@ -52,12 +55,15 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   // own request even with `manage` (mayDecide).
   { method: 'POST', path: '/api/leave/requests/:id/approve', access: 'manage' },
   { method: 'POST', path: '/api/leave/requests/:id/reject', access: 'manage' },
+  { method: 'POST', path: '/api/leave/requests/:id/correct', access: 'manage' },
+  { method: 'POST', path: '/api/leave/requests/:id/certificate', access: 'manage' },
   { method: 'POST', path: '/api/employees/:id/entitlements', access: 'manage' },
   { method: 'PUT', path: '/api/leave/settings', access: 'manage' },
   // Working time: the schedule is the contract, and what enters or leaves a
   // flexitime account besides the days themselves (opening balance,
   // corrections, overtime paid out) is the office's decision.
   { method: 'POST', path: '/api/employees/:id/schedules', access: 'manage' },
+  { method: 'POST', path: '/api/employees/:id/schedules/remove', access: 'manage' },
   { method: 'POST', path: '/api/employees/:id/flex-entries', access: 'manage' },
   // Planning: who does what by when, estimates and milestones are the office's.
   // Moving a task across the board is `edit` — and only one's own task, which
@@ -73,6 +79,14 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'PUT', path: '/api/settings/timer', access: 'manage' },
   { method: 'GET', path: '/api/reminders', access: 'manage' },
   { method: 'POST', path: '/api/reminders/run', access: 'manage' },
+  // Everyone's hours at once: the totals per person, all flexitime accounts and
+  // what goes to payroll. One person's sheets and accounts are readable by that
+  // person — which depends on the row: server/ownership.ts (assertMaySee).
+  { method: 'GET', path: '/api/summary', access: 'manage' },
+  { method: 'GET', path: '/api/flex/overview', access: 'manage' },
+  { method: 'GET', path: '/api/export/profiles', access: 'manage' },
+  { method: 'GET', path: '/api/export/timesheets.csv', access: 'manage' },
+  { method: 'GET', path: '/api/export/flex.csv', access: 'manage' },
   // Expenses: recording one's own trips, drives and receipts and submitting
   // them is `edit` — whose items an editor may touch is server/expenses.ts
   // (own only, and only while no claim holds them). Deciding, paying out,

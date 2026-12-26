@@ -162,7 +162,7 @@ const PRUNE_INTERVAL_MS = 60_000;
 function makeLimiter(rpm: number, now: () => number) {
   const buckets = new Map<string, Bucket>();
   let prunedAt = -Infinity;
-  return (ip: string): boolean => {
+  const take = (ip: string): boolean => {
     // Written as `!(rpm > 0)` rather than `rpm <= 0` so a non-finite rpm
     // disables the limiter visibly instead of slipping past this line and
     // then permitting everything anyway through NaN bucket arithmetic.
@@ -190,6 +190,22 @@ function makeLimiter(rpm: number, now: () => number) {
     buckets.set(ip, bucket);
     return true;
   };
+  /** Give back what `take` took, never more than the bucket holds. */
+  const refund = (ip: string): void => {
+    const bucket = buckets.get(ip);
+    if (bucket) bucket.tokens = Math.min(rpm, bucket.tokens + 1);
+  };
+  return { take, refund };
+}
+
+/**
+ * A sign-in answer that says the password held: a session, or the question
+ * for the second factor (PS-01's contract — server/sso.ts `secondFactorAnswer`).
+ */
+function passwordHeld(status: number, body: unknown): boolean {
+  if (status < 400) return true;
+  const details = (body as { details?: { field?: unknown; message?: unknown }[] } | null)?.details;
+  return status === 401 && Array.isArray(details) && details.some((d) => d?.field === 'otp' && (d.message === 'is required' || d.message === 'must be set up'));
 }
 
 export function hardeningMiddleware(config: HardeningConfig, now: () => number = Date.now) {
@@ -237,10 +253,20 @@ export function hardeningMiddleware(config: HardeningConfig, now: () => number =
     // larger general bucket. Sub-paths (PS-01's `/api/login/mfa`) count as login.
     const loginPath = req.path.toLowerCase().replace(/\/+$/, '');
     const isLogin = req.method === 'POST' && (loginPath === '/api/login' || loginPath.startsWith('/api/login/'));
-    if (!(isLogin ? login(ip) : general(ip))) {
+    if (!(isLogin ? login : general).take(ip)) {
       res.setHeader('Retry-After', '60');
       res.status(429).json({ error: 'Too many requests' });
       return;
+    }
+    if (isLogin) {
+      // The login limit is against guessing, and an office is one address: a
+      // hundred people signing in at eight must not lock each other out. What
+      // is counted is therefore the wrong password, not the right one.
+      const json = res.json.bind(res);
+      res.json = (body: unknown) => {
+        if (passwordHeld(res.statusCode, body)) login.refund(ip);
+        return json(body);
+      };
     }
 
     next();

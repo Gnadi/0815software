@@ -175,15 +175,15 @@ describe('GET /api/deals/:id/transfer — what does not leave', () => {
     // `terminal` is read from the CURRENT stage, not from the deal's history.
     // A reopened deal is back in play and must be quotable, or the reopen
     // feature would leave a deal permanently unquotable.
-    const id = createDeal(db, { title: 'Second run', companyId: 1, primaryContactId: null, valueCents: 100_00, note: null });
-    moveStage(db, id, 'lost', null);
-    reopenDeal(db, id, 'qualified', null);
+    const id = createDeal(db, { title: 'Second run', companyId: 1, primaryContactId: null, valueCents: 100_00, note: null }, 'ada@example');
+    moveStage(db, id, 'lost', null, 'ada@example');
+    reopenDeal(db, id, 'qualified', null, 'ada@example');
     await transfer(id).expect(200);
   });
 
   it('refuses a deal nobody has priced', async () => {
     const companyId = createCompany(db, { name: 'Unpriced GmbH', domain: null, notes: null });
-    const id = createDeal(db, { title: 'Scope unknown', companyId, primaryContactId: null, valueCents: 0, note: null });
+    const id = createDeal(db, { title: 'Scope unknown', companyId, primaryContactId: null, valueCents: 0, note: null }, 'ada@example');
     // A zero-value transfer would fail `validateTransfer` on the importer's
     // side as a malformed line. Refusing it here says the true thing instead:
     // the deal is fine, it just has no price yet.

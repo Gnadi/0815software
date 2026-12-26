@@ -234,6 +234,14 @@ describe('the account and its balances', () => {
 });
 
 describe('the bookings', () => {
+  it('takes the date out of a timestamp, as the bank wrote it', () => {
+    // Midnight in Vienna is the day before in UTC; the bank's day is what counts.
+    const stamped = readBankStatement(Buffer.from(fixture('statement-v02').toString('utf8').replace(/<(BookgDt|ValDt)><Dt>([^<]+)<\/Dt>/g, '<$1><DtTm>$2T00:00:00+01:00</DtTm>')))!;
+    const dates = (s: typeof stamped) => s.statements[0]!.entries.map((e) => [e.bookingDate, e.valueDate]);
+    expect(dates(stamped)).toEqual(dates(v02()));
+    expect(dates(stamped)[0]![0]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
   it('reads every entry, in the order the bank wrote them', () => {
     const entries = v02().statements[0]!.entries;
     expect(entries).toHaveLength(3);
@@ -650,6 +658,37 @@ describe('a statement that arrives as a download', () => {
     // and then gets both — knowingly.
     expect(findEntries(db, { endToEndId: 'INV-2026-0042', source: 'any' })).toHaveLength(2);
     expect(findEntries(db, { endToEndId: 'INV-2026-0042', source: 'report' })).toHaveLength(1);
+  });
+
+  it('takes an intraday report and a statement that carry the same Id', async () => {
+    // Used to end every tick with a 500, and no statement of any connection
+    // was read again.
+    const statementId = /<Id>([^<]+)<\/Id>\s*(?:<ElctrncSeqNb|<LglSeqNb|<CreDtTm)/;
+    const id = statementId.exec(fixture('statement-v02').toString('utf8').split('<Stmt>')[1]!)![1]!;
+    const report = fixture('report-052').toString('utf8').replace(/(<Rpt>\s*<Id>)[^<]+/, `$1${id}`);
+    bank.enqueue({ serviceName: 'STM', msgName: 'camt.052' }, Buffer.from(report));
+    await fetchOne(ctx, 'main', { service_name: 'STM', scope: 'AT', msg_name: 'camt.052' });
+    await collect('statement-v02');
+    expect(listStatements(db).map((s) => [s.source, s.statement_id]).sort()).toEqual([['report', id], ['statement', id]]);
+    expect(findEntries(db, {})[0]!.statement_id).toBe(id);
+  });
+
+  it('a file that cannot be stored holds up no other, and stays named until it can', async () => {
+    bank.enqueue({ serviceName: 'EOP', msgName: 'camt.053' }, fixture('statement-v08'));
+    await fetchOne(ctx, 'main', STATEMENT_BTF);
+    bank.enqueue({ serviceName: 'EOP', msgName: 'camt.053' }, fixture('statement-v02'));
+    await fetchOne(ctx, 'main', STATEMENT_BTF);
+    db.exec(`CREATE TRIGGER broken BEFORE INSERT ON statement_entries WHEN NEW.counterparty_name = 'Grosskunde AG'
+             BEGIN SELECT RAISE(ABORT, 'no room'); END`);
+
+    const problems: { connection: string; message: string }[] = [];
+    expect(applyStatements(db, ctx.now!, problems)).toBe(1);
+    expect(problems).toEqual([{ connection: 'main', message: expect.stringMatching(/could not be read into bookings: no room/) }]);
+    expect(listStatements(db)).toHaveLength(1);
+
+    db.exec('DROP TRIGGER broken');
+    expect(applyStatements(db, ctx.now!)).toBe(1);
+    expect(listStatements(db)).toHaveLength(2);
   });
 
   it('reads a notification through the same path', async () => {

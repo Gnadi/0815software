@@ -15,8 +15,9 @@ export function StatusBadge({ status }: { status: OrderStatus }) {
 const PAYMENT_LABELS: Record<PaymentStatus, string> = {
   unpaid: 'UNPAID',
   paid: 'PAID',
+  refunded: 'REFUNDED',
 };
 
-export function PaymentBadge({ status }: { status: PaymentStatus }) {
-  return <span className={`badge mono pay--${status}`}>{PAYMENT_LABELS[status]}</span>;
+export function PaymentBadge({ status, refunded = 0 }: { status: PaymentStatus; refunded?: number }) {
+  return <span className={`badge mono pay--${status}`}>{PAYMENT_LABELS[status]}{refunded > 0 && ' · PARTLY REFUNDED'}</span>;
 }

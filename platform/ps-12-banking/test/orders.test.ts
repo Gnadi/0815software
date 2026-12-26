@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type Database from 'better-sqlite3';
 import { openDb } from '../server/db.js';
+import { withTheFile } from './with-the-file.js';
 import { Transport } from '../server/transport.js';
 import { loadKeySecret } from '../server/keystore.js';
 import {
@@ -15,6 +16,8 @@ import {
   type ExchangeContext,
 } from '../server/connections.js';
 import {
+  closeInterruptedOrders,
+  countOrders,
   foldStatus,
   listOrders,
   applyVop,
@@ -175,6 +178,10 @@ describe('an order the bank has answered twice, in opposite directions', () => {
 
   it('is terminal — a third answer is more to read, not a resolution', () => {
     expect(foldStatus(stream('accepted', 'settled', 'rejected', 'settled'))).toBe('contested');
+    // A partial refusal is an ending too: whole answers contradict it.
+    expect(foldStatus(stream('accepted', 'partial', 'partial'))).toBe('partial');
+    expect(foldStatus(stream('accepted', 'partial', 'rejected'))).toBe('contested');
+    expect(foldStatus(stream('accepted', 'settled', 'partial'))).toBe('contested');
     expect(foldStatus(stream('accepted', 'settled', 'rejected', 'failed'))).toBe('contested');
   });
 
@@ -260,6 +267,49 @@ describe('submitting a payment file', () => {
 });
 
 // ── Submitted at most once ────────────────────────────────────────────
+
+/**
+ * `failed` and `rejected` are not two words for one thing: MOD-04 pays the
+ * invoices of a `rejected` file again. An answer nobody can attribute to the
+ * bank, or a fault that says nothing about the file, must stay `failed`.
+ */
+describe('an answer that settles nothing leaves the order `failed`, never `rejected`', () => {
+  const PAYLOAD = () => pain001({ msgId: 'M-doubt', total: '10.00', count: 1 });
+  /** Tamper with the bank's nth answer to an order (1 = initialisation, 2 = transfer). */
+  const tampering = (nth: number, change: (answer: string) => string) => {
+    let seen = 0;
+    ctx.transport = new Transport({
+      post: async (_url, body) => {
+        const res = await bank.post(body);
+        seen += 1;
+        return seen === nth ? { ...res, body: change(res.body) } : res;
+      },
+    });
+  };
+  const submit = async () => (await submitOrder(ctx, { connection: 'main', btf: BTF, payload: PAYLOAD() })).order;
+
+  it.each([
+    ['unsigned', 1, (xml: string) => xml.replace(/<e:AuthSignature>.*<\/e:AuthSignature>/s, ''), /AuthSignature/],
+    ['signed over something else', 1, (xml: string) => xml.replace('MOCKTX-1', 'MOCKTX-9'), /digest/],
+    ['unsigned', 2, (xml: string) => xml.replace(/<e:AuthSignature>.*<\/e:AuthSignature>/s, ''), /AuthSignature/],
+    ['signed over something else', 2, (xml: string) => xml.replace('OK</e:ReportText>', 'Okay</e:ReportText>'), /digest/],
+  ])('%s, answer %i', async (_what, nth, change, why) => {
+    await bringUp();
+    tampering(nth, change);
+    const order = await submit();
+    expect(order.status).toBe('failed');
+    expect(order.events.at(-1)).toMatchObject({ type: 'failed', meta: { message: expect.stringMatching(why) } });
+    expect(order.events.map((e) => e.type)).not.toContain('transferred');
+  });
+
+  it('a technical fault the bank may not have next time', async () => {
+    await bringUp();
+    bank.configure({ technicalFaultWith: '061099' });
+    const order = await submit();
+    expect(order.status).toBe('failed');
+    expect(order.events.at(-1)).toMatchObject({ type: 'failed', ebics_code: '061099' });
+  });
+});
 
 describe('a payment file is submitted at most once', () => {
   it('returns the first order for a repeated idempotency key', async () => {
@@ -384,10 +434,48 @@ describe('a payment file is submitted at most once', () => {
     // the bank answering. The guard used to read "replay unless rejected or
     // failed", which returned this as a cheerful success for ever, so the file
     // could never be sent while MOD-04 reported the run as submitted.
-    db.prepare("DELETE FROM order_events WHERE type != 'queued'").run();
+    withTheFile(db).prepare("DELETE FROM order_events WHERE type != 'queued'").run();
     expect(orderDetail(db, listOrders(db)[0]!.public_id).status).toBe('queued');
 
     await expect(submitOrder(ctx, { connection: 'main', btf: BTF, payload })).rejects.toThrow(/is queued/);
+  });
+
+  it('says that an upload cut off by a crash has an unknown outcome — to a retry, and at start-up', async () => {
+    await bringUp();
+    const cutOff = async (msgId: string) => {
+      const input = { connection: 'main', btf: BTF, payload: pain001({ msgId, total: '10.00', count: 1 }), idempotencyKey: `payment-run:${msgId}` };
+      const { order } = await submitOrder(ctx, input);
+      withTheFile(db).prepare("DELETE FROM order_events WHERE type NOT IN ('queued', 'initialised')").run();
+      return { input, id: order.public_id };
+    };
+    // The key used to replay the order in any state, so MOD-04 heard a
+    // cheerful answer about a file the bank never got.
+    const first = await cutOff('M1');
+    const again = await submitOrder(ctx, first.input);
+    expect(again).toMatchObject({ replayed: true, order: { status: 'failed' } });
+    expect(again.order.message).toMatch(/unknown/);
+
+    const second = await cutOff('M2');
+    expect(closeInterruptedOrders(db)).toBe(2); // M1's `failed` went with the DELETE above
+    expect(orderDetail(db, second.id).status).toBe('failed');
+    expect(closeInterruptedOrders(db)).toBe(0);
+  });
+
+  it('a second request while the first is still at the bank hears that, not a failure', async () => {
+    await bringUp();
+    const input = { connection: 'main', btf: BTF, payload: pain001({ msgId: 'M1', total: '10.00', count: 1 }), idempotencyKey: 'k' };
+    const first = submitOrder(ctx, input);
+    const meanwhile = await submitOrder(ctx, input);
+    expect(meanwhile).toMatchObject({ replayed: true, order: { status: 'queued' } });
+    expect((await first).order.status).toBe('accepted');
+  });
+
+  it('finds an order by the MsgId of its file', async () => {
+    await bringUp();
+    await submitOrder(ctx, { connection: 'main', btf: BTF, payload: pain001({ msgId: 'M1', total: '10.00', count: 1 }) });
+    await submitOrder(ctx, { connection: 'main', btf: BTF, payload: pain001({ msgId: 'M2', total: '10.00', count: 1 }) });
+    expect(listOrders(db, { connection: 'main', msgId: 'M1' }).map((o) => o.msg_id)).toEqual(['M1']);
+    expect(countOrders(db, { msgId: 'NOPE' })).toBe(0);
   });
 
   it('records a failure instead of a 500 when the key store cannot be opened', async () => {
@@ -1014,5 +1102,20 @@ describe('composing the Verification-of-Payee option', () => {
   it('reads the connection mode through resolveBtf', () => {
     expect(resolveBtf({ bank_key: 'at-sepa', vop: 'opt_in' } as never).option).toBe('VOI');
     expect(resolveBtf({ bank_key: 'at-sepa' } as never).option).toBeUndefined();
+  });
+});
+
+describe('the message version a German BTF names', () => {
+  const file = (version: string) => Buffer.from(`<?xml version="1.0"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.${version}"/>`);
+
+  it('is the one of the file, and .09 when the file does not say', () => {
+    const de = { bank_key: 'de-sepa' };
+    expect(resolveBtf(de)).toMatchObject({ msg_variant: '001', msg_version: '09' });
+    expect(resolveBtf(de, undefined, file('001.001.09')).msg_version).toBe('09');
+    expect(resolveBtf(de, undefined, file('001.001.03')).msg_version).toBe('03');
+  });
+
+  it('stays unsaid where the table leaves it to the file', () => {
+    expect(resolveBtf({ bank_key: 'at-sepa' }, undefined, file('001.001.09')).msg_version).toBeUndefined();
   });
 });

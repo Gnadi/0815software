@@ -26,7 +26,8 @@ Abschnitt 5.*
     wiederkehrende Rechnungen, Teilgutschriften, BMD-/DATEV-Export.
   - **Eingangsseite:** 3-Way-Match (MOD-06 ↔ MOD-04) und Belegerkennung —
     PS-15 liest Eingangsrechnungen (E-Rechnung exakt, PDF über Labels, Scan
-    per Vision-Modell über PS-04), MOD-04 füllt daraus die Eingangsrechnung vor.
+    per Vision-Modell über PS-04), MOD-04 füllt daraus die Eingangsrechnung vor
+    und holt Rechnungen über PS-05 aus einem Postfach; erfasst wird von Hand.
   - **Self-Service:** Timer, Erinnerungen und „Mein Bereich“ in MOD-11;
     eigene Kontaktdaten in MOD-05 (Name und Privatadresse mit HR-Freigabe).
   - **Helpdesk:** Anhänge, Textbausteine, Geschäftszeiten-SLA mit Feiertagen
@@ -110,7 +111,7 @@ Legende: ✅ vorhanden · 🟡 teilweise · ❌ fehlt · ⛔ bewusst nicht bauen
 
 | Odoo | 0815 heute | Bewertung |
 | --- | --- | --- |
-| Employees | ✅ MOD-05 (Verzeichnis, Org-Baum, Onboarding-Liste, Self-Service: Kontaktdaten und Notfallkontakt selbst, Name/Privatadresse mit HR-Freigabe, private Daten nur für Person und HR) | Offen: Dokumente zur Person (PS-06), Bankdaten/Lohnstammdaten bewusst nicht |
+| Employees | ✅ MOD-05 (Verzeichnis, Org-Baum, Onboarding-Liste, Self-Service: Kontaktdaten und Notfallkontakt selbst, Name/Privatadresse mit HR-Freigabe, private Daten nur für Person und HR, Austritt mit letztem Arbeitstag, der auch in MOD-11 gilt) | Offen: Dokumente zur Person (PS-06), Bankdaten/Lohnstammdaten bewusst nicht |
 | Time Off | ✅ MOD-11 (Urlaub, Krankenstand, Sonderurlaub; Freigabe, Resturlaub abgeleitet, Feiertage AT/DE, Teamkalender) | Kein eigenes Modul: Abwesenheiten gehören zur Zeiterfassung. Zeitausgleich wird vom Gleitzeitkonto abgezogen. Offen: Verfall von Resturlaub |
 | Recruitment | ❌ | 🟡 neues Modul, mittlere Priorität (DSGVO-Löschfristen für Bewerbungen sind der Kern) |
 | Appraisals, Referrals (E) | ❌ | ⛔ |

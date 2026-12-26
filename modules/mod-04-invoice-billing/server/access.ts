@@ -29,6 +29,8 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
   { method: 'GET', path: '/api/sessions', access: 'manage' },
   { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
+  // Who changed what (server/change-log.ts) shows colleagues' work.
+  { method: 'GET', path: '/api/change-log', access: 'manage' },
   // Freezes a SEPA payment file — money leaves the account.
   { method: 'POST', path: '/api/payment-runs', access: 'manage' },
   // Sends the run to the bank over EBICS.
@@ -37,6 +39,11 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/payment-runs/:id/mark-executed', access: 'manage' },
   // Throws a frozen run away.
   { method: 'POST', path: '/api/payment-runs/:id/discard', access: 'manage' },
+  // Says the bank never got a sent file, which frees its bills to be paid again.
+  { method: 'POST', path: '/api/payment-runs/:id/release', access: 'manage' },
+  // Taking a recorded payment back makes a paid invoice open again — or hides
+  // that money arrived. Whoever records payments does not also undo them.
+  { method: 'POST', path: '/api/invoices/:id/payments/:paymentId/reversals', access: 'manage' },
   // The company itself: the name, VAT id and IBAN every future invoice and
   // e-invoice prints, and the debtor account of every payment file. Changing
   // it is administration, not day-to-day invoicing.
@@ -61,6 +68,17 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   // Whether supplier invoices may be sent to an outside model to be read is
   // a data-protection decision, not daily work.
   { method: 'PUT', path: '/api/settings/bill-reading', access: 'manage' },
+  // What came in by mail and nobody has looked at may be anything — a letter to
+  // the wrong address, an application. Whoever sorts it sees it, not every reader.
+  { method: 'GET', path: '/api/bills/incoming', access: 'edit' },
+  { method: 'GET', path: '/api/bills/incoming/:id/file', access: 'edit' },
+  { method: 'GET', path: '/api/bills/incoming-mails', access: 'edit' },
+  // Which mailbox is read, and for how long what became no bill is kept. The
+  // page lists PS-05's connections; testing and reading reach the mail server.
+  { method: 'GET', path: '/api/settings/bill-mailbox', access: 'manage' },
+  { method: 'PUT', path: '/api/settings/bill-mailbox', access: 'manage' },
+  { method: 'POST', path: '/api/settings/bill-mailbox/test', access: 'manage' },
+  { method: 'POST', path: '/api/settings/bill-mailbox/poll', access: 'manage' },
   // The AI-apps screen (server/mcp.ts): keeping your own keys is anyone's,
   // switching MCP on and seeing everyone's keys and calls is the admin's.
   ...MCP_ACCESS_RULES,

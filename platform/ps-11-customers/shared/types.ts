@@ -50,6 +50,8 @@ export interface Party {
    */
   merged_into: number | null;
   archived_at: string | null;
+  /** Set by a GDPR erasure. Nothing fills the record again: no resolve, edit or merge. */
+  erased_at: string | null;
   created_at: string;
   updated_at: string;
 }

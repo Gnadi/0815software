@@ -15,7 +15,7 @@ suite proves each of them:
    strictly in tier order (tier 2 before tier 1 → 422), and only a fully
    approved PO can be marked ordered (anything pending → 422).
 2. **Approval history is append-only** (MOD-03's ledger philosophy).
-   Approval rows are never updated or deleted. A rejection — or a manual
+   Approval rows are never updated or deleted (triggers refuse it). A rejection — or a manual
    return-to-draft — puts the PO back into `draft`, which makes the
    current submission's approvals *void by derivation*; every row stays
    in the timeline forever, labelled VOIDED. Re-submitting starts a
@@ -51,7 +51,7 @@ Runtime dependencies: `express`, `better-sqlite3`, `react`,
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-06-procurement-tracker
@@ -75,9 +75,12 @@ npm run build
 npm start             # http://localhost:3006
 ```
 
-The server seeds an empty database automatically on first start, so
+In development the server seeds an empty database on first start, so
 `npm run seed` is optional. No binary database file is committed; delete
 `data.db` at any time to start fresh.
+
+In production it starts empty: example data loads there only with
+`DEMO_DATA=true` (a public demo) — `server/guard.ts`.
 
 ## Data model
 
@@ -123,6 +126,21 @@ derived from.
   active approval.
 - An approval row is `voided` when its submission is no longer the
   active one (superseded by re-submit, or the PO went back to draft).
+
+**A supplier's contact.** The contact person, the email address and the notes
+are personal data. *Erase contact* on a supplier that has RFQs or orders
+(`manage`; `server/erase.ts`, pinned by `test/erase.test.ts`) first shows what
+would go, then takes it; a supplier nobody refers to is simply deleted.
+
+- Contact, email and notes go at once, also while an order runs: they are on no
+  voucher. The supplier's name stays, as the other side of its orders.
+- Free text on a purchase order, its receipts, its approvals and the quote it
+  came from can name the person, too. It stays while the order is not closed and
+  for ten years from the end of the year it was closed in — the module does not
+  know the company's country and takes the longest period
+  (`server/retention.ts`). The answer lists each with its date; erase again
+  after it.
+- A quote that won nothing loses its note once the RFQ is decided.
 
 ## Lifecycles
 
@@ -259,8 +277,9 @@ rejects unknown field paths or format/field mismatches.
 - **Export page** — profile cards (columns, delimiter, description) with
   CSV download, count and volume of ordered POs.
 - **Auth** — a local admin login from env vars, or sign-in through PS-01
-  with per-person access levels; stateless HMAC-signed session cookie
-  (`mod06_session`, HttpOnly, SameSite=Lax, optional Secure).
+  with per-person access levels; signed session
+  cookie naming a row in this database, so signing out ends it (`mod06_session`, HttpOnly, SameSite=Lax,
+  optional Secure).
 
 ## Configuration
 
@@ -304,6 +323,8 @@ POST   /api/suppliers                    {name, contact?, email?, notes?}
 GET    /api/suppliers/:id
 PUT    /api/suppliers/:id
 DELETE /api/suppliers/:id                409 if referenced by RFQs/POs
+GET    /api/suppliers/:id/erasure        manage: what erasing the contact would take, and what stays
+POST   /api/suppliers/:id/erase-contact  manage: do it → {fields, erased, kept, not_reached}
 
 GET    /api/rfqs                         ?search=&status=&limit=&offset= (open|quoted|awarded|closed)
                                           → {rfqs, total, limit, offset}
@@ -389,7 +410,7 @@ session.
 
 This is an *internal* tool — put it behind your VPN or reverse proxy.
 
-- Any box with Node 20+ works: `npm ci && npm run build && npm start`
+- Any box with Node 22.13+ works: `npm ci && npm run build && npm start`
   under systemd, Docker, or a PaaS that allows a persistent disk (the
   SQLite file must survive restarts — mount a volume for
   `DATABASE_PATH`).
@@ -476,6 +497,11 @@ the master `party_id` is stored on the local row. Suppliers and customers never
 match each other there, so a company you both buy from and sell to stays two
 relationships with two sets of terms — a procurement import can never rewrite a
 customer's billing address. Unset, the local `suppliers` table is the only record.
+This module only ever sends to PS-11 and reads no contact back, so an erased
+contact does not return from there, and one erased while links are being made
+good is not sent (`server/supplier-link.ts`). Whether PS-11 still holds a
+contact is asked and said in the answer; it is cleared there, since other
+modules use the same party.
 
 ## Receiving and the three-way match
 
@@ -556,9 +582,13 @@ method needs `edit`. Beyond the method default, [`server/access.ts`](./server/ac
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
+
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
+`GET /api/summary`, for the modules `PEER_CALLERS` lists, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

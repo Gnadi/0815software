@@ -84,6 +84,18 @@ export function validateDefinition(raw: unknown): WorkflowDefinitionBody {
       fail(`transition targets from "${from}" must all be steps`);
     }
   }
+  // Every step an instance can come to needs a way to an end. Without one the
+  // instance runs for ever, and a corrected version does not reach it.
+  const next = transitions as Record<string, string[]>;
+  const reach = (from: string): Set<string> => {
+    const seen = new Set([from]);
+    // An instance that enters a terminal step is over, whatever leads on from it.
+    for (const step of seen) if (!(terminal as string[]).includes(step)) for (const to of next[step] ?? []) seen.add(to);
+    return seen;
+  };
+  for (const step of reach(def!.initial as string)) {
+    if (![...reach(step)].some((s) => (terminal as string[]).includes(s))) fail(`no terminal step can be reached from "${step}"`);
+  }
   return {
     initial: def!.initial as string,
     steps: steps as string[],

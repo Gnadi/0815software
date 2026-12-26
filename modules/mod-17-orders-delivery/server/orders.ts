@@ -102,6 +102,12 @@ interface NoteStored {
   stock_warehouse: string | null;
   stock_at: string | null;
   stock_error: string | null;
+  cancelled_at: string | null;
+  cancelled_by: string | null;
+  cancel_reason: string | null;
+  stock_returned_at: string | null;
+  stock_return_error: string | null;
+  request_key?: string | null;
 }
 
 export function getOrderStored(db: Database.Database, id: number): OrderStored {
@@ -115,7 +121,7 @@ function deliveredByLine(db: Database.Database, orderId: number): Map<number, nu
     .prepare(
       `SELECT dl.order_line_id, SUM(dl.quantity) AS delivered
          FROM delivery_note_lines dl JOIN delivery_notes dn ON dn.id = dl.delivery_note_id
-        WHERE dn.order_id = ? GROUP BY dl.order_line_id`,
+        WHERE dn.order_id = ? AND dn.cancelled_at IS NULL GROUP BY dl.order_line_id`,
     )
     .all(orderId) as { order_line_id: number; delivered: number }[];
   return new Map(rows.map((r) => [r.order_line_id, r.delivered]));
@@ -164,11 +170,12 @@ function noteLines(db: Database.Database, noteId: number): DeliveryNoteLine[] {
 }
 
 function toNote(db: Database.Database, row: NoteStored, orderNumber: string): DeliveryNote {
-  return { ...row, order_number: orderNumber, lines: noteLines(db, row.id) };
+  const { request_key: _key, ...note } = row;
+  return { ...note, order_number: orderNumber, lines: noteLines(db, row.id) };
 }
 
 function noteCount(db: Database.Database, orderId: number): number {
-  return (db.prepare('SELECT COUNT(*) AS n FROM delivery_notes WHERE order_id = ?').get(orderId) as { n: number }).n;
+  return (db.prepare('SELECT COUNT(*) AS n FROM delivery_notes WHERE order_id = ? AND cancelled_at IS NULL').get(orderId) as { n: number }).n;
 }
 
 function toRow(order: OrderStored, lines: OrderLine[], n: number): OrderRow {
@@ -195,7 +202,7 @@ export interface OrderFilter {
 // order, the same rows deliveredByLine sums for one order.
 const DELIVERED_SQL = `SELECT dl.order_line_id, SUM(dl.quantity) AS delivered
     FROM delivery_note_lines dl
-    JOIN delivery_notes dn ON dn.id = dl.delivery_note_id
+    JOIN delivery_notes dn ON dn.id = dl.delivery_note_id AND dn.cancelled_at IS NULL
     JOIN order_lines ol ON ol.id = dl.order_line_id AND ol.order_id = dn.order_id`;
 
 /**
@@ -242,17 +249,30 @@ function rowsFor(db: Database.Database, orders: OrderStored[]): OrderRow[] {
     ),
   );
   const notes = new Map(
-    (db.prepare(`SELECT order_id, COUNT(*) AS n FROM delivery_notes WHERE order_id IN (${ids}) GROUP BY order_id`).all() as { order_id: number; n: number }[]).map(
+    (db.prepare(`SELECT order_id, COUNT(*) AS n FROM delivery_notes WHERE order_id IN (${ids}) AND cancelled_at IS NULL GROUP BY order_id`).all() as { order_id: number; n: number }[]).map(
       (r) => [r.order_id, r.n],
     ),
   );
   return orders.map((o) => toRow(o, deriveLines(o, linesByOrder.get(o.id) ?? [], delivered), notes.get(o.id) ?? 0));
 }
 
-/** Every matching order — for the shell summary, which needs them all. */
+/** Every matching order — what a page and `ordersToDeliver` are held to by the tests. */
 export function listOrders(db: Database.Database, filter: OrderFilter = {}): OrderRow[] {
   const { where, params } = orderWhere(filter);
   return rowsFor(db, db.prepare(`SELECT o.* FROM orders o ${where} ORDER BY o.number DESC, o.id DESC`).all(params) as OrderStored[]);
+}
+
+/** The orders with something left to deliver — for the shell summary; most of the book is long delivered. */
+export function ordersToDeliver(db: Database.Database, range: { from?: string; to?: string }): OrderRow[] {
+  const orders = db
+    .prepare(
+      `SELECT o.* FROM orders o
+        WHERE o.status <> 'cancelled' AND (@from IS NULL OR o.order_date >= @from) AND (@to IS NULL OR o.order_date <= @to)
+          AND ${STATUS_SQL} IN ('open', 'partially_delivered')
+        ORDER BY o.number DESC, o.id DESC`,
+    )
+    .all({ from: range.from ?? null, to: range.to ?? null }) as OrderStored[];
+  return rowsFor(db, orders);
 }
 
 /** One page of the order list, and how many orders match in all. */
@@ -308,6 +328,13 @@ export function deliveryNoteByNumber(db: Database.Database, number: string): Del
 }
 
 /** The customer identity an order came with — passed on to billing unchanged. */
+/** The offer an order was confirmed from, as `<module>:<number>`, taken apart; null when it was entered here. */
+export function offerOf(db: Database.Database, orderId: number): { module: string; reference: string } | null {
+  const source = getOrderStored(db, orderId).source_reference;
+  const at = source?.indexOf(':') ?? -1;
+  return source === null || at < 1 ? null : { module: source.slice(0, at), reference: source.slice(at + 1) };
+}
+
 export function customerIdentity(db: Database.Database, orderId: number): { party_id: number | null; source: string | null; external_id: string | null; accepted_at: string | null } {
   const o = getOrderStored(db, orderId);
   return { party_id: o.customer_party_id, source: o.customer_source, external_id: o.customer_external_id, accepted_at: o.source_accepted_at };
@@ -413,6 +440,25 @@ export interface DeliveryInput {
   deliveredOn: string | null;
   note: string | null;
   lines: { orderLineId: number; quantity: number }[];
+  /** The form's own key, new for every form: the same submission twice is one delivery. */
+  requestKey?: string | null;
+}
+
+/**
+ * The delivery note this very submission already wrote — its answer got lost
+ * and it was sent again. Under the same key but with other quantities it is
+ * not the same delivery: refused, naming the note, instead of dropping either.
+ */
+export function deliveryOfRequest(db: Database.Database, orderId: number, input: DeliveryInput): DeliveryNote | null {
+  if (!input.requestKey) return null;
+  const row = db.prepare('SELECT id FROM delivery_notes WHERE order_id = ? AND request_key = ?').get(orderId, input.requestKey) as { id: number } | undefined;
+  if (!row) return null;
+  const note = getDeliveryNote(db, row.id);
+  const same =
+    note.lines.length === input.lines.length &&
+    input.lines.every((l) => note.lines.some((n) => n.order_line_id === l.orderLineId && milli(n.quantity) === milli(l.quantity)));
+  if (!same) throw new DomainError(409, `This form already wrote ${note.number}, with other quantities — reload the order`);
+  return note;
 }
 
 /**
@@ -452,14 +498,45 @@ export function createDeliveryNote(db: Database.Database, orderId: number, input
 
     const number = nextNumber(db, 'delivery_note', deliveredOn);
     const info = db
-      .prepare('INSERT INTO delivery_notes (number, order_id, delivered_on, note, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(number, orderId, deliveredOn, input.note, nowIso(), actor);
+      .prepare('INSERT INTO delivery_notes (number, order_id, delivered_on, note, created_at, created_by, request_key) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(number, orderId, deliveredOn, input.note, nowIso(), actor, input.requestKey ?? null);
     const noteId = Number(info.lastInsertRowid);
     const insert = db.prepare('INSERT INTO delivery_note_lines (delivery_note_id, order_line_id, quantity) VALUES (?, ?, ?)');
     for (const l of input.lines) insert.run(noteId, l.orderLineId, l.quantity);
     record(db, orderId, 'delivered', number, actor);
     return getDeliveryNote(db, noteId);
   })();
+}
+
+/**
+ * Take back a delivery note that was written wrongly — twice, or with the
+ * wrong quantities. It keeps its number and its lines and says who cancelled
+ * it and why; its quantities are open on the order again. Billed already, the
+ * invoice goes first: cancelled there, MOD-04 withdraws itself here.
+ */
+export function cancelDeliveryNote(db: Database.Database, id: number, reason: string, actor: string): DeliveryNote {
+  return db.transaction((): DeliveryNote => {
+    const note = getDeliveryNote(db, id);
+    if (note.cancelled_at !== null) throw new DomainError(409, `${note.number} is already cancelled`);
+    if (note.invoiced_at !== null) {
+      throw new DomainError(409, `${note.number} is billed as ${note.invoice_reference} — delete that draft or cancel that invoice first`);
+    }
+    db.prepare('UPDATE delivery_notes SET cancelled_at = ?, cancelled_by = ?, cancel_reason = ? WHERE id = ?').run(nowIso(), actor, reason, id);
+    record(db, note.order_id, 'delivery_cancelled', `${note.number}: ${reason}`, actor);
+    return getDeliveryNote(db, id);
+  })();
+}
+
+/** What MOD-03 answered when a cancelled note's goods were to go back. */
+export function recordStockReturn(db: Database.Database, noteId: number, outcome: { booked: boolean } | { error: string }, actor: string): DeliveryNote {
+  const note = getDeliveryNote(db, noteId);
+  const error = 'error' in outcome ? outcome.error : null;
+  db.transaction(() => {
+    db.prepare('UPDATE delivery_notes SET stock_returned_at = ?, stock_return_error = ? WHERE id = ?').run(error === null ? nowIso() : null, error, noteId);
+    if (error !== null) record(db, note.order_id, 'stock_return_failed', `${note.number}: ${error}`, actor);
+    else if ('booked' in outcome && outcome.booked) record(db, note.order_id, 'stock_returned', `${note.number}`, actor);
+  })();
+  return getDeliveryNote(db, noteId);
 }
 
 /**
@@ -473,6 +550,23 @@ export function markInvoiced(db: Database.Database, number: string, reference: s
     if (note.invoiced_at === null) {
       db.prepare('UPDATE delivery_notes SET invoiced_at = ?, invoice_reference = ? WHERE id = ?').run(nowIso(), reference, note.id);
       record(db, note.order_id, 'invoiced', `${number} → ${reference}`, actor);
+    }
+    return getDeliveryNote(db, note.id);
+  })();
+}
+
+/**
+ * The invoice that billed a delivery is gone — its draft deleted, or
+ * cancelled — so the delivery is open to be billed again. Only for the
+ * reference recorded: a late message about an earlier invoice must not
+ * reopen a delivery that has been billed anew.
+ */
+export function withdrawInvoice(db: Database.Database, number: string, reference: string, actor: string): DeliveryNote {
+  return db.transaction((): DeliveryNote => {
+    const note = deliveryNoteByNumber(db, number);
+    if (note.invoiced_at !== null && note.invoice_reference === reference) {
+      db.prepare('UPDATE delivery_notes SET invoiced_at = NULL, invoice_reference = NULL WHERE id = ?').run(note.id);
+      record(db, note.order_id, 'invoice_withdrawn', `${number} ← ${reference}`, actor);
     }
     return getDeliveryNote(db, note.id);
   })();
@@ -531,8 +625,10 @@ export function recordReservation(
   note: string | null,
   actor: string,
 ): void {
+  const before = getOrderStored(db, orderId);
   db.transaction(() => {
     db.prepare('UPDATE orders SET reservation_status = ?, reservation_note = ?, reservation_at = ? WHERE id = ?').run(status, note, nowIso(), orderId);
-    record(db, orderId, `stock_${status}`, note, actor);
+    // The same answer again (after every delivery) is no news for the history.
+    if (before.reservation_status !== status || before.reservation_note !== note) record(db, orderId, `stock_${status}`, note, actor);
   })();
 }

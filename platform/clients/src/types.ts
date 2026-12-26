@@ -23,6 +23,8 @@ export interface TokenVerdict {
   claims?: SessionClaims;
   /** Permissions the verified principal holds (sessions and scoped API keys). */
   permissions?: string[];
+  /** The principal's organization: its admins are not another organization's. */
+  org_slug?: string;
 }
 export interface LoginResult {
   token: string;
@@ -109,6 +111,10 @@ export interface ChatInput {
   provider?: string;
   model?: string;
   idempotency_key?: string;
+  /** True: only the demo or the company's own Ollama may take it — a vendor by name was never approved for people's data. */
+  personal_data?: boolean;
+  /** False when the caller keeps its own record (see `ModelChatInput`). */
+  keep_content?: boolean;
 }
 export interface ChatResult {
   id: number;
@@ -179,7 +185,10 @@ export interface ModelChatInput {
   tools?: ToolSpec[];
   tool_choice?: 'auto' | 'none' | 'required' | { name: string };
   response_schema?: Record<string, unknown>;
+  /** Whether what is sent names people. Unset, a call with `tools` counts as true. */
   personal_data?: boolean;
+  /** False when the caller keeps its own record: PS-04 holds the text an hour, for a repeated key, and no longer. */
+  keep_content?: boolean;
   max_tokens?: number;
   temperature?: number;
   idempotency_key?: string;
@@ -193,7 +202,8 @@ export interface ModelChatResult {
   model: string;
   text: string;
   tool_calls: ToolCall[];
-  stop_reason: 'end' | 'tool_calls' | 'length';
+  /** `length`: cut off at its limit. `refused`: the model or its vendor's filter stopped. Neither is a finished answer. */
+  stop_reason: 'end' | 'tool_calls' | 'length' | 'refused';
   json?: unknown;
   usage: { prompt_tokens: number; completion_tokens: number };
   cost_microcents: number;
@@ -242,7 +252,7 @@ export interface ExtractOutput {
 // ── PS-15 Document Reading ─────────────────────────────────────────────
 
 /** How sure a read field is — see PS-15 `shared/types.ts`. */
-export type ExtractionConfidence = 'exact' | 'found' | 'derived' | 'guess' | 'model';
+export type ExtractionConfidence = 'exact' | 'found' | 'derived' | 'guess' | 'model' | 'doubtful';
 export interface ExtractedInvoiceFields {
   document_type: 'invoice' | 'credit_note';
   supplier_name: string | null;
@@ -378,6 +388,7 @@ export interface PutObjectInput {
   content_base64: string;
   content_type?: string;
   metadata?: Record<string, string>;
+  retain_until?: string;
 }
 export interface ObjectInfo {
   bucket: string;
@@ -387,6 +398,8 @@ export interface ObjectInfo {
   sha256: string;
   metadata: Record<string, string>;
   created_at: string;
+  /** Last day it can be neither replaced nor deleted. Absent from a PS-06 that does not know retention yet. */
+  retain_until?: string | null;
 }
 
 // ── PS-08 Payments ─────────────────────────────────────────────────────
@@ -395,8 +408,14 @@ export interface CreateIntentInput {
   amount_minor: number;
   currency?: string;
   provider?: 'mock' | string;
+  /** Start it at once (needs the `intents:confirm` grant). */
   confirm?: boolean;
   idempotency_key?: string;
+  /** What the customer reads on the payment page. */
+  description?: string;
+  /** Where the customer comes back to after paying — and, unless `cancel_url` says otherwise, after giving up. */
+  return_url?: string;
+  cancel_url?: string;
 }
 export interface LedgerEntry {
   id: number;
@@ -415,6 +434,11 @@ export interface PaymentIntent {
   currency: string;
   status: string;
   amount_refunded_minor: number;
+  /** Refunds asked for whose outcome is not known yet. */
+  amount_refund_pending_minor?: number;
+  /** The page to send the customer to while the payment is `processing`; null when there is none. */
+  checkout_url?: string | null;
+  checkout_expires_at?: string | null;
   created_at: string;
   events?: { id: number; type: string; amount_minor: number | null; created_at: string }[];
   ledger?: LedgerEntry[];
@@ -593,7 +617,11 @@ export interface BrowserSessionView {
   state: BrowserSessionState;
   url: string | null;
   host: string | null;
-  waiting: { reason: 'login' | 'second_factor' | 'captcha' | 'stuck' | 'confirm'; host: string | null; what: string | null; login_allowed: boolean | null } | null;
+  waiting: { reason: 'login' | 'second_factor' | 'captcha' | 'stuck' | 'confirm'; host: string | null; what: string | null; login_allowed: boolean | null; sending?: { to: string | null; method: string; fields: { name: string; value: string }[] } | null } | null;
+  /** Holds a sign-in — remembered or its person's: what it shows is no longer public. */
+  signed_in?: boolean;
+  /** While its person operates it: sign-in websites on screen, and whether they may type there. */
+  sign_in_pages?: { host: string; allowed: boolean }[];
   created_at: string;
   closes_at: string;
   events: { type: string; detail: Record<string, unknown> | null; actor: string; at: string }[];

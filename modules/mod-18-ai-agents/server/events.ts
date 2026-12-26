@@ -146,11 +146,11 @@ export function personLeftOf(db: Database.Database, body: string, signature: str
   } catch {
     return null;
   }
-  if (parsed.event_type !== PERSON_LEFT) return null;
+  if (parsed?.event_type !== PERSON_LEFT) return null;
   const sub = db.prepare('SELECT secret FROM event_subscriptions WHERE event_type = ?').get(PERSON_LEFT) as { secret: string } | undefined;
   if (!sub || !signatureMatches(body, sub.secret, signature)) throw new DomainError(401, 'Signature does not match');
   const email = parsed.payload?.email;
-  if (typeof email !== 'string' || !/^\S+@\S+$/.test(email)) throw new DomainError(422, 'Validation failed', [{ field: 'payload.email', message: 'must name the person' }]);
+  if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+$/.test(email)) throw new DomainError(422, 'Validation failed', [{ field: 'payload.email', message: 'must name the person' }]);
   return email.toLowerCase();
 }
 
@@ -162,7 +162,7 @@ export function receiveEvent(db: Database.Database, body: string, signature: str
   } catch {
     throw new DomainError(400, 'Not JSON');
   }
-  const type = typeof parsed.event_type === 'string' ? parsed.event_type : '';
+  const type = typeof parsed?.event_type === 'string' ? parsed.event_type : '';
   const sub = db.prepare('SELECT secret FROM event_subscriptions WHERE event_type = ?').get(type) as { secret: string } | undefined;
   // Unknown type and bad signature answer alike: a guess learns nothing.
   if (!sub || !signatureMatches(body, sub.secret, signature)) throw new DomainError(401, 'Signature does not match');
@@ -186,18 +186,22 @@ export function receiveEvent(db: Database.Database, body: string, signature: str
       limited += 1;
       continue;
     }
-    const run = queueRun(db, w.id, 'event', `event:${ref}`, 'event');
-    if (!run) continue; // delivered before
-    db.prepare('INSERT INTO run_causes (run_id, event_type, module, action, resource, at, ref) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-      run.id,
-      type,
-      w.schedule.module,
-      w.schedule.action,
-      resource,
-      at,
-      ref,
-    );
-    queued += 1;
+    // With its cause or not at all: the event is not delivered to it a second time.
+    const fresh = db.transaction(() => {
+      const run = queueRun(db, w.id, 'event', `event:${ref}`, 'event');
+      if (!run) return false; // delivered before
+      db.prepare('INSERT INTO run_causes (run_id, event_type, module, action, resource, at, ref) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+        run.id,
+        type,
+        w.schedule.module,
+        w.schedule.action,
+        resource,
+        at,
+        ref,
+      );
+      return true;
+    })();
+    if (fresh) queued += 1;
   }
   return { queued, limited };
 }

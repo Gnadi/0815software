@@ -1,4 +1,5 @@
 import type { SessionConfig } from './auth.js';
+import { demoDataFromEnv } from './guard.js';
 import { parseServiceCallers, type ServiceCaller } from './callers.js';
 import { throttleConfigFromEnv, type ThrottleConfig } from './throttle.js';
 import { oauthConfigFromEnv, type OAuthConfig } from './oauth.js';
@@ -49,6 +50,8 @@ export interface ServerConfig {
    * `/api/directory/holders`, scope `directory`.
    */
   callers: ServiceCaller[];
+  /** AUTH_EVENT_RETENTION_DAYS: how long the sign-in log with its IP addresses is kept (default 180). */
+  authEventRetentionDays: number;
   /**
    * The customer's own organization and its first owner (OWNER_ORG,
    * OWNER_EMAIL, OWNER_PASSWORD), created on start while that organization
@@ -89,13 +92,6 @@ function firstOwnerFromEnv(env: NodeJS.ProcessEnv): FirstOwner | null {
   if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new Error(`OWNER_EMAIL "${email}" is not an email address`);
   if (password.length < MIN_OWNER_PASSWORD) throw new Error(`OWNER_PASSWORD must be at least ${MIN_OWNER_PASSWORD} characters`);
   return { org, orgName: env.OWNER_ORG_NAME?.trim() || org, email: email.toLowerCase(), password };
-}
-
-function demoDataFromEnv(env: NodeJS.ProcessEnv): boolean {
-  const raw = (env.DEMO_DATA ?? '').trim();
-  if (raw === '') return env.NODE_ENV !== 'production';
-  if (raw === 'true' || raw === 'false') return raw === 'true';
-  throw new Error(`DEMO_DATA must be true or false — got ${JSON.stringify(raw)}`);
 }
 
 /**
@@ -195,6 +191,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       : null,
     leavers: env.WORKFLOW_URL ? { url: env.WORKFLOW_URL, serviceToken: env.PLATFORM_SERVICE_TOKEN ?? 'dev-service-token' } : null,
     callers: parseServiceCallers(env.SERVICE_CALLERS, env),
+    authEventRetentionDays: numberFromEnv('AUTH_EVENT_RETENTION_DAYS', env.AUTH_EVENT_RETENTION_DAYS, 180, 1, 3650),
     oauthResources: resourcesFromEnv(env.OAUTH_RESOURCES),
     redirectAllowlist: (env.OAUTH_REDIRECT_ALLOWLIST ?? '')
       .split(',')

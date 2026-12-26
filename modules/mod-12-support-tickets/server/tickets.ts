@@ -28,7 +28,7 @@ import type { Page, PageResult } from './paging.js';
 import { csatStats, ratingsOf, rateableResolution } from './csat.js';
 
 /** A LIKE pattern that matches the term literally — see the ESCAPE clauses below. */
-function likeTerm(term: string): string {
+export function likeTerm(term: string): string {
   return `%${term.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
 }
 
@@ -67,6 +67,8 @@ interface TicketStoredRow {
   subject: string;
   body: string;
   created_at: string;
+  erased_at: string | null;
+  erased_by: string | null;
 }
 
 interface EventStoredRow {
@@ -85,6 +87,13 @@ function getTicketRow(db: Database.Database, ref: string): TicketStoredRow {
     db.prepare('SELECT * FROM tickets WHERE ref = ?').get(ref) as TicketStoredRow | undefined,
     'Ticket',
   );
+}
+
+/** A ticket that still takes something. An erased one is a record of times, with nobody to answer (server/erase.ts). */
+function getLiveTicketRow(db: Database.Database, ref: string): TicketStoredRow {
+  const ticket = getTicketRow(db, ref);
+  if (ticket.erased_at !== null) throw new DomainError(409, `The requester of ${ref} was erased; the ticket takes nothing more`);
+  return ticket;
 }
 
 function toEvent(row: EventStoredRow, files: Map<number, AttachmentInfo[]>): TicketEvent {
@@ -146,6 +155,8 @@ export interface DerivedState {
   updated_at: string;
   /** When it waited on the requester: [entered pending, left it — null while it still does]. */
   pending: [string, string | null][];
+  /** When it lay resolved before somebody reopened it: [resolved, reopened]. */
+  settled: [string, string][];
 }
 
 /**
@@ -155,7 +166,8 @@ export interface DerivedState {
  *   priority  the created event's channel payload, walked by priority_change
  *   assignee  the latest assignment event
  *   first_response_at  the earliest PUBLIC comment authored by an AGENT
- *   resolved_at        the earliest time the ticket entered `resolved`
+ *   resolved_at        when it entered `resolved`, for as long as it holds: a
+ *                      reopened ticket is unresolved again
  */
 export function deriveState(events: TicketEvent[], createdAt: string): DerivedState {
   let status: Status = INITIAL_STATUS;
@@ -166,6 +178,7 @@ export function deriveState(events: TicketEvent[], createdAt: string): DerivedSt
   let resolvedAt: string | null = null;
   let updatedAt = createdAt;
   const pending: [string, string | null][] = [];
+  const settled: [string, string][] = [];
 
   for (const ev of events) {
     updatedAt = ev.created_at;
@@ -180,6 +193,10 @@ export function deriveState(events: TicketEvent[], createdAt: string): DerivedSt
           if (ev.payload.to === 'pending' && status !== 'pending') pending.push([ev.created_at, null]);
           status = ev.payload.to;
           if (ev.payload.to === 'resolved' && resolvedAt === null) resolvedAt = ev.created_at;
+          if (ev.payload.to !== 'resolved' && ev.payload.to !== 'closed' && resolvedAt !== null) {
+            settled.push([resolvedAt, ev.created_at]);
+            resolvedAt = null;
+          }
         }
         break;
       case 'priority_change':
@@ -207,6 +224,7 @@ export function deriveState(events: TicketEvent[], createdAt: string): DerivedSt
     resolved_at: resolvedAt,
     updated_at: updatedAt,
     pending,
+    settled,
   };
 }
 
@@ -236,6 +254,7 @@ function buildRow(
     policy: version.policy,
     policyVersion: version.id,
     pending: state.pending.map(([a, b]) => [toMs(a), b === null ? null : toMs(b)] as const),
+    settled: state.settled.map(([a, b]) => [toMs(a), toMs(b)] as const),
   });
   return {
     id: ticket.id,
@@ -250,6 +269,7 @@ function buildRow(
     channel: state.channel,
     created_at: ticket.created_at,
     updated_at: state.updated_at,
+    erased_at: ticket.erased_at,
     sla,
   };
 }
@@ -265,7 +285,8 @@ export function ticketDetail(db: Database.Database, ref: string, nowMs: number):
     first_response_at: state.first_response_at,
     resolved_at: state.resolved_at,
     events,
-    allowed_transitions: allowedTransitions(row.status),
+    erased_by: ticket.erased_by,
+    allowed_transitions: ticket.erased_at === null ? allowedTransitions(row.status) : [],
     ratings: ratingsOf(db, ticket.id),
   };
 }
@@ -327,10 +348,35 @@ function rowsFor(db: Database.Database, tickets: TicketStoredRow[], nowMs: numbe
   return tickets.map((t) => buildRow(db, t, events.get(t.id) ?? [], nowMs, versions, agents));
 }
 
+/** One ticket as the queue shows it. */
+export function ticketRow(db: Database.Database, id: number, nowMs: number): TicketRow | undefined {
+  return rowsFor(db, db.prepare('SELECT * FROM tickets WHERE id = ?').all(id) as TicketStoredRow[], nowMs)[0];
+}
+
 /** Every matching ticket — for the summary and the inbox, which need them all. */
 export function listTickets(db: Database.Database, opts: ListOpts, nowMs: number): TicketRow[] {
   const { sql, params } = ticketQuery(opts);
   return rowsFor(db, db.prepare(`${sql} ORDER BY created_at DESC, id DESC`).all(params) as TicketStoredRow[], nowMs);
+}
+
+/**
+ * What a dashboard asks: the tickets still open, in full, and how many there
+ * are in each status. Settled ones are counted by status alone — a helpdesk keeps them
+ * for good, and rebuilding the timeline of every one of them held up the queue
+ * on each refresh of each board.
+ */
+export function openTickets(db: Database.Database, range: { from?: string; to?: string }, nowMs: number): { open: TicketRow[]; byStatus: Record<Status, number> } {
+  const matching = db
+    .prepare(
+      `SELECT * FROM (${ticketQuery({}).sql})
+        WHERE (@from IS NULL OR substr(created_at, 1, 10) >= @from) AND (@to IS NULL OR substr(created_at, 1, 10) <= @to)
+        ORDER BY created_at DESC, id DESC`,
+    )
+    .all({ from: range.from ?? null, to: range.to ?? null }) as (TicketStoredRow & { d_status: Status })[];
+  const byStatus = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<Status, number>;
+  for (const t of matching) byStatus[t.d_status] += 1;
+  const open = matching.filter((t) => t.d_status !== 'resolved' && t.d_status !== 'closed');
+  return { open: rowsFor(db, open, nowMs), byStatus };
 }
 
 /** One page of the queue, and how many tickets match in all. */
@@ -486,7 +532,7 @@ export function changeStatus(
   actorType: ActorType,
   at: string,
 ): number {
-  const ticket = getTicketRow(db, ref);
+  const ticket = getLiveTicketRow(db, ref);
   const state = deriveState(eventsOf(db, ticket.id), ticket.created_at);
   if (to === state.status) {
     throw new DomainError(422, 'Validation failed', [
@@ -518,7 +564,7 @@ export function changePriority(
   actor: string,
   at: string,
 ): void {
-  const ticket = getTicketRow(db, ref);
+  const ticket = getLiveTicketRow(db, ref);
   const state = deriveState(eventsOf(db, ticket.id), ticket.created_at);
   if (to === state.priority) {
     throw new DomainError(422, 'Validation failed', [
@@ -542,7 +588,7 @@ export function assignTicket(
   actor: string,
   at: string,
 ): void {
-  const ticket = getTicketRow(db, ref);
+  const ticket = getLiveTicketRow(db, ref);
   let name: string | null = null;
   if (assigneeId !== null) {
     const agent = db.prepare('SELECT name FROM agents WHERE id = ?').get(assigneeId) as
@@ -587,14 +633,15 @@ export interface CommentInput {
 }
 
 /**
- * Append a comment, with its files. A public requester follow-up on a
- * resolved or closed ticket REOPENS it: a status_change to `open` is
- * appended right after the comment, tagged reopened. Internal notes are
+ * Append a comment, with its files. A public requester follow-up puts a
+ * ticket that is not open on the desk's side back there: a status_change to
+ * `open` is appended right after the comment — ending the wait for the
+ * requester (`pending`), or REOPENING a resolved or closed one, tagged so. Internal notes are
  * agent-only — but for mail from someone other than the requester, which
  * the mailbox keeps internal. Returns the comment's event id.
  */
 export function addComment(db: Database.Database, ref: string, input: CommentInput): number {
-  const ticket = getTicketRow(db, ref);
+  const ticket = getLiveTicketRow(db, ref);
   const state = deriveState(eventsOf(db, ticket.id), ticket.created_at);
   // A note from someone other than the requester is the one exception: it is
   // an agent's to judge, so it stays internal whoever wrote it.
@@ -618,12 +665,12 @@ export function addComment(db: Database.Database, ref: string, input: CommentInp
     if (input.attachments?.length) storeAttachments(db, ticket.id, eventId, input.attachments, input.at);
     // Only what the requester says publicly reopens: a note kept internal
     // (mail from another sender) is an agent's to act on.
-    if (input.actorType === 'requester' && input.visibility === 'public' && (state.status === 'resolved' || state.status === 'closed')) {
+    if (input.actorType === 'requester' && input.visibility === 'public' && state.status !== 'new' && state.status !== 'open') {
       appendEvent(db, ticket.id, {
         type: 'status_change',
         actor: input.actor,
         actorType: 'system',
-        payload: { from: state.status, to: 'open', reopened: true },
+        payload: { from: state.status, to: 'open', ...(state.status === 'pending' ? {} : { reopened: true }) },
         at: input.at,
       });
     }
@@ -632,12 +679,13 @@ export function addComment(db: Database.Database, ref: string, input: CommentInp
 }
 
 // ── Email intake matching ──────────────────────────────────────────────
-/** A ticket the given ref points at, if it exists and is NOT closed. */
+/** A ticket the given ref points at, if it exists and is neither closed nor erased. */
 export function openTicketByRef(db: Database.Database, ref: string): TicketStoredRow | null {
   const ticket = db.prepare('SELECT * FROM tickets WHERE ref = ?').get(ref) as
     | TicketStoredRow
     | undefined;
-  if (!ticket) return null;
+  // Whoever writes after an erasure is a new requester.
+  if (!ticket || ticket.erased_at !== null) return null;
   const state = deriveState(eventsOf(db, ticket.id), ticket.created_at);
   return state.status === 'closed' ? null : ticket;
 }
@@ -647,24 +695,34 @@ export function listAgents(db: Database.Database): Agent[] {
   return db.prepare('SELECT * FROM agents ORDER BY name').all() as Agent[];
 }
 
+/** Add someone to the roster, or change their name or email. */
+export function saveAgent(db: Database.Database, id: number | null, input: { name: string; email: string }): Agent {
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+  const errors: { field: string; message: string }[] = [];
+  if (name === '' || name.length > 120) errors.push({ field: 'name', message: 'Name is required (max 120 characters)' });
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(email)) errors.push({ field: 'email', message: 'A valid email address is required' });
+  if (errors.length === 0 && db.prepare('SELECT 1 FROM agents WHERE lower(email) = ? AND id IS NOT ?').get(email, id)) {
+    errors.push({ field: 'email', message: 'Another agent has this email address' });
+  }
+  if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);
+  if (id === null) {
+    id = Number(db.prepare('INSERT INTO agents (name, email, created_at) VALUES (?, ?, ?)').run(name, email, nowIso()).lastInsertRowid);
+  } else if (db.prepare('UPDATE agents SET name = ?, email = ? WHERE id = ?').run(name, email, id).changes === 0) {
+    throw new DomainError(404, 'Agent not found');
+  }
+  return db.prepare('SELECT * FROM agents WHERE id = ?').get(id) as Agent;
+}
+
 // ── SLA dashboard (all derived) ────────────────────────────────────────
 export function dashboard(db: Database.Database, nowMs: number): Dashboard {
-  const tickets = db.prepare('SELECT * FROM tickets').all() as TicketStoredRow[];
-  const versions = policyVersions(db);
-  const agents = agentNames(db);
-  const events = eventsByTicket(db, null);
-  const rows = tickets.map((t) => buildRow(db, t, events.get(t.id) ?? [], nowMs, versions, agents));
-
-  const byStatus = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<Status, number>;
+  const { open, byStatus } = openTickets(db, {}, nowMs);
   const byPriority = new Map<Priority, PriorityBucket>(
     PRIORITIES.map((p) => [p, { priority: p, open: 0, at_risk: 0, breached: 0 }]),
   );
   const totals = { open: 0, at_risk: 0, breached: 0, unassigned: 0, paused: 0 };
 
-  for (const row of rows) {
-    byStatus[row.status] += 1;
-    // "Open work" for the dashboard = anything not closed.
-    if (row.status === 'closed') continue;
+  for (const row of open) {
     const bucket = byPriority.get(row.priority)!;
     bucket.open += 1;
     totals.open += 1;

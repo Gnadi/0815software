@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { InvoiceRow } from '../../shared/types';
-import { api, ApiError } from '../api';
+import { api, ApiError, type ArchiveStatus } from '../api';
 import { fmtDate, fmtEur } from '../format';
 import { PaymentBadge, StatusBadge } from './StatusBadge';
 import { Can } from '../access';
@@ -65,6 +65,13 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
     [onOpen, onAuthLost],
   );
 
+  // A copy missing in the archive is nobody's error message at the time: the
+  // invoice went out. So it is said here until it is there.
+  const [archive, setArchive] = useState<ArchiveStatus | null>(null);
+  useEffect(() => {
+    void api.archive().then(setArchive, () => undefined);
+  }, []);
+
   const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState(0);
 
@@ -125,16 +132,21 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
+      {archive && archive.configured && archive.failing > 0 && (
+        <div className="resource__error mono" role="alert">
+          {archive.waiting} issued document(s) are not in the archive (PS-06) yet: {archive.last_error} · sent again every five minutes.
+        </div>
+      )}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search number or customer"
           className="field__input toolbar__search"
           placeholder="Search number or customer…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select className="field__input toolbar__filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
+        <select aria-label="Show" className="field__input toolbar__filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
           {FILTERS.map((f) => (
             <option key={f.value} value={f.value}>
               {f.label}

@@ -7,7 +7,7 @@ import {
   type SummaryContext,
   type SummaryItem,
 } from '../shared/summary.js';
-import { listOrders } from './orders.js';
+import { ordersToDeliver } from './orders.js';
 import type { OrderRow } from '../shared/types.js';
 import { fmtEur } from '../shared/money.js';
 
@@ -43,7 +43,7 @@ function item(row: OrderRow): SummaryItem {
     badge: BADGE[row.status],
     tone: row.status === 'partially_delivered' ? 'warn' : 'neutral',
     at: row.order_date,
-    href: `/orders/${row.id}`,
+    href: `/#order?id=${row.id}`,
   };
 }
 
@@ -61,14 +61,11 @@ export function moduleSummary(
   const applied = appliedFilters(context, SUPPORTED);
 
   // Narrowed by the order date — the day the customer committed.
-  let orders = listOrders(db);
-  if (context.from !== undefined) orders = orders.filter((row) => row.order_date >= context.from!);
-  if (context.to !== undefined) orders = orders.filter((row) => row.order_date <= context.to!);
-  const toDeliver = orders.filter((row) => row.status === 'open' || row.status === 'partially_delivered');
+  const toDeliver = ordersToDeliver(db, context);
   const { n: unbilled } = db
     .prepare(
       `SELECT COUNT(*) AS n FROM delivery_notes dn JOIN orders o ON o.id = dn.order_id
-        WHERE dn.invoiced_at IS NULL AND (? IS NULL OR o.order_date >= ?) AND (? IS NULL OR o.order_date <= ?)`,
+        WHERE dn.invoiced_at IS NULL AND dn.cancelled_at IS NULL AND (? IS NULL OR o.order_date >= ?) AND (? IS NULL OR o.order_date <= ?)`,
     )
     .get(context.from ?? null, context.from ?? null, context.to ?? null, context.to ?? null) as { n: number };
 
@@ -77,10 +74,10 @@ export function moduleSummary(
     module: MODULE_ID,
     generated_at: now().toISOString(),
     tiles: [
-      { key: 'to_deliver', label: 'To deliver', value: String(toDeliver.length), unit: 'orders', tone: toDeliver.length > 0 ? 'warn' : 'good', href: '/orders' },
-      { key: 'not_invoiced', label: 'Not invoiced', value: String(unbilled), unit: 'delivery notes', tone: unbilled > 0 ? 'warn' : 'good', href: '/orders' },
+      { key: 'to_deliver', label: 'To deliver', value: String(toDeliver.length), unit: 'orders', tone: toDeliver.length > 0 ? 'warn' : 'good', href: '/#orders' },
+      { key: 'not_invoiced', label: 'Not invoiced', value: String(unbilled), unit: 'delivery notes', tone: unbilled > 0 ? 'warn' : 'good', href: '/#orders' },
     ],
-    lists: [{ key: 'to_deliver_list', label: 'Orders to deliver', items: toDeliver.slice(0, LIST_LIMIT).map(item), href: '/orders' }],
+    lists: [{ key: 'to_deliver_list', label: 'Orders to deliver', items: toDeliver.slice(0, LIST_LIMIT).map(item), href: '/#orders' }],
     context: { supported: SUPPORTED, applied },
   };
 }

@@ -8,6 +8,8 @@ import { Pager } from './Pager';
 const PAGE_SIZE = 50;
 
 interface Props {
+  /** From the address: only tickets in this state. */
+  initialStatus?: string;
   agents: Agent[];
   onOpen: (ref: string) => void;
   onAuthLost: () => void;
@@ -28,10 +30,10 @@ function SlaLegCell({ tag, leg }: { tag: string; leg: SlaLeg }) {
   );
 }
 
-export function Queue({ agents, onOpen, onAuthLost }: Props) {
+export function Queue({ initialStatus = '', agents, onOpen, onAuthLost }: Props) {
   const [rows, setRows] = useState<TicketRow[] | null>(null);
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(initialStatus);
   const [priority, setPriority] = useState('');
   const [assignee, setAssignee] = useState('');
   const [error, setError] = useState('');
@@ -85,30 +87,30 @@ export function Queue({ agents, onOpen, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search ref, subject, requester"
           className="field__input toolbar__search"
           placeholder="Search ref, subject, requester…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select className="field__input toolbar__filter" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <select aria-label="Status" className="field__input toolbar__filter" value={status} onChange={(e) => setStatus(e.target.value)}>
           {STATUS_FILTERS.map((s) => (
             <option key={s} value={s}>
               {s ? s.toUpperCase() : 'ALL STATUS'}
             </option>
           ))}
         </select>
-        <select className="field__input toolbar__filter" value={priority} onChange={(e) => setPriority(e.target.value)}>
+        <select aria-label="Priority" className="field__input toolbar__filter" value={priority} onChange={(e) => setPriority(e.target.value)}>
           {PRIORITY_FILTERS.map((p) => (
             <option key={p} value={p}>
               {p ? p.toUpperCase() : 'ALL PRIORITY'}
             </option>
           ))}
         </select>
-        <select className="field__input toolbar__filter" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
+        <select aria-label="Assignee" className="field__input toolbar__filter" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
           <option value="">ALL ASSIGNEES</option>
           <option value="unassigned">UNASSIGNED</option>
           {agents.map((a) => (

@@ -5,11 +5,9 @@ import {
   admitService,
   checkCredentials,
   clearedCookie,
-  COOKIE_NAME,
   createToken,
   nowIso,
   parseBearer,
-  parseCookies,
   SERVICE_HEADER,
   sessionCookie,
   identityPrincipal,
@@ -17,9 +15,11 @@ import {
   verifyToken,
   type AuthConfig,
   type SeamFetch,
+  sessionCookieOf,
 } from './auth.js';
 import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
 import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
@@ -34,7 +34,9 @@ import {
 } from './prompts.js';
 import { runChat, type ChatConfig } from './chat.js';
 import { EMBED_DIMS, EMBED_MODEL, embed, embedVendor, openaiEmbedProvider } from './embeddings.js';
-import { ingestDocument, search } from './rag.js';
+import { deleteDocuments, ingestDocument, search } from './rag.js';
+import { exportSubject } from './export.js';
+import { eraseCompletion } from './retention.js';
 import { MAX_STEPS_CAP, runAgent } from './agents.js';
 import { generateImage, transcribe } from './media.js';
 import { extract, readExtractRequest } from './extract.js';
@@ -53,6 +55,7 @@ import {
   syncLocalModels,
   usage,
   updateConnection,
+  testModel,
   updateModel,
   vendorModels,
   type ModelsContext,
@@ -116,11 +119,11 @@ export function createApp(opts: AppOptions): express.Express {
   const { db, auth, now = Date.now } = opts;
   const chatConfig: ChatConfig = {
     anthropicApiKey: opts.anthropicApiKey ?? null,
-    anthropicModel: opts.anthropicModel ?? 'claude-sonnet-5',
+    anthropicModel: opts.anthropicModel ?? 'claude-sonnet-5-6',
     openaiApiKey: opts.openaiApiKey ?? null,
     openaiModel: opts.openaiModel ?? 'gpt-4o-mini',
     geminiApiKey: opts.geminiApiKey ?? null,
-    geminiModel: opts.geminiModel ?? 'gemini-1.5-flash',
+    geminiModel: opts.geminiModel ?? 'gemini-3.8-flash',
     ollamaBaseUrl: opts.ollamaBaseUrl ?? null,
     ollamaModel: opts.ollamaModel ?? 'llama3.1',
     kimiApiKey: opts.kimiApiKey ?? null,
@@ -185,7 +188,7 @@ export function createApp(opts: AppOptions): express.Express {
   const requireCaller =
     (scope: string) =>
     (req: Request, res: Response, next: NextFunction): void => {
-      const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+      const token = parseBearer(req.headers.authorization) ?? sessionCookieOf(req);
       if (token && verifyToken(auth, token)) {
         res.locals.actor = auth.username;
         next();
@@ -203,7 +206,7 @@ export function createApp(opts: AppOptions): express.Express {
       }
       if (token && auth.identityUrl) {
         const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-        void verifyIdentityToken(auth.identityUrl, token, doFetch)
+        void verifyIdentityToken(auth.identityUrl, auth.identityOrg, token, doFetch)
           .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
           .catch(() => res.status(401).json({ error: 'Authentication required' }));
         return;
@@ -218,7 +221,7 @@ export function createApp(opts: AppOptions): express.Express {
    * PS-04 while they could administer PS-02, PS-03, PS-05…
    */
   const requireAdmin = (req: Request, res: Response, next: NextFunction): void => {
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+    const token = parseBearer(req.headers.authorization) ?? sessionCookieOf(req);
     if (token && verifyToken(auth, token)) {
       res.locals.actor = auth.username;
       next();
@@ -226,7 +229,7 @@ export function createApp(opts: AppOptions): express.Express {
     }
     if (token && auth.identityUrl) {
       const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void identityPrincipal(auth.identityUrl, token, doFetch)
+      void identityPrincipal(auth.identityUrl, auth.identityOrg, token, doFetch)
         .then((actor) => {
           if (actor === null) {
             res.status(401).json({ error: 'Authentication required' });
@@ -304,6 +307,9 @@ export function createApp(opts: AppOptions): express.Express {
       provider,
       model: typeof b.model === 'string' ? b.model : undefined,
       idempotencyKey: typeof b.idempotency_key === 'string' ? b.idempotency_key : null,
+      personalData: b.personal_data === true,
+      keepContent: b.keep_content !== false,
+      caller: callerOf(res, b),
       now: now(),
     });
     res.json(response);
@@ -367,6 +373,10 @@ export function createApp(opts: AppOptions): express.Express {
     const id = idParam(req);
     if (id === null) fail(404, 'Model not found');
     res.json({ model: updateModel(models, res.locals.actor as string, id, body(req)) });
+  });
+
+  app.post('/api/models/:id/test', waitsOnModel(1), requireAdmin, async (req, res) => {
+    res.json(await testModel(models, res.locals.actor as string, Number(req.params.id)));
   });
 
   app.get('/api/connections', requireAdmin, (_req, res) => {
@@ -486,6 +496,17 @@ export function createApp(opts: AppOptions): express.Express {
   // ── Completions log ────────────────────────────────────────────────
   // Paged: one row per model call. It used to stop at the newest 100 with no
   // way to reach older ones.
+  /**
+   * Subject access / portability: everything this service holds about one
+   * person (server/export.ts). A caller granted `export` — the operator's own
+   * token (deploy/export-subject.mjs), or the admin.
+   */
+  app.get('/api/export', requireCaller('export'), (req, res) => {
+    const subject = typeof req.query.subject === 'string' ? req.query.subject.trim() : '';
+    if (!subject) fail(422, 'subject query parameter is required');
+    res.json(exportSubject(db, subject, nowIso(now())));
+  });
+
   app.get('/api/completions', requireCaller('completions'), (req, res) => {
     const { limit, offset } = pageParams(req.query as Record<string, unknown>);
     const rows = db
@@ -505,6 +526,14 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ completion: row });
   });
 
+  // Its text goes, before the retention would take it; that it was asked, and
+  // what it cost, stays.
+  app.delete('/api/completions/:id', requireCaller('completions'), (req, res) => {
+    const id = idParam(req);
+    if (!id || !eraseCompletion(db, id, now())) fail(404, 'Completion not found');
+    res.status(204).end();
+  });
+
   // ── RAG ────────────────────────────────────────────────────────────
   app.post('/api/rag/documents', requireCaller('rag'), (req, res) => {
     const b = body(req);
@@ -519,6 +548,18 @@ export function createApp(opts: AppOptions): express.Express {
     const query = reqText(b, 'query', 20000);
     const k = Number.isInteger(b.k) ? (b.k as number) : 3;
     res.json({ results: search(db, collection, query, k, now()) });
+  });
+
+  app.delete('/api/rag/documents/:id', requireCaller('rag'), (req, res) => {
+    const id = idParam(req);
+    if (!id || deleteDocuments(db, { id }) === 0) fail(404, 'Document not found');
+    res.status(204).end();
+  });
+
+  app.delete('/api/rag/collections/:collection', requireCaller('rag'), (req, res) => {
+    const deleted = deleteDocuments(db, { collection: req.params.collection as string });
+    if (deleted === 0) fail(404, 'Collection not found');
+    res.json({ deleted });
   });
 
   // ── Agents · images · speech ───────────────────────────────────────
@@ -582,11 +623,9 @@ export function createApp(opts: AppOptions): express.Express {
       res.status(err.status).json({ error: err.message, details: err.details });
       return;
     }
-    // The JSON parser's own refusals (too large, malformed) are the caller's
-    // mistake and say so, rather than surfacing as a 500.
-    const status = (err as { status?: unknown }).status;
-    if (typeof status === 'number' && status >= 400 && status < 500) {
-      res.status(status).json({ error: status === 413 ? 'The request is too large' : 'The request body is not valid JSON' });
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

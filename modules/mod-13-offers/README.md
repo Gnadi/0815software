@@ -16,7 +16,7 @@ Self-contained: one `package.json`, no external services, no SaaS, AGPL-3.0.
 - **Customers** — CRUD master data (name, contact person, email, address,
   VAT id). A customer with offers is **archived, never hard-deleted**.
 - **Offers** — a customer + a title + line items (description, quantity,
-  unit net price in cents, VAT rate 0/10/20 %, optional per-line discount
+  unit net price in cents, VAT rate of the seller's country, optional per-line discount
   %) + a validity date + optional intro/terms text. Money totals are
   **always derived from the lines**, never stored.
 - **Lifecycle** — `draft → sent → accepted / rejected`, plus `expired`
@@ -46,8 +46,8 @@ Self-contained: one `package.json`, no external services, no SaaS, AGPL-3.0.
 - No conversion to invoices, order management, payments or dunning (that
   is MOD-04 Invoice & Billing).
 - No product catalogue / price book — line items are typed per offer.
-- No multi-currency (EUR only) and no configurable VAT rates beyond
-  0 / 10 / 20 %.
+- No multi-currency (EUR only) and no VAT rates beyond Austria's (0 / 4.9 /
+  10 / 13 / 20 %) and Germany's (0 / 7 / 19 %).
 - No e-signature, no PDF/A, no digital certificates.
 - No file uploads / attachments.
 
@@ -61,7 +61,7 @@ npm run build      # type-check client + server, bundle the client
 npm start          # serve API + built UI on http://localhost:3013
 ```
 
-First start seeds an example dataset (5 customers, 12 offers across every
+In development (in production only with `DEMO_DATA=true`) the first start seeds an example dataset (5 customers, 12 offers across every
 status and two years, including an expired offer, accepted offers and one
 revision chain). Log in with the local-dev default **admin / admin**.
 
@@ -107,8 +107,13 @@ SQLite (better-sqlite3, WAL, foreign keys on). Five tables:
     un-numbered sent offer, cannot exist.
   - `(status = 'draft') = (sent_at IS NULL)`.
   - a non-draft always has a `valid_until`.
+  - `recipient` and `sender` (JSON) hold who it went to and our letterhead as sent.
 - **`offer_lines`** — `id, offer_id, position, description, quantity,
-  unit_price_cents, vat_rate (0/10/20), discount_percent (0..100)`.
+  unit_price_cents, vat_rate (0/4.9/7/10/13/19/20), discount_percent (0..100)`.
+- **`offer_followups`** — append-only: what other modules made of an accepted
+  offer (`ordered` in MOD-17, `billed` and `bill_withdrawn` in MOD-04), with
+  the person. Shown under the timeline; it changes no status here, only the
+  "ready to bill" list of the summary.
 - **`offer_events`** — append-only status timeline: `id, offer_id, event
   (created/sent/accepted/rejected/withdrawn/superseded/revised), actor,
   note, created_at`.
@@ -158,7 +163,7 @@ withdrawn / superseded offer keeps its number forever.
 ### Validity & expiry
 
 Every sent offer has a `valid_until` date. An offer whose validity date is
-strictly before "today" reads as **expired** — a derived status, computed
+strictly before "today" cannot be sent (`422`), and once sent reads as **expired** — a derived status, computed
 against an injectable clock (the tests move the clock both directions; the
 app uses today in `BUSINESS_TIMEZONE`, not the UTC date — at 00:30 in Vienna
 UTC still has yesterday, `test/business-date.test.ts`). Accepting or
@@ -167,10 +172,15 @@ rejecting an expired offer is a `409`.
 ### Immutability & revisions
 
 A sent offer is immutable: any edit to its lines, validity or text is a
-`409`. To change it, create a **revision** — a fresh draft that copies the
-content and points back at the original through `supersedes_id`. The
-original moves to `superseded` (keeping its number) and points forward.
-The chain is append-only: an already-superseded offer cannot be revised
+`409`. The recipient and our own letterhead are fixed with it (`recipient`,
+`sender`): a customer who moves, or our new address, changes neither the PDF
+nor whom MOD-17 and MOD-04 are told was the customer. To change an offer,
+create a **revision** — a fresh draft that copies the content and points back
+at the original through `supersedes_id`; a validity date that has passed is not
+copied. The customer still holds the original, so it stays valid until the
+revision is **sent**; then it moves to `superseded` (keeping its number) and
+points forward. Deleting the draft changes nothing about it. Accepted in the
+meantime, it wins: the revision can no longer be sent (`409`). The chain is append-only: an already-superseded offer cannot be revised
 again. Only a **sent** offer is revised (an expired one included); an
 accepted or rejected offer is final (`409`) — a revision of an accepted
 offer could be accepted and invoiced a second time.
@@ -226,6 +236,7 @@ Admin routes require the session cookie (`mod13_session`) from
 
 | Method & path                       | Purpose                                        |
 | ----------------------------------- | ---------------------------------------------- |
+| `GET /api/vat-rates`                | What the seller's country charges (by its VAT id: `shared/vat.ts`), and the standard rate a new line and an imported deal start with |
 | `GET /api/customers`                | List (`?search=`, `?archived=1`)               |
 | `POST /api/customers`               | Create                                         |
 | `GET /api/customers/:id`            | Read                                           |
@@ -248,7 +259,7 @@ Admin routes require the session cookie (`mod13_session`) from
 | `POST /api/offers/:id/withdraw`  | Withdraw a sent offer (keeps its number)         |
 | `POST /api/offers/:id/accept`    | Record acceptance (staff-side)                   |
 | `POST /api/offers/:id/reject`    | Record rejection (staff-side)                    |
-| `POST /api/offers/:id/revise`    | Create a revision (supersedes the original)      |
+| `POST /api/offers/:id/revise`    | Draft a revision (supersedes the original once sent) |
 | `GET /api/offers/:id/pdf`        | Offer PDF                                         |
 | `GET /api/stats`                 | Derived dashboard figures (`?period=YYYY`)       |
 
@@ -276,8 +287,8 @@ with a `details` array of `{ field, message }`).
 
 - **Client** — Vite + React 19 + TypeScript (strict). Hand-rolled CSS in
   the 0815 token idiom; no component or router libraries.
-- **Server** — Express 5 + better-sqlite3. Stateless HMAC session cookie
-  (single admin from env vars) and HMAC offer tokens.
+- **Server** — Express 5 + better-sqlite3. A signed session cookie naming
+  a row in the database, so signing out ends it, and stateless HMAC offer tokens.
 - **PDF** — a ~250-line hand-rolled PDF 1.4 writer (base-14 fonts, WinAnsi,
   uncompressed streams). No PDF dependency.
 - **Tests** — Vitest + Supertest against an in-memory database, driving the
@@ -407,9 +418,13 @@ method needs `edit`. This module needs no rule beyond the method default and sig
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
+
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
+`GET /api/summary`, for the modules `PEER_CALLERS` lists, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

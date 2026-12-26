@@ -27,15 +27,11 @@ export interface PlatformConfig {
   bucket?: string;
 }
 
-export interface DocumentUploadInfo {
-  actor: string;
+export interface IndexInfo {
   docId: number;
   matterId: number;
-  version: number;
-  bytes: Buffer;
-  contentType: string;
   title: string;
-  /** The text read out of the version, for PS-09. */
+  /** The text read out of the current version. */
   text: string;
 }
 
@@ -49,23 +45,30 @@ export interface AuditEntry {
 /** What became of each copy outside the module when a document went away. */
 export type MirrorOutcome = Record<string, 'removed' | 'failed' | 'not configured'>;
 
+/** The four copying calls reject when the service did not take it; server/mirror.ts tries again. */
 export interface PlatformHooks {
-  documentUploaded(info: DocumentUploadInfo): Promise<void>;
-  /** Drop the copies outside the module: PS-09 always, PS-06 when `versions` is given. */
-  documentRemoved(docId: number, versions?: number[]): Promise<MirrorOutcome>;
+  filesConfigured: boolean;
+  searchConfigured: boolean;
+  /** `retainUntil`: the last day (YYYY-MM-DD) PS-06 lets nobody replace or delete the copy; undefined without a retention class. */
+  putVersion(docId: number, version: number, bytes: Buffer, contentType: string, retainUntil?: string): Promise<void>;
+  removeVersion(docId: number, version: number): Promise<void>;
+  indexDocument(info: IndexInfo): Promise<void>;
+  unindexDocument(docId: number): Promise<void>;
   audit(entry: AuditEntry): Promise<void>;
 }
 
+const standalone = async (): Promise<void> => {
+  /* standalone */
+};
+
 export const noopPlatform: PlatformHooks = {
-  async documentUploaded() {
-    /* standalone */
-  },
-  async documentRemoved() {
-    return {};
-  },
-  async audit() {
-    /* standalone */
-  },
+  filesConfigured: false,
+  searchConfigured: false,
+  putVersion: standalone,
+  removeVersion: standalone,
+  indexDocument: standalone,
+  unindexDocument: standalone,
+  audit: standalone,
 };
 
 /** PS-09 gets enough text to find a document by, not a second archive. */
@@ -88,63 +91,44 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
     }
   };
 
+  /** Gone already is what we wanted. */
+  const gone = (err: unknown): void => {
+    if (!(err instanceof ServiceError && err.status === 404)) throw err;
+  };
+
   return {
     audit,
+    filesConfigured: files !== null,
+    searchConfigured: searchClient !== null,
 
-    async documentUploaded(info: DocumentUploadInfo): Promise<void> {
-      if (files) {
-        try {
-          if (!bucketReady) {
-            await files.createBucket(bucket).catch((err) => {
-              // A 409 just means the bucket already exists — ignore it.
-              if (!(err instanceof ServiceError) || err.status !== 409) throw err;
-            });
-            bucketReady = true;
-          }
-          await files.put(bucket, `${info.docId}/v${info.version}`, info.bytes, { content_type: info.contentType });
-        } catch (err) {
-          console.warn('[mod-09] file mirror failed:', err);
-        }
+    async putVersion(docId, version, bytes, contentType, retainUntil) {
+      if (!files) return;
+      if (!bucketReady) {
+        await files.createBucket(bucket).catch((err) => {
+          // A 409 just means the bucket already exists — ignore it.
+          if (!(err instanceof ServiceError) || err.status !== 409) throw err;
+        });
+        bucketReady = true;
       }
-      await audit({ actor: info.actor, action: 'document.uploaded', resource: `document:${info.docId}`, metadata: { version: info.version, title: info.title } });
-      if (searchClient) {
-        try {
-          await searchClient.index({
-            collection: 'documents',
-            id: String(info.docId),
-            title: info.title,
-            body: info.text.slice(0, MAX_INDEXED_CHARS),
-            facets: { matter: String(info.matterId) },
-          });
-        } catch (err) {
-          console.warn('[mod-09] search index failed:', err);
-        }
-      }
+      await files.put(bucket, `${docId}/v${version}`, bytes, { content_type: contentType, ...(retainUntil !== undefined && { retain_until: retainUntil }) });
     },
 
-    async documentRemoved(docId: number, versions?: number[]): Promise<MirrorOutcome> {
-      const outcome: MirrorOutcome = { search: 'not configured', files: 'not configured' };
-      if (searchClient) {
-        try {
-          await searchClient.remove('documents', String(docId));
-          outcome.search = 'removed';
-        } catch (err) {
-          // Gone already is what we wanted.
-          outcome.search = err instanceof ServiceError && err.status === 404 ? 'removed' : 'failed';
-        }
-      }
-      if (files && versions) {
-        outcome.files = 'removed';
-        for (const v of versions) {
-          try {
-            await files.remove(bucket, `${docId}/v${v}`);
-          } catch (err) {
-            if (!(err instanceof ServiceError && err.status === 404)) outcome.files = 'failed';
-          }
-        }
-      }
-      if (!versions) delete outcome.files;
-      return outcome;
+    async removeVersion(docId, version) {
+      await files?.remove(bucket, `${docId}/v${version}`).catch(gone);
+    },
+
+    async indexDocument(info) {
+      await searchClient?.index({
+        collection: 'documents',
+        id: String(info.docId),
+        title: info.title,
+        body: info.text.slice(0, MAX_INDEXED_CHARS),
+        facets: { matter: String(info.matterId) },
+      });
+    },
+
+    async unindexDocument(docId) {
+      await searchClient?.remove('documents', String(docId)).catch(gone);
     },
   };
 }

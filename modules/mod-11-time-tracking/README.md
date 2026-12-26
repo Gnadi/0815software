@@ -15,21 +15,27 @@ suite proves each of them:
    entry stores a positive integer number of minutes (a CHECK forbids
    0/negative and caps one entry at 24h). The billable amount is always
    recomputed as `round(minutes × rate_cents ÷ 60)` from the project's
-   current rate by one shared function — so hours, amounts and rollups
+   rate **on that day** by one shared function — so hours, amounts and rollups
    can never drift. Money is computed from **exact minutes**, not from
    the 2-decimal hours shown to payroll, so display rounding never leaks
-   into a billed figure.
+   into a billed figure. A changed rate holds from a day on (today unless
+   another is named): hours worked before keep theirs, so an approved week
+   and its exports never change price (`test/project-rates.test.ts`).
 2. **A day cannot exceed 24 hours.** The sum of all of one
    (employee, date)'s entries is capped at 1440 minutes; the check runs
    in a transaction across every entry, so it holds no matter how the
    minutes are split up.
-3. **Approved weeks are locked.** Entries roll up into a per-(employee,
-   week) timesheet with a `draft → submitted → approved` lifecycle. Once
-   a week is approved, any insert/edit/delete touching it is a 409;
-   rejecting a submitted week returns it to draft and records the reason.
-   Every transition writes an append-only status event (who / when /
-   note). Nobody approves or rejects their own week (403, as for leave
-   and claims; `test/ownership.test.ts`).
+3. **Submitted and approved weeks are locked.** Entries roll up into a
+   per-(employee, week) timesheet with a `draft → submitted → approved`
+   lifecycle. From submitting on, any insert/edit/delete touching the week
+   is a 409, so what is approved is what was handed in; withdrawing or
+   rejecting a submitted week returns it to draft. Every transition writes
+   an append-only status event (who / when / note), every change to an
+   entry a `time_entry_events` row (before / after / who). Nobody decides
+   about themselves: not their week, leave or claim, and no manager books
+   their own leave days, flexitime or contract hours, or changes the address
+   on their own record that says it is theirs (403;
+   `test/ownership.test.ts`).
 4. **Leave days and balances are derived, never stored.** What a request
    costs is counted from its dates, the person's work days and the
    holiday calendar; the vacation balance is the entitlement ledger minus
@@ -51,7 +57,8 @@ suite proves each of them:
    append-only; a claim fixes the rates known, the per diem mode and the
    time zone when it is submitted, so a correction never re-prices what
    was decided or paid. Claimed items are locked, nobody decides their own
-   claim, and one till receipt is claimed once. See [Expenses](#expenses).
+   claim, one till receipt is claimed once, and nobody is on two trips at
+   the same time (409) or paid for one that has not ended (422). See [Expenses](#expenses).
 
 ## Stack
 
@@ -71,7 +78,7 @@ That's all — no CDN, no external services, no telemetry.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-11-time-tracking
@@ -95,23 +102,28 @@ npm run build
 npm start             # http://localhost:3011
 ```
 
-The server seeds an empty database automatically on first start, so
+In development the server seeds an empty database on first start, so
 `npm run seed` is optional. No binary database file is committed; delete
 `data.db` at any time to start fresh.
 
+In production it starts empty: example data loads there only with
+`DEMO_DATA=true` (a public demo) — `server/guard.ts`.
+
 ## Data model
 
-Fourteen tables, no stored derived state:
+Fifteen tables, no stored derived state:
 
 ```
 projects          name, client, billable_default, rate_cents, active,
                   budget_minutes?                                      (CRUD via UI/API)
+project_rates     project, valid_from, rate_cents, actor               (append-only; `projects.rate_cents` is
+                                                                       the rate before the first of these)
 tasks             project, name, active, status, assignee?, due_date?,
                   estimate_minutes?, milestone?, description?          (optional, per project)
 milestones        project, name, due_date                              (reached is derived)
 task_events       task, from/to status, actor, note                    (append-only history)
 employees         name, email                                          (email = the person's login)
-work_schedules    employee, valid_from, weekly_minutes?, work_days     (append-only, one row per change)
+work_schedules    employee, valid_from, weekly_minutes?, work_days, removed   (append-only; the newest row for a date holds — view work_schedules_in_force)
 flex_entries      employee, kind, minutes, effective_date, note, actor (append-only ledger)
 time_entries      employee, project, task?, entry_date, minutes,
                   billable, note                                       (minutes = positive integer)
@@ -152,14 +164,15 @@ week rollups are all derived by query from the entries.
   Monday–Sunday window (`week_start` is the Monday). Submitting requires
   at least one entry. Only a draft can be submitted, only a submitted
   week can be approved or rejected — anything else is a `409`.
-- **Approval locks the week.** While a week is `approved`, inserting,
-  editing or deleting any entry in it (or moving an entry into/out of it)
-  is a `409`. **Rejecting** a submitted week sets it back to `draft` and
+- **Submitting locks the week.** While a week is `submitted` or
+  `approved`, inserting, editing or deleting any entry in it (or moving an entry into/out of it)
+  is a `409`. **Withdrawing** a submitted week (the person, or a manager)
+  makes it a `draft` again; **rejecting** it sets it back to `draft` and
   appends a `reject` event with the reviewer's note — so the entries are
   editable again and the rejection is on record. (Approved is terminal
   in this build: to change an approved week, reject is not available —
   reopen support is intentionally out of scope; see below.)
-- **Audit trail**: every submit/approve/reject writes a
+- **Audit trail**: every submit/withdraw/approve/reject writes a
   `timesheet_events` row (`actor` = the admin username, timestamp, and
   optional note). These rows are never updated or deleted.
 
@@ -274,8 +287,9 @@ is the catalogue's PWA copy-in (`src/pwa/`, `scripts/pwa-plugin.mjs`).
 - **Employees** — name, login email, the working-time model from a date
   on, and the vacation entitlement ledger per year.
 - **Auth** — a local admin login from env vars, or sign-in through PS-01
-  with per-person access levels; stateless HMAC-signed session cookie
-  (HttpOnly, SameSite=Lax, optional Secure).
+  with per-person access levels; signed session
+  cookie naming a row in this database, so signing out ends it (HttpOnly, SameSite=Lax,
+  optional Secure).
 
 ## Configuration
 
@@ -292,7 +306,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `COOKIE_SECURE`     | `false`                | Set `true` behind HTTPS             |
 | `NOTIFICATION_URL`  | —                      | PS-03 Notification Hub: the reminders switched on in Settings, and the expense mails (decisions, payout account changes, new claims) |
 | `PLATFORM_SERVICE_TOKEN` | This module's own token towards the Platform Services; each service grants it only the scopes this module calls (its `SERVICE_CALLERS`). — |
-| `PEER_TOKEN` | The stack-wide token modules present to each other (summary, inbox, transfers, shell handoff); never sent to a service. Unset: those routes are closed. | The machine token: MOD-04 uses it to take approved expense claims over (unset: those routes are closed) |
+| `PEER_TOKEN` | What this module presents to other modules; never sent to a service. `PEER_CALLERS` is the other direction: who may ask this one (summary, inbox, transfers, last working day, shell sign-in), by the hash of their token. Both unset: those routes are closed. | The machine token: MOD-04 uses it to take approved expense claims over (unset: those routes are closed) |
 | `REMINDER_TICK_SECONDS` | `300`              | How often the reminder tick looks for what is due (30–86400) |
 | `BUSINESS_TIMEZONE` | `Europe/Berlin`        | Zone "today" is read in until a time zone is saved in Settings; an unknown zone stops the start |
 | `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on ([MCP tools](#mcp-tools)) |
@@ -315,6 +329,7 @@ GET    /api/me
 
 GET    /api/projects                    ?active=1 → active only
 POST   /api/projects                    {name, client?, billable_default?, rate_cents?, active?}
+PUT    /api/projects/:id                the same + rate_valid_from? (the day a changed rate starts; default today)
 GET    /api/projects/:id
 PUT    /api/projects/:id
 DELETE /api/projects/:id                409 if the project has entries (archive instead)
@@ -334,25 +349,32 @@ GET    /api/my-tasks                     ?done=1 → the signed-in person's task
 GET    /api/employees
 POST   /api/employees                    {name, email?, work_days?}   work_days "12345" = Mon–Fri
 GET    /api/employees/:id
-PUT    /api/employees/:id
+PUT    /api/employees/:id                {name, email?, left_on?}  left_on: the last day; null takes it back, left out it stays
+PUT    /api/directory/last-day           {email, last_day|null, actor}  MOD-05 only (peer scope `employment`)
 DELETE /api/employees/:id                409 if the employee has entries or leave on record
+POST   /api/employees/:id/erase          take the person out, keep hours and amounts; 409 with the date
+                                         while the retention period runs, or with an open claim  (manage)
 GET    /api/employees/:id/entitlements    ?year= → the ledger
 POST   /api/employees/:id/entitlements    {year, kind: allowance|carryover|adjustment, days, note?}  (manage)
-GET    /api/employees/:id/schedules       the working-time models, oldest first
-POST   /api/employees/:id/schedules       {valid_from, weekly_minutes|null, work_days, note?}  (manage)
+GET    /api/employees/:id/schedules       the working-time models in force, oldest first, and what was corrected
+POST   /api/employees/:id/schedules       {valid_from, weekly_minutes|null, work_days, note?, correct?}  (manage; correct: replaces the one from that date, note required)
+POST   /api/employees/:id/schedules/remove {valid_from, note}  (manage; one entered from the wrong date)
 GET    /api/employees/:id/flex-entries    the flexitime ledger
 POST   /api/employees/:id/flex-entries    {kind: opening|adjustment|payout, minutes, effective_date?, note?}  (manage)
 
 GET    /api/day                          ?employee_id=&date= → day grid + totals
 POST   /api/entries                      {employee_id, project_id, task_id?, entry_date,
-                                          minutes, billable?, note?}   422 on bad minutes / over-cap
+                                          minutes, billable?, note?, client_id?}   422 on bad minutes / over-cap;
+                                          → 201, or 200 with the first entry for a known client_id
 GET    /api/entries/:id
-PUT    /api/entries/:id                   409 if the (old or new) week is approved
-DELETE /api/entries/:id                   409 if the week is approved
+GET    /api/entries/:id/changes           what it was before and after each change, and by whom
+PUT    /api/entries/:id                   409 if the (old or new) week is submitted or approved
+DELETE /api/entries/:id                   409 if the week is submitted or approved
 
 GET    /api/timesheets                    ?employee_id= → week rows with status + totals
 GET    /api/timesheets/:employeeId/:weekStart   week detail (entries, rollup, events)
 POST   /api/timesheets/submit             {employee_id, week_start}  draft → submitted
+POST   /api/timesheets/withdraw           {employee_id, week_start}  submitted → draft, by the person or a manager
 POST   /api/timesheets/approve            {employee_id, week_start, note?}  submitted → approved
 POST   /api/timesheets/reject             {employee_id, week_start, note?}  submitted → draft
 
@@ -368,6 +390,8 @@ GET    /api/leave/requests/:id            request + its history
 POST   /api/leave/requests/:id/approve    {note?}   manage, never one's own
 POST   /api/leave/requests/:id/reject     {note}    manage, never one's own; says why
 POST   /api/leave/requests/:id/withdraw   own or manage; approved leave only before it begins
+POST   /api/leave/requests/:id/correct    {end_date | cancel: true, note}   manage, never one's own; approved only
+POST   /api/leave/requests/:id/certificate   manage, never one's own; sick leave during vacation
 GET    /api/leave/balance                 ?employee_id=&year= → entitled/taken/pending/remaining/free
 GET    /api/leave/calendar                ?month=YYYY-MM → days (with holidays) × people
 GET    /api/leave/holidays                ?year= → statutory + company days
@@ -404,7 +428,7 @@ GET    /api/expenses/trips                ?employee_id=&open=1&limit=&offset=  (
                                           → {trips, total, limit, offset}
 POST   /api/expenses/trips                {purpose, destination, country?, start_local, end_local, border_out?, border_in?,
                                            meals: [0..2 per period], nights_flat, project_id?, note?, client_id?, employee_id?}
-                                           → 201, or 200 with the first row for a known client_id
+                                           → 201, or 200 with the first row for a known client_id; 409 while another trip covers the time
 GET|PUT|DELETE /api/expenses/trips/:id    409 while a claim holds it; never deleted once claimed
 GET    /api/expenses/mileage              (as trips)
 POST   /api/expenses/mileage              {travel_date, from_place, to_place, purpose, km_tenths, vehicle: car|motorbike|bicycle,
@@ -436,6 +460,8 @@ GET    /api/transfer/expense-claims                     approved, to be paid by 
 GET    /api/transfer/expense-claims/:number             the claim as an expense transfer (shared/expense-transfer.ts)
 POST   /api/transfer/expense-claims/:number/handed-over {reference, actor}  idempotent; then no "paid" by hand
 POST   /api/transfer/expense-claims/:number/paid        {bill, reference, actor}  idempotent
+POST   /api/transfer/expense-claims/:number/payment-returned {bill, reference, actor, reason?}  the bank sent it back:
+                                          approved again, still held as that bill; idempotent
 ```
 
 Leave requests, trips, drives, receipts and claims page with
@@ -477,7 +503,7 @@ project/employee delete guards (409), and 401 without a session.
 
 This is an *internal* tool — put it behind your VPN or reverse proxy.
 
-- Any box with Node 20+ works: `npm ci && npm run build && npm start`
+- Any box with Node 22.13+ works: `npm ci && npm run build && npm start`
   under systemd, Docker, or a PaaS that allows a persistent disk (the
   SQLite file must survive restarts — mount a volume for `DATABASE_PATH`).
 - Set `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SESSION_SECRET`
@@ -570,7 +596,7 @@ screen. Protocol and rules: [`server/mcp.ts`](server/mcp.ts),
 
 Not offered: submitting or approving a week, approving leave, expenses —
 the person's or the manager's decision. The routes show each person what
-the screen shows them (sick leave as "absent" where they may not see why).
+the screen shows them (a colleague's leave as "absent", whatever kind it is).
 
 ## License
 
@@ -592,12 +618,12 @@ person signs in as themselves and gets the level PS-01 grants them here:
 
 | PS-01 permission | Level | May |
 | --- | --- | --- |
-| `module:time-tracking:view` | `view` | read everything, change nothing |
+| `module:time-tracking:view` | `view` | read projects, the team calendar and one's own hours; change nothing |
 | `module:time-tracking:edit` | `edit` | the day-to-day work: create, update, delete |
 | `module:time-tracking:manage` or `platform:admin` | `manage` | also what `server/access.ts` reserves |
 
 `module:*:<level>` grants a level in every module. Reads need `view`, any other
-method needs `edit`. Beyond the method default, [`server/access.ts`](./server/access.ts) reserves approving and rejecting weeks, deciding leave, granting entitlements, the holiday calendar, working-time models and flexitime bookings, planning tasks (assignee, due date, estimate, milestone) and milestones, maintaining employees, projects and tasks (including importing an offer as a project), who is on the clock, the time zone and the reminders, and for expenses deciding and paying claims, the payroll export, the rates and the settings, for `manage`. A refused request answers **403**
+method needs `edit`. Beyond the method default, [`server/access.ts`](./server/access.ts) reserves approving and rejecting weeks, deciding leave, granting entitlements, the holiday calendar, working-time models and flexitime bookings, planning tasks (assignee, due date, estimate, milestone) and milestones, maintaining employees, projects and tasks (including importing an offer as a project), who is on the clock, the time zone and the reminders, everyone's hours at once (the summary, the flexitime overview, the payroll and flexitime exports), and for expenses deciding and paying claims, the payroll export, the rates and the settings, for `manage`. A refused request answers **403**
 `{ error, required, access }`; `GET /api/me` reports the caller's `access`.
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
@@ -612,7 +638,13 @@ held to that in [`server/ownership.ts`](./server/ownership.ts) — the one rule
 here that depends on the row rather than the route, so it is one function the
 entry routes call, not checks spread through them. Someone whose email no
 employee carries is told so (**403**) rather than shown a colleague's sheet.
-`GET /api/me` reports `employee_id`, and the daily and weekly screens open on
+
+Reading follows the same line: day and week sheets, single entries, the
+flexitime account, the leave balance and entitlements, and the contract hours
+are the person's own and the office's — a colleague's answer **403**, whatever
+the level below `manage` (`assertMaySee`). Projects, boards and their totals
+stay open to everyone who has a level: they say what a project cost, not who
+worked when. `GET /api/me` reports `employee_id`, and the daily and weekly screens open on
 it and stay there for an editor. A manager records and corrects anyone's time.
 `test/ownership.test.ts` pins every case.
 
@@ -625,17 +657,32 @@ own. Types: vacation, sick leave, special leave, unpaid leave, comp time.
   ownership rule as time, `server/ownership.ts`); a manager for anyone. A
   request covers whole days or one half day, stays within one calendar year
   (each year has its own allowance), and may not overlap another open or
-  approved one.
+  approved one (sick leave during vacation aside).
 - **Deciding.** Only `manage` approves or rejects, and **never their own
   request** — a manager's leave is decided by another manager. A rejection
   says why. Approval re-checks the balance, since another request may have
   been approved in between.
 - **Sick leave** is reported, not asked for: it stands approved as it is
-  recorded. Only the person and managers see that it is sickness; everyone
-  else sees `absent` in lists and the calendar. Health data is special
-  category data (GDPR Art. 9) — see `docs/PII-MAP.md`.
+  recorded, and takes no note (**422**): anything written there would be a
+  diagnosis. Health data is special category data (GDPR Art. 9) — see
+  `docs/PII-MAP.md`.
+- **Colleagues see that someone is away, not why.** Every kind of absence
+  shows as `absent` in lists and the calendar, approved ones only, and without
+  who entered or decided it, when, or its history: masking sick leave alone
+  would name it. The audit event is `leave.entered` for every kind. Only the
+  person and managers see more.
 - **Withdrawing.** A request can be withdrawn while open; approved leave
-  only before its first day. Leave that has begun was taken and stays.
+  only before its first day.
+- **Correcting.** Once approved, `manage` can shorten an absence or cancel it,
+  begun or past — never their own, and saying why (sick leave: no reason, it
+  would be a diagnosis). The history keeps the dates that stood there.
+- **Sick during vacation.** Sick leave may lie on top of vacation, the only
+  overlap there is. Once `manage` has confirmed the certificate, the proven
+  working days no longer count as vacation: in Germany each of them (§ 9
+  BUrlG), in Austria if the sickness lasted longer than three calendar days
+  (§ 5 UrlG). Derived on every read (`creditedSickness`). Colleagues see one
+  absence, not two — two on a day would say it. That the person reported the
+  sickness in time is for the office to judge.
 - **Days are derived.** `server/leave.ts:workingDays` counts the work days
   of the schedule on each date in the range, minus holidays; nothing stores
   a day count. The
@@ -651,7 +698,7 @@ own. Types: vacation, sick leave, special leave, unpaid leave, comp time.
 
 Pinned by `test/leave.test.ts` (costs, part-time, calendar settings,
 balance and re-check, overlap and year split, who may do what, withdraw,
-delete guard, sick-leave masking, team calendar) and `test/holidays.test.ts`
+corrections, sickness during vacation, delete guard, what colleagues see, team calendar) and `test/holidays.test.ts`
 (Easter dates and the full AT/DE lists for 2025 and 2026).
 
 ## Planning
@@ -737,6 +784,13 @@ own screens' functions, own only, no flexitime account).
   its date — never an edit — so last year's leave and flexitime keep their
   price. Without a schedule a person works Monday to Friday and has no
   flexitime account; a schedule without weekly hours sets only the days.
+  One entered *wrongly* never held: it is corrected or taken away by a newer
+  row for the same date, with the reason, and the old one stays readable.
+- **The last day.** `left_on` on the employee ends the account: nothing is
+  due after it, no hours or leave can be entered after it, no reminder goes
+  out, and the balance stands until it is settled. It is refused while hours
+  or leave lie after it. With MOD-05 in the stack its offboarding sets it,
+  too ([below](#the-last-day-from-the-directory)).
 - **What a day asks for.** The weekly hours spread over the work days;
   minutes that do not divide go one each to the first days, so a week adds
   up exactly (37.5 h on four days: 9:23, 9:23, 9:22, 9:22). Holidays and
@@ -751,19 +805,24 @@ own screens' functions, own only, no flexitime account).
   the floor −20 h; the daily maximum 10 h — the shape of a common
   flexitime agreement, AZG § 4b / Betriebsvereinbarung, not law, so the
   office sets them). A payout takes hours out of the account and is
-  refused beyond what is in it; the monthly CSV gives payroll the hours.
+  refused beyond what is in it — on its date and on that of every payout
+  already booked for later, so one dated back cannot pay the same hours twice; the monthly CSV gives payroll the hours.
 - **Only the office books** what the days cannot say: an opening balance,
   a correction (which says why), a payout. People see their own account;
   sick days show as `absent` to colleagues here too.
 
 Pinned by `test/flextime.test.ts` (target distribution, balance, holidays,
-absence credit and comp time, schedule changes, daily maximum, cap and
-payout, floor, who may book, own account, payroll CSV, team overview) and
+absence credit and comp time, schedule changes and corrections, the last
+day, daily maximum, cap and payout, a payout dated back, floor, who may book, own account, payroll CSV, team overview) and
 the part-time case in `test/leave.test.ts`.
+
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
 
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
+`GET /api/summary`, for the modules `PEER_CALLERS` lists, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a
@@ -805,6 +864,25 @@ project, because one job's hours split across two projects is a mistake nobody
 notices until billing. With `OFFERS_URL` unset — the standalone default — the
 route answers `501` and says which variable is missing. See
 [`docs/SHELL-CONTRACT.md`](../../docs/SHELL-CONTRACT.md).
+
+## The last day from the directory
+
+MOD-05 sends `PUT /api/directory/last-day` when somebody is offboarded there,
+the day is corrected or they stay after all (`server/directory-peer.ts`). It
+goes through the same rule as the Employees screen, with a token whose scope,
+`employment`, opens only this route and is held by MOD-05 alone.
+
+- Exactly one person must carry the address, whatever its case: none is `404
+  {error, matches: 0}`, several are `409 {error, matches}`. Nobody is created.
+- Hours or leave after the day: `409 {error, booked_after: {what: "hours" |
+  "leave", last}}`, and nothing changes — MOD-05 shows it and asks again.
+- The change log (`GET /api/change-log`) and PS-07 name the person who entered
+  the day in MOD-05, and that it came from there.
+- `left_on` stays editable here. The two do not compare themselves: MOD-05
+  sends its day when it changes there, not when somebody changes this one.
+
+Pinned by `test/directory-peer.test.ts`; `deploy/smoke-stack.mjs` runs both
+real modules together.
 
 ## Expenses
 

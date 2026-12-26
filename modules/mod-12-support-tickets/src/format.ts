@@ -1,7 +1,4 @@
-/** "2026-07-09 09:25" from an ISO timestamp. */
-export function fmtDateTime(iso: string): string {
-  return iso.replace('T', ' ').replace(/(:\d{2})?Z$/, '').slice(0, 16);
-}
+export { fmtDateTime } from './when';
 
 /** Compact human duration for SLA targets: 30 → "30m", 240 → "4h", 1920 → "32h". */
 export function fmtMinutes(minutes: number): string {

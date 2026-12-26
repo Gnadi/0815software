@@ -42,7 +42,7 @@ export function DeadlinesDashboard({ config, onAuthLost, onOpenApplication }: Pr
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {data && (
         <>

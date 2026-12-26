@@ -133,11 +133,11 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
             />
           </label>
         )}
-        {error && <div className="login__error mono">{error}</div>}
+        {error && <div className="login__error mono" role="alert">{error}</div>}
         <button className="btn btn--primary" type="submit" disabled={busy}>
           {busy ? 'SIGNING IN…' : 'SIGN IN →'}
         </button>
-        {authMode && (
+        {authMode && (authMode.sso || authMode.defaultCredentials) && (
           <div className="login__hint mono">
             {authMode.sso
               ? `SINGLE SIGN-ON · PS-01 IDENTITY · ORG ${authMode.org.toUpperCase()}`

@@ -3,6 +3,8 @@ import { computeTotalCents } from '../../shared/money';
 import type { AppConfig, SupplierRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { centsToInput, fmtEur, parseEurToCents } from '../format';
+import { decimalText, parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { ApprovalRules } from './ApprovalRules';
 
 interface Props {
@@ -42,7 +44,7 @@ export function PoEditor({ id, config, onDone, onAuthLost }: Props) {
         setLines(
           po.lines.map((l) => ({
             description: l.description,
-            quantity: String(l.quantity),
+            quantity: decimalText(l.quantity),
             unit: l.unit,
             price: centsToInput(l.unit_price_cents),
             sku: l.sku ?? '',
@@ -66,7 +68,7 @@ export function PoEditor({ id, config, onDone, onAuthLost }: Props) {
     () =>
       computeTotalCents(
         lines.map((l) => ({
-          quantity: Number(l.quantity.replace(',', '.')) || 0,
+          quantity: parseDecimal(l.quantity) ?? 0,
           unit_price_cents: parseEurToCents(l.price) ?? 0,
         })),
       ),
@@ -83,7 +85,7 @@ export function PoEditor({ id, config, onDone, onAuthLost }: Props) {
         note: note.trim() || null,
         lines: lines.map((l) => ({
           description: l.description,
-          quantity: Number(l.quantity.replace(',', '.')),
+          quantity: parseDecimal(l.quantity) ?? NaN,
           unit: l.unit,
           unit_price_cents: parseEurToCents(l.price) ?? -1,
           sku: l.sku.trim() || null,
@@ -121,7 +123,7 @@ export function PoEditor({ id, config, onDone, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <form className="editor" onSubmit={(e) => void submit(e)}>
         <div className="editor__meta">
@@ -160,11 +162,7 @@ export function PoEditor({ id, config, onDone, onAuthLost }: Props) {
             </label>
             <label className="field">
               <span className="field__label mono">QTY</span>
-              <input
-                className="field__input"
-                value={line.quantity}
-                onChange={(e) => setLines(lines.map((l, j) => (j === i ? { ...l, quantity: e.target.value } : l)))}
-              />
+              <DecimalInput required value={line.quantity} onText={(quantity) => setLines(lines.map((l, j) => (j === i ? { ...l, quantity } : l)))} />
             </label>
             <label className="field">
               <span className="field__label mono">UNIT</span>
@@ -176,12 +174,7 @@ export function PoEditor({ id, config, onDone, onAuthLost }: Props) {
             </label>
             <label className="field">
               <span className="field__label mono">UNIT PRICE €</span>
-              <input
-                className="field__input"
-                placeholder="0,00"
-                value={line.price}
-                onChange={(e) => setLines(lines.map((l, j) => (j === i ? { ...l, price: e.target.value } : l)))}
-              />
+              <DecimalInput money required placeholder="0,00" value={line.price} onText={(price) => setLines(lines.map((l, j) => (j === i ? { ...l, price } : l)))} />
             </label>
             <label className="field">
               <span className="field__label mono">SKU (MOD-03)</span>

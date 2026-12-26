@@ -3,10 +3,12 @@ import { assertProductionConfig } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 import { assertKeyStoreReadable, loadKeySecret } from './keystore.js';
 import { Transport } from './transport.js';
 import { tick } from './downloads.js';
+import { closeInterruptedOrders } from './orders.js';
 import { nowIso } from './connections.js';
 import { pruneExchanges, sqliteRecorder } from './exchanges.js';
 import { chainHead, verifyChain } from './chain.js';
@@ -34,6 +36,12 @@ assertKeyStoreReadable(db, loadKeySecret(config.keySecret));
 
 await seed(db);
 
+// Before the first request can ask about one of them.
+const interrupted = closeInterruptedOrders(db);
+if (interrupted > 0) {
+  console.warn(`[ps-12] ${interrupted} order(s) were cut off by the last stop — marked failed, outcome at the bank unknown`);
+}
+
 /**
  * Every conversation with a bank is written down, whole.
  *
@@ -50,11 +58,12 @@ const app = createApp({
   transport: new Transport({ egress: config.egress, record }),
   hardening: hardeningFromEnv(),
   logRequests: true,
+  exchangeRetentionDays: config.exchangeRetentionDays,
 });
 
 const transport = new Transport({ egress: config.egress, record });
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[ps-12] banking API on http://localhost:${config.port}`);
   if (config.auth.secret === 'dev-secret-change-me' || config.auth.password === 'change-me') {
     console.warn('[ps-12] WARNING: using default credentials/secret — set real ones in production');
@@ -117,3 +126,4 @@ app.listen(config.port, () => {
     console.log('[ps-12] note: downloads only arrive while POST /api/tick is called (the stack ticker does this)');
   }
 });
+stopCleanly(server, db);

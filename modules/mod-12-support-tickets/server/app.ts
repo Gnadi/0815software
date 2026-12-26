@@ -1,5 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import {
   isPriority,
@@ -7,6 +8,7 @@ import {
   type CommentVisibility,
   type FieldError,
   type Priority,
+  type RequesterErasure,
   type Status,
 } from '../shared/types.js';
 import {
@@ -21,9 +23,14 @@ import {
   revokeCookie,
   sessionRoutes,
   type SessionCheck,
+  usesDefaultCredentials,
 } from './auth.js';
-import { checkIntakeSecret, INTAKE_HEADER, lookupToken, verifyLookupToken, type HelpdeskAuthConfig } from './tokens.js';
-import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
+import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
+import { mountChangeLog } from './change-log.js';
+import { checkIntakeSecret, INTAKE_HEADER, lookupToken, seenMailKey, verifyLookupToken, type HelpdeskAuthConfig } from './tokens.js';
+import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
@@ -32,6 +39,8 @@ import { TRANSITIONS } from './status-config.js';
 import { DEFAULT_ATTACHMENT_LIMITS, parseUploads, readAttachment, type AttachmentLimits } from './attachments.js';
 import { createCanned, deleteCanned, getCanned, listCanned, renderTemplate, updateCanned } from './canned.js';
 import { rateTicket, rateableResolution } from './csat.js';
+import { eraseRequester } from './erase.js';
+import { createCopyRemover } from './file-copies.js';
 import { appendMailReply, createMailboxPoller } from './mailbox.js';
 import { currentPolicy, policyVersions, readSettings, savePolicy, settingsStamp, writeSettings } from './policy.js';
 import {
@@ -44,13 +53,14 @@ import {
   DomainError,
   eventsOf,
   listAgents,
+  saveAgent,
   listTicketsPage,
   nowIso,
   openTicketByRef,
   publicView,
   ticketDetail,
 } from './tickets.js';
-import { noopPlatform, type PlatformHooks } from './platform.js';
+import { attachmentKey, MAIL_READ_TIMEOUT_MS, noopPlatform, type PlatformHooks } from './platform.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
@@ -81,7 +91,7 @@ function reqText(raw: unknown, field: string, errors: FieldError[], maxLength: n
 
 function reqEmail(raw: unknown, field: string, errors: FieldError[]): string {
   const text = typeof raw === 'string' ? raw.trim() : '';
-  if (text === '' || text.length > 200 || !/^\S+@\S+\.\S+$/.test(text)) {
+  if (text === '' || text.length > 200 || !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(text)) {
     errors.push({ field, message: `${field} must look like an email address` });
   }
   return text;
@@ -159,12 +169,12 @@ export interface AppOptions {
    */
   checkSession?: SessionCheck | null;
   /**
-   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
+   * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /**
    * The shell origins allowed to embed this module and to sign users into it
    * (SHELL_ORIGIN). Empty — the default — leaves the handoff routes unmounted
@@ -183,6 +193,12 @@ export interface AppOptions {
   publicBaseUrl?: string;
   /** MCP_ALLOWED (server/mcp.ts). Default true: the admin decides in the screen. */
   mcpAllowed?: boolean;
+}
+
+/** Name and email as sent; anything not a string is refused as empty. */
+function agentInput(req: Request): { name: string; email: string } {
+  const b = body(req);
+  return { name: typeof b.name === 'string' ? b.name : '', email: typeof b.email === 'string' ? b.email : '' };
 }
 
 export function createApp({ db, hardening, auth, now = Date.now, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, publicBaseUrl = 'http://localhost:3012', mcpAllowed = true }: AppOptions): express.Express {
@@ -223,6 +239,9 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     }
   };
 
+  const copies = createCopyRemover(db, platform);
+  app.locals.copyRemover = copies;
+
   // A copy of a new event's files to PS-06 — best-effort; the local row is
   // the one that is served, so an outage there loses nothing here.
   const mirrorFiles = async (ref: string, eventId: number): Promise<void> => {
@@ -238,6 +257,11 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
         await platform.attachmentStored({ ref, id: r.id, filename: r.filename, contentType: r.content_type, bytes: r.content });
       } catch (err) {
         console.warn(`[mod-12] copying attachment ${r.id} to PS-06 failed:`, err);
+      }
+      // Erased while it was on its way — failed or not, PS-06 may have it.
+      if (!db.prepare('SELECT 1 FROM attachments WHERE id = ?').get(r.id)) {
+        db.prepare('INSERT OR IGNORE INTO files_to_delete (object_key, since) VALUES (?, ?)').run(attachmentKey(ref, r.id, r.filename), stamp());
+        await copies.run();
       }
     }
   };
@@ -260,6 +284,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     platform,
     now,
     limits: attachmentLimits,
+    seenKey: (key) => seenMailKey(auth, key),
     ticketCreated: async (info) => {
       await notifyCreated(info);
       await mirrorFiles(info.ref, createdEventOf(info.ref));
@@ -364,8 +389,9 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
       res.status(404).json({ error: 'Ticket not found' });
       return null;
     }
-    // The token is valid FOR THIS ref; confirm the ticket exists.
-    const exists = db.prepare('SELECT 1 FROM tickets WHERE ref = ?').get(ref);
+    // The token is valid FOR THIS ref, for good — it is an HMAC. So the ticket
+    // has to be there, and an erased one is not: the link is dead.
+    const exists = db.prepare('SELECT 1 FROM tickets WHERE ref = ? AND erased_at IS NULL').get(ref);
     if (!exists) {
       res.status(404).json({ error: 'Ticket not found' });
       return null;
@@ -436,7 +462,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
   // advertising them would send people at a password that cannot work. The org
   // slug is deployment configuration, not a secret.
   app.get('/api/auth-mode', (_req, res) => {
-    res.json(loginMode);
+    res.json({ ...loginMode, defaultCredentials: usesDefaultCredentials(auth) });
   });
 
   // ══ AGENT LOGIN ═══════════════════════════════════════════════════════
@@ -488,9 +514,8 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
   // Authenticated with the platform machine token, NOT a staff session: the
   // caller is another service in the same stack. With no token configured
   // every route below is closed, which is the standalone default.
-  function requireServiceToken(req: Request): void {
-    const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !safeServiceTokenEqual(provided, serviceToken)) {
+  function requireServiceToken(req: Request, scope: PeerScope): void {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], scope)) {
       throw new DomainError(401, 'Service token required');
     }
   }
@@ -498,6 +523,9 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: async (e) => platform.mcpEvent?.(e) });
+
   app.get('/api/inbox', inboxHandler(serviceToken, INBOX_MODULE, (person, level) => collectInbox(db, person, level)));
 
   app.get('/api/summary', (req, res, next) => {
@@ -513,7 +541,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
       next();
       return;
     }
-        requireServiceToken(req);
+        requireServiceToken(req, 'read');
     // This module takes an injectable clock; the summary must read the SAME
     // one, or a widget would disagree with the screens beside it about what
     // is overdue.
@@ -526,7 +554,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
   // destination is signed into the ticket rather than passed alongside it.
   if (handoff) {
     app.post('/api/session/handoff', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, path, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -537,7 +565,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     });
 
     app.post('/api/session/issue', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -574,6 +602,8 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth), readOnly: ['POST /api/tickets/:ref/canned/:id/render', 'POST /api/erasures/preview'] });
   // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.mcpEvent?.(e) });
@@ -618,6 +648,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     notification_configured: platform.notificationConfigured === true,
     mailbox_configured: platform.mailbox !== undefined,
     files_configured: platform.attachmentStored !== undefined,
+    files_pending: copies.pending(),
     public_base_url: publicBaseUrl,
   });
 
@@ -628,6 +659,47 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
   app.put('/api/settings', (req, res) => {
     writeSettings(db, body(req), actorOf(res, auth), stamp());
     res.json(settingsView());
+  });
+
+  // ── Erasing a requester (server/erase.ts; `manage`) ──────────────────
+  const erasure = (req: Request, res: Response, dryRun: boolean): RequesterErasure => {
+    const errors: FieldError[] = [];
+    const email = reqEmail(body(req).email, 'email', errors);
+    if (errors.length > 0) fail(errors);
+    const report = eraseRequester(db, email, {
+      actor: actorOf(res, auth),
+      at: stamp(),
+      dryRun,
+      copies: platform.attachmentRemoved !== undefined,
+      seenKey: (key) => seenMailKey(auth, key),
+    });
+    const not_reached: string[] = [];
+    if (report.by_mail) not_reached.push('The mails themselves. They are still in the support mailbox: delete them there.');
+    if (platform.notificationConfigured && report.tickets.length > 0) {
+      not_reached.push('Mails sent to this address, and notices to colleagues that name a subject. PS-03 deletes them when its retention period is over.');
+    }
+    if (report.attachments > 0 && !platform.attachmentRemoved) {
+      not_reached.push('Copies of the files in PS-06, if this module was connected to it before. It is not connected now (FILES_URL).');
+    }
+    return { ...report, not_reached, files_pending: copies.pending() };
+  };
+
+  // A POST though it only reads: an email address in a URL ends up in every proxy's log.
+  app.post('/api/erasures/preview', (req, res) => {
+    res.json(erasure(req, res, true));
+  });
+
+  app.post('/api/erasures', async (req, res) => {
+    const report = erasure(req, res, false);
+    // Which rows, never whom: the trail must not keep what was just erased.
+    void platform.mcpEvent?.({
+      actor: actorOf(res, auth),
+      action: 'requester.erased',
+      resource: 'support:requester',
+      metadata: { tickets: report.tickets, other_tickets: report.other_tickets, attachments: report.attachments },
+    });
+    // Committed. What PS-06 does not delete now stays noted and is tried again.
+    res.json({ ...report, files_pending: await copies.run() });
   });
 
   // ── The mailbox (PS-05; `manage`) ────────────────────────────────────
@@ -646,7 +718,9 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     }
   });
 
-  app.post('/api/mailbox/poll', async (_req, res) => {
+  app.post('/api/mailbox/poll', async (req, res) => {
+    // The socket is idle while the mailbox is read; REQUEST_TIMEOUT_MS would close it.
+    if (hardening && hardening.requestTimeoutMs > 0) req.socket.setTimeout?.(Math.max(hardening.requestTimeoutMs, MAIL_READ_TIMEOUT_MS));
     res.json(await poller.poll());
   });
 
@@ -686,6 +760,22 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
 
   app.get('/api/agents', (_req, res) => {
     res.json({ agents: listAgents(db) });
+  });
+
+  // The roster tickets are assigned to. Not sign-ins — those are PS-01's; the
+  // email is what ties an agent to the person who signs in with it.
+  app.post('/api/agents', (req, res) => {
+    const agent = saveAgent(db, null, agentInput(req));
+    void platform.mcpEvent?.({ actor: actorOf(res, auth), action: 'agent.created', resource: `agent:${agent.id}` });
+    res.status(201).json(agent);
+  });
+
+  app.put('/api/agents/:id', (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new DomainError(404, 'Agent not found');
+    const agent = saveAgent(db, id, agentInput(req));
+    void platform.mcpEvent?.({ actor: actorOf(res, auth), action: 'agent.updated', resource: `agent:${agent.id}` });
+    res.json(agent);
   });
 
   app.get('/api/dashboard', (_req, res) => {
@@ -748,6 +838,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
   // AI-drafted reply suggestion (PS-04). 501 when no AI platform is configured.
   app.post('/api/tickets/:ref/suggest-reply', async (req, res) => {
     const detail = ticketDetail(db, req.params.ref, now());
+    if (detail.erased_at !== null) throw new DomainError(409, `The requester of ${detail.ref} was erased; there is nobody to answer`);
     const thread = [
       `${detail.requester_name}: ${detail.body}`,
       ...detail.events
@@ -860,6 +951,11 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

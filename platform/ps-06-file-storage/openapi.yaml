@@ -99,11 +99,33 @@ paths:
         schema: { type: string }
     put:
       summary: Set objects by bucket by key
+      description: >-
+        Creates or overwrites. With `retain_until` the object can be neither
+        replaced nor deleted until that day is over (UTC-12). Until then the
+        same bytes succeed and may carry a later day; an earlier one, another
+        content_type or other metadata change nothing. The answer says what
+        stands.
       tags: [ps-06-file-storage]
       security: [{serviceToken: []}, {adminSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content_base64]
+              properties:
+                content_base64: { type: string }
+                content_type: { type: string }
+                metadata: { type: object, additionalProperties: { type: string } }
+                retain_until: { type: string, format: date, description: "Last day of the retention, at most a hundred years ahead" }
       responses:
-        '200': { description: Success }
+        '201': { description: Success }
         '401': { description: Authentication required }
+        '404': { description: Bucket not found }
+        '409': { description: "Under retention, and these are other bytes: use a new key" }
+        '413': { description: Object larger than MAX_OBJECT_BYTES }
+        '422': { description: content_base64 missing, or retain_until not a day }
     get:
       summary: Get objects by bucket by key
       tags: [ps-06-file-storage]
@@ -118,6 +140,8 @@ paths:
       responses:
         '200': { description: Success }
         '401': { description: Authentication required }
+        '404': { description: Object not found }
+        '409': { description: Under retention; the message names the day }
   /api/objects/{bucket}/{key}/meta:
     parameters:
       - name: bucket

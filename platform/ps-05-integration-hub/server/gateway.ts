@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { nowIso } from './auth.js';
 import { decrypt, encrypt } from './crypto.js';
-import { fail } from './errors.js';
+import { DomainError, fail } from './errors.js';
 import type { FieldError } from '../shared/types.js';
 import type { FetchLike } from './proxy.js';
 import {
@@ -20,7 +20,7 @@ import {
   type RemoteTool,
 } from './mcp-client.js';
 import { entraEndpoints, fillTemplate, graphScopes, GraphError, M365_ACTIONS, runGraphAction, WORKIQ_TEMPLATE, type ActionMapping } from './m365.js';
-import { browserAct, BROWSER_ACTIONS, type BrowserRule, type BrowserSeam } from './browser.js';
+import { browserAct, runSignedIn, BROWSER_ACTIONS, type BrowserRule, type BrowserSeam } from './browser.js';
 import { DEFAULT_SEARCH_PRICE_MICROCENTS, normalizeSite, SEARCH_PROVIDERS, WEB_ACTIONS, webRead, webRefusal, webSearch, type SearchProvider, type WebRule } from './web.js';
 
 /**
@@ -109,6 +109,23 @@ export const gatewaySchema = `
   );
   CREATE INDEX IF NOT EXISTS idx_gateway_calls  ON gateway_calls(connector_id, at);
   CREATE INDEX IF NOT EXISTS idx_gateway_events ON gateway_events(connector_id, id);
+`;
+
+/**
+ * Writes that carried a key, and how they ended — so a repeated request never
+ * writes twice. No arguments and no answer: their hash tells a repeat from a
+ * corrected one, and what was written stands at the other side.
+ */
+export const gatewayWriteSchema = `
+  CREATE TABLE IF NOT EXISTS gateway_writes (
+    connector_id  INTEGER NOT NULL,
+    person        TEXT    NOT NULL,
+    key           TEXT    NOT NULL,
+    request_hash  TEXT    NOT NULL,   -- sha256 of action and arguments
+    state         TEXT    NOT NULL CHECK (state IN ('sent','done','refused','unknown')),
+    at            TEXT    NOT NULL,
+    PRIMARY KEY (connector_id, person, key)
+  );
 `;
 
 export type ConnectorStatus = 'requested' | 'draft' | 'active' | 'changed' | 'withdrawn';
@@ -678,7 +695,7 @@ export function disconnect(db: Database.Database, id: number, person: string, ac
 
 /** The token to call with for this person, refreshed when it is about to run out. */
 async function tokenFor(deps: GatewayDeps, row: ConnectorRow, person: string): Promise<string | null> {
-  const { db, key, fetch, now } = deps;
+  const { db, key, now } = deps;
   const settings = settingsOf(row);
   const mode = settings.auth_mode ?? defaultAuthMode(row);
   if (mode === 'none') return null;
@@ -693,6 +710,31 @@ async function tokenFor(deps: GatewayDeps, row: ConnectorRow, person: string): P
   const creds = JSON.parse(decrypt(key, account!.credentials_encrypted)) as Credentials;
   if (creds.expires_at === null || creds.expires_at > now() + 60_000) return creds.access_token;
   if (!creds.refresh_token) fail(409, 'The sign-in ran out — connect your account again');
+  return refreshOnce(deps, row, person, account!.credentials_encrypted, creds);
+}
+
+/**
+ * Refreshes under way, per database: connector and person. Two runs of one
+ * person whose sign-in ran out must not both spend the refresh token — a
+ * provider that rotates it takes the second use for theft and revokes them all.
+ */
+const refreshing = new WeakMap<Database.Database, Map<string, Promise<string>>>();
+
+function refreshOnce(deps: GatewayDeps, row: ConnectorRow, person: string, stored: string, creds: Credentials): Promise<string> {
+  const open = refreshing.get(deps.db) ?? new Map<string, Promise<string>>();
+  refreshing.set(deps.db, open);
+  const key = `${row.id} ${person}`;
+  const running = open.get(key) ?? refreshAccount(deps, row, person, stored, creds).finally(() => open.delete(key));
+  open.set(key, running);
+  return running;
+}
+
+/** What the sign-in server says when the person has to sign in again (RFC 6749 § 5.2; the rest is Microsoft's). */
+const SIGN_IN_AGAIN = new Set(['invalid_grant', 'interaction_required', 'login_required', 'consent_required']);
+
+async function refreshAccount(deps: GatewayDeps, row: ConnectorRow, person: string, stored: string, creds: Credentials): Promise<string> {
+  const { db, key, fetch, now } = deps;
+  const settings = settingsOf(row);
   const params: Record<string, string> = { grant_type: 'refresh_token', refresh_token: creds.refresh_token!, client_id: creds.client_id };
   if (creds.resource) params.resource = creds.resource;
   if (settings.client_id === creds.client_id && row.secret_encrypted) params.client_secret = decrypt(key, row.secret_encrypted);
@@ -701,12 +743,15 @@ async function tokenFor(deps: GatewayDeps, row: ConnectorRow, person: string): P
   try {
     fresh = await tokenRequest(fetch, creds.token_endpoint, params, now());
   } catch (err) {
-    // Revoked, or the account was locked: the run fails with the reason, and the next one too until the person connects again.
     event(db, row.id, 'refresh_failed', person, { reason: (err as Error).message.slice(0, 200) }, now());
-    return fail(409, 'The sign-in was revoked or expired — connect your account again');
+    // Revoked, or the account was locked: the next run fails too until the person connects again.
+    if (err instanceof McpError && err.code !== null && SIGN_IN_AGAIN.has(err.code)) return fail(409, 'The sign-in was revoked or expired — connect your account again');
+    // Anything else says nothing about the person's sign-in: it stays, and the next run tries it again.
+    return fail(503, `The sign-in could not be renewed just now — try again later. ${(err as Error).message}`.slice(0, 300));
   }
   const next: Credentials = { ...creds, access_token: fresh.access_token, refresh_token: fresh.refresh_token ?? creds.refresh_token, expires_at: fresh.expires_at };
-  db.prepare('UPDATE gateway_accounts SET credentials_encrypted = ? WHERE connector_id = ? AND person = ?').run(encrypt(key, JSON.stringify(next)), row.id, person);
+  // Only over the sign-in it came from: the person may have connected anew meanwhile.
+  db.prepare('UPDATE gateway_accounts SET credentials_encrypted = ? WHERE connector_id = ? AND person = ? AND credentials_encrypted = ?').run(encrypt(key, JSON.stringify(next)), row.id, person, stored);
   return next.access_token;
 }
 
@@ -962,6 +1007,14 @@ export interface CallInput {
    */
   approved_by?: string | null;
   /**
+   * A write with the same key is carried out once: asked again, a write that
+   * went through is answered as done, and one whose outcome nobody knows (no
+   * answer came back) is refused with 504 unless `repeat` says that its
+   * person checked and wants it sent again.
+   */
+  idempotency_key?: string | null;
+  repeat?: boolean;
+  /**
    * The caller's name for the agent the run belongs to (`mod-18:agent-3`):
    * a browser's remembered sign-ins are bound to person + agent + website.
    */
@@ -973,6 +1026,17 @@ function lock(db: Database.Database, row: ConnectorRow, action: string, detail: 
   if (row.status === 'active') db.prepare("UPDATE gateway_connectors SET status = 'changed', updated_at = ? WHERE id = ?").run(iso(now), row.id);
   event(db, row.id, 'blocked', 'system', { action, ...detail }, now);
   return fail(409, `The connector changed since it was approved (${action}) — it waits for the admin's review`);
+}
+
+/**
+ * Whether a write that failed may have been carried out all the same: no
+ * answer, an answer that broke off, or a server error after it was handed
+ * over. A refusal (4xx, a tool's own error) is known not to have written.
+ */
+function outcomeUnknown(err: unknown): boolean {
+  if (err instanceof GraphError) return err.status >= 500;
+  if (err instanceof McpError) return err.status === 0 || err.status >= 500 || err.unreadable;
+  return !(err instanceof DomainError);
 }
 
 export async function call(deps: GatewayDeps, input: CallInput): Promise<{ result: unknown; text: string; bytes: number; version: number | null; cost_microcents: number }> {
@@ -1013,6 +1077,45 @@ export async function call(deps: GatewayDeps, input: CallInput): Promise<{ resul
     if (problem) fail(422, 'Validation failed', [{ field: 'arguments', message: problem }]);
     const args = input.arguments as Record<string, unknown>;
 
+    const key = !input.test && action!.access === 'write' && input.idempotency_key ? input.idempotency_key : null;
+    const requestHash = key ? sha256(canonical({ action: action!.name, arguments: args })) : '';
+    if (key) {
+      const prior = db.prepare('SELECT request_hash, state, at FROM gateway_writes WHERE connector_id = ? AND person = ? AND key = ?').get(row.id, person, key) as
+        | { request_hash: string; state: string; at: string }
+        | undefined;
+      if (prior?.state === 'done') {
+        if (prior.request_hash !== requestHash) fail(409, `This was already carried out on ${prior.at}, with other arguments`);
+        const text = JSON.stringify({ already_done: true, at: prior.at });
+        return { result: { already_done: true, at: prior.at }, text, bytes: Buffer.byteLength(text), version: versionNo, cost_microcents: 0 };
+      }
+      if ((prior?.state === 'unknown' || prior?.state === 'sent') && input.repeat !== true) {
+        fail(504, `It was sent on ${prior.at} and no answer came back — it may have been carried out. Check there before sending it again`);
+      }
+    }
+    /** Hand a write over: noted before it leaves, so that a crash in between counts as "unknown", never as "not sent". */
+    const writing = async <T>(send: () => Promise<T>): Promise<T> => {
+      if (action!.access !== 'write' || input.test) return send();
+      const note = (state: string) =>
+        key &&
+        db
+          .prepare(
+            `INSERT INTO gateway_writes (connector_id, person, key, request_hash, state, at) VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT (connector_id, person, key) DO UPDATE SET request_hash = excluded.request_hash, state = excluded.state, at = excluded.at`,
+          )
+          .run(row.id, person, key, requestHash, state, iso(now()));
+      note('sent');
+      try {
+        const sent = await send();
+        note('done');
+        return sent;
+      } catch (err) {
+        const unknown = outcomeUnknown(err);
+        note(unknown ? 'unknown' : 'refused');
+        if (unknown) fail(504, `No answer from ${row.name} — it may have been carried out (${(err as Error).message.slice(0, 200)})`);
+        throw err;
+      }
+    };
+
     let result: unknown;
     if (row.kind === 'browser') {
       const builtIn = browserOffer().find((a) => a.name === action!.name);
@@ -1033,7 +1136,7 @@ export async function call(deps: GatewayDeps, input: CallInput): Promise<{ resul
       const settings = settingsOf(row);
       // A run goes by the rule that was approved; the admin's try by the one being set up.
       const rule = input.test ? webRuleOf(settings) : pinned!.web!;
-      const companyData = input.company_data === true;
+      const companyData = input.company_data === true || (await runSignedIn(db, deps.browser ?? null, person, input.run_id ?? null));
       const refused = webRefusal(action!.name, rule, companyData);
       if (refused) fail(409, refused);
       if (action!.name === 'web_search') {
@@ -1048,7 +1151,7 @@ export async function call(deps: GatewayDeps, input: CallInput): Promise<{ resul
       const builtIn = graphOffer().find((a) => a.name === action!.name);
       if (!builtIn || builtIn.hash !== action!.hash) lock(db, row, action!.name, { reason: 'pack changed' }, now());
       const token = await tokenFor(deps, row, person);
-      result = await runGraphAction(fetch, token!, action!.name, args).catch((err: unknown) => {
+      result = await writing(() => runGraphAction(fetch, token!, action!.name, args)).catch((err: unknown) => {
         if (err instanceof GraphError) return fail(err.status === 401 ? 409 : 502, err.message);
         throw err;
       });
@@ -1062,8 +1165,14 @@ export async function call(deps: GatewayDeps, input: CallInput): Promise<{ resul
         lock(db, row, action!.name, { remote_tool: action!.remote_tool, found: remote ? toolHash(remote) : null, approved: action!.hash }, now());
       }
       const remoteArgs = action!.mapping ? (fillTemplate(action!.mapping.args, args) as Record<string, unknown>) : args;
-      const answer = await callTool(fetch, session, action!.remote_tool!, remoteArgs).catch((err: unknown) => fail(502, err instanceof McpError ? err.message : 'tools/call failed'));
-      if (answer.isError === true) fail(502, `The server reported an error: ${resultText(answer).slice(0, 300)}`);
+      const answer = await writing(async () => {
+        const said = await callTool(fetch, session, action!.remote_tool!, remoteArgs);
+        if (said.isError === true) fail(502, `The server reported an error: ${resultText(said).slice(0, 300)}`);
+        return said;
+      }).catch((err: unknown) => {
+        if (err instanceof DomainError) throw err;
+        return fail(502, err instanceof McpError ? err.message : 'tools/call failed');
+      });
       result = answer.structuredContent !== undefined ? answer.structuredContent : { text: resultText(answer) };
     }
     let text = JSON.stringify(result);

@@ -12,6 +12,7 @@
  *   model.tar     the local model's weights, when the stack runs one
  *   images.txt    the image references, one per line
  *   bundle.json   what is in it, for which release and stack
+ *   LICENSES.txt  whose software this is, and where its source is
  *   SHA256SUMS    `sha256sum -c` format, over every file above
  *   load.sh       on the offline host: checks, loads, puts the model in place
  *
@@ -27,12 +28,12 @@ import { createHash } from 'node:crypto';
 import { chmodSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { imageRef, SETUP_IMAGE } from './images.mjs';
-import { ENGINE_IMAGE, LOCAL_MODELS } from './local-models.mjs';
+import { imageRef, SETUP_IMAGE, THIRD_PARTY } from './images.mjs';
+import { ENGINE_DIGEST, ENGINE_IMAGE, LOCAL_MODELS } from './local-models.mjs';
 import { ENGINE_NAME } from './provision.mjs';
 
 export const BUNDLE_FORMAT = 1;
-export const FILES = { images: 'images.tar', model: 'model.tar', list: 'images.txt', meta: 'bundle.json', sums: 'SHA256SUMS', loader: 'load.sh' };
+export const FILES = { images: 'images.tar', model: 'model.tar', list: 'images.txt', meta: 'bundle.json', sums: 'SHA256SUMS', loader: 'load.sh', licences: 'LICENSES.txt' };
 
 export class BundleError extends Error {}
 const fail = (message) => {
@@ -69,13 +70,15 @@ export function imagesOfStack(stackDir) {
 }
 
 /**
- * Which release image a reference is, and the digest it is pinned to — by
- * name, from the manifest's release: `<registry>-<id>:<version>`.
+ * The digest each reference is pinned to: other publishers' images always
+ * (third-party.Dockerfile), ours from the manifest's release, by name:
+ * `<registry>-<id>:<version>`.
  */
 function pinsOf(manifest) {
   const images = manifest.images;
   /** @type {Map<string, string>} */
-  const pins = new Map();
+  const pins = new Map([...THIRD_PARTY.values()].map(({ ref, digest }) => [ref, digest]));
+  pins.set(ENGINE_IMAGE, ENGINE_DIGEST);
   for (const [id, digest] of Object.entries(images?.digests ?? {})) pins.set(imageRef(id, { registry: images.registry, version: images.version }), digest);
   return pins;
 }
@@ -181,7 +184,7 @@ export async function createBundle({ stack, out, force = false, pull = true, doc
     const entry = LOCAL_MODELS.find((m) => m.id === manifest.localModel.id);
     if (!entry) fail(`the stack runs local model "${manifest.localModel.id}", which this checkout's catalogue does not know — bundle it from the checkout of the stack's release`);
     packModel(docker, entry, outDir, now().getTime().toString(36));
-    model = { id: entry.id, engineModel: entry.engineModel, digest: entry.digest, service: ENGINE_NAME };
+    model = { id: entry.id, engineModel: entry.engineModel, digest: entry.digest, service: ENGINE_NAME, licence: entry.licence, licenceUrl: entry.licenceUrl };
   }
 
   writeFileSync(join(outDir, FILES.list), `${refs.join('\n')}\n`);
@@ -189,7 +192,7 @@ export async function createBundle({ stack, out, force = false, pull = true, doc
     format: BUNDLE_FORMAT,
     created: now().toISOString(),
     customer: manifest.customer,
-    release: { version: manifest.images.version, registry: manifest.images.registry, pinned: pins.size > 0 },
+    release: { version: manifest.images.version, registry: manifest.images.registry, pinned: Boolean(manifest.images.digests) },
     images,
     model,
   };
@@ -197,11 +200,62 @@ export async function createBundle({ stack, out, force = false, pull = true, doc
   writeFileSync(join(outDir, FILES.loader), renderLoadScript(meta));
   chmodSync(join(outDir, FILES.loader), 0o755);
 
-  const summed = [FILES.images, ...(model ? [FILES.model] : []), FILES.list, FILES.meta, FILES.loader];
+  writeFileSync(join(outDir, FILES.licences), renderLicences(refs, release, model));
+
+  const summed = [FILES.images, ...(model ? [FILES.model] : []), FILES.list, FILES.meta, FILES.loader, FILES.licences];
   const lines = [];
   for (const name of summed) lines.push(`${await sha256Hex(join(outDir, name))}  ${name}`);
   writeFileSync(join(outDir, FILES.sums), `${lines.join('\n')}\n`);
   return { dir: outDir, meta, files: [...summed, FILES.sums] };
+}
+
+/** The images of others a stack may name, by repository: licence and source. */
+export const THIRD_PARTY_IMAGES = {
+  caddy: ['Caddy, Apache-2.0', 'https://github.com/caddyserver/caddy'],
+  'curlimages/curl': ['curl, curl licence (MIT-like)', 'https://github.com/curl/curl'],
+  'prom/prometheus': ['Prometheus, Apache-2.0', 'https://github.com/prometheus/prometheus'],
+  'prom/alertmanager': ['Alertmanager, Apache-2.0', 'https://github.com/prometheus/alertmanager'],
+  'prom/blackbox-exporter': ['Blackbox exporter, Apache-2.0', 'https://github.com/prometheus/blackbox_exporter'],
+  'prom/node-exporter': ['Node exporter, Apache-2.0', 'https://github.com/prometheus/node_exporter'],
+  'ollama/ollama': ['Ollama, MIT', 'https://github.com/ollama/ollama'],
+};
+
+/**
+ * A bundle is handed over, not pulled: whoever carries it in passes other
+ * people's software on, and this says whose. An image it cannot name is an
+ * error here rather than a gap at the customer's.
+ */
+export function renderLicences(refs, release, model) {
+  const ours = refs.filter((r) => r.startsWith(release));
+  const others = refs.filter((r) => !r.startsWith(release)).map((ref) => {
+    const repo = ref.replace(/^docker\.io\//, '').replace(/@.*$/, '').replace(/:[^/:]*$/, '');
+    const known = THIRD_PARTY_IMAGES[repo];
+    if (!known) fail(`${ref} has no entry in THIRD_PARTY_IMAGES (deploy/bundle.mjs) — name its licence before it is passed on`);
+    return `${ref}\n    ${known[0]} — source: ${known[1]}`;
+  });
+  return `Licences of what this bundle carries
+
+0815software images (AGPL-3.0-or-later; source: https://github.com/Gnadi/0815software):
+${ours.map((r) => `  ${r}`).join('\n')}
+
+Each of them also holds the work of others — Alpine Linux with GPL programs such
+as busybox, Node.js, npm packages. The list, the licence texts and where the
+source is are inside the image:
+
+  docker run --rm --entrypoint cat <image> /THIRD-PARTY-NOTICES.txt
+
+Images of other publishers, unchanged:
+${others.map((r) => `  ${r}`).join('\n')}
+
+These too are built on a Linux distribution (Alpine, or for Ollama Ubuntu) whose
+GPL parts carry a right to their source: https://gitlab.alpinelinux.org/alpine/aports
+and https://launchpad.net/ubuntu hold it.
+${model ? `\nThe model ${model.engineModel}: ${model.licence} — ${model.licenceUrl}\n` : ''}
+Whoever hands this bundle on passes these programs on too, and takes over what
+their licences ask: leave this file and the notices in the images in place. For
+the GPL parts the recipient is owed the source — with the bundle, or on request
+for three years at no more than the cost of copying it (GPL-2.0, section 3).
+`;
 }
 
 /**

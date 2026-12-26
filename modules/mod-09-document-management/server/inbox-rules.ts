@@ -41,7 +41,7 @@ function dueDocuments(db: Database.Database, nowMs: number): Due[] {
 /** Owners by matter, loaded once rather than once per due document. */
 function ownersByMatter(db: Database.Database): (matterId: number) => string[] {
   const rows = db
-    .prepare("SELECT mm.matter_id, lower(u.username) AS u FROM matter_members mm JOIN users u ON u.id = mm.user_id WHERE mm.role = 'owner'")
+    .prepare("SELECT mm.matter_id, lower(u.username) AS u FROM matter_members mm JOIN users u ON u.id = mm.user_id WHERE mm.role = 'owner' AND u.disabled_at IS NULL")
     .all() as { matter_id: number; u: string }[];
   const byMatter = new Map<number, string[]>();
   for (const r of rows) {
@@ -62,7 +62,7 @@ export function collectInbox(db: Database.Database, person: string, _level: Acce
       detail: `${d.matter} · ${d.title} · since ${d.due_from}`,
       tone: 'warn',
       at: d.due_from,
-      href: `/documents/${d.id}`,
+      href: `/#document?id=${d.id}`,
     }));
   return { count: items.length, items };
 }
@@ -77,7 +77,7 @@ export function watchDocuments(db: Database.Database, people: People, nowMs: num
       recipients: owners(d.matter_id),
       title: 'A document is past its retention period',
       detail: `${d.matter} · ${d.title} · since ${d.due_from}`,
-      href: `/documents/${d.id}`,
+      href: `/#document?id=${d.id}`,
       key: `retention:${d.id}:${d.due_from}`,
     });
   }

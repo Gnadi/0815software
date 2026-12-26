@@ -5,7 +5,8 @@ import type { EInvoiceDocument } from './einvoice-data.js';
 import { nowIso } from './invoices.js';
 
 /**
- * Issued e-invoices as the bytes that left this module.
+ * Issued documents as the bytes that left this module: the e-invoice formats,
+ * and the plain PDF — for most customers the PDF is the invoice.
  *
  * Every download used to render the file again from the frozen data. That
  * kept it byte-identical only while the renderer, the fonts and the code
@@ -33,6 +34,9 @@ import { nowIso } from './invoices.js';
  */
 export const RENDERER_VERSION = 'mod-04-einvoice-10';
 
+/** What is stored: an e-invoice format, or the plain PDF. */
+export type StoredFormat = EInvoiceFormat | 'pdf';
+
 /** A freshly rendered file, before it is stored. */
 export interface RenderedFile {
   /** The document's own number (BT-1): the invoice's, `-ST` or `-GS<n>`. */
@@ -45,7 +49,7 @@ export interface RenderedFile {
 /** A stored file, without its bytes — what the invoice screen lists. */
 export interface IssuedDocumentInfo {
   document: string;
-  format: EInvoiceFormat;
+  format: StoredFormat;
   number: string;
   filename: string;
   sha256: string;
@@ -66,7 +70,7 @@ export function documentKey(document: EInvoiceDocument): string {
 
 const INFO_COLUMNS = 'document, format, number, filename, sha256, renderer, created_at, created_by';
 
-function stored(db: Database.Database, invoiceId: number, key: string, format: EInvoiceFormat): IssuedDocument | undefined {
+function stored(db: Database.Database, invoiceId: number, key: string, format: StoredFormat): IssuedDocument | undefined {
   return db
     .prepare(
       `SELECT ${INFO_COLUMNS}, content_type, content FROM issued_documents
@@ -86,7 +90,7 @@ export function issuedDocument(
   db: Database.Database,
   invoiceId: number,
   document: EInvoiceDocument,
-  format: EInvoiceFormat,
+  format: StoredFormat,
   actor: string,
   render: () => RenderedFile,
 ): IssuedDocument {

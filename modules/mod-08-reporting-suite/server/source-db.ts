@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import type { QueryResult } from '../shared/types.js';
 import {
@@ -6,6 +7,7 @@ import {
   REPORT_VIEW_PREFIX,
   type PolicyOptions,
 } from './query-policy.js';
+import { QueryProcessError, runInProcess } from './query-process.js';
 
 /**
  * The database being reported ON. Opened strictly READ-ONLY — this is
@@ -17,7 +19,8 @@ import {
 export function openSourceDb(path: string): Database.Database {
   const db = new Database(path, { readonly: true, fileMustExist: true });
   // A read-only connection can't switch journal modes; leave the file's
-  // own pragmas untouched. Query cost is bounded per-statement below.
+  // own pragmas untouched. Report queries do not run on this handle but in a
+  // process of their own (query-process.ts); it reads the catalog.
   return db;
 }
 
@@ -71,7 +74,39 @@ export function publishedViews(db: Database.Database): Set<string> {
  */
 export function sourcePolicy(db: Database.Database, viewsOnly: boolean): PolicyOptions {
   if (!viewsOnly) return { viewsOnly: false };
-  return { viewsOnly: true, publishedObjects: publishedViews(db) };
+  const published = publishedViews(db);
+  return { viewsOnly: true, publishedObjects: published, resolves: (sql) => resolveAgainst(db, published, sql) };
+}
+
+/**
+ * SQLite's own word on which objects a query names: it is prepared against an
+ * empty database that holds a table for each published view and nothing else.
+ * What the scanner in query-policy.ts overlooks — a grammar this large always
+ * has one more way to name a table — fails here with "no such table".
+ */
+function resolveAgainst(db: Database.Database, published: ReadonlySet<string>, sql: string): string | null {
+  const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+  const shape = new Database(':memory:');
+  try {
+    for (const name of published) {
+      let columns: { name: string }[] = [];
+      try {
+        columns = db.prepare(`PRAGMA table_info(${quote(name)})`).all() as { name: string }[];
+      } catch {
+        // A published view that is broken in the source: not readable either way.
+      }
+      if (columns.length > 0) shape.exec(`CREATE TABLE ${quote(name)} (${columns.map((c) => quote(c.name)).join(', ')})`);
+    }
+    shape.prepare(sql);
+    return null;
+  } catch (err) {
+    // Only an object that is not there is this check's business; a wrong
+    // column is reported when the query runs, in the source's own words.
+    const message = (err as Error).message;
+    return /no such table/i.test(message) ? message.replace(/^.*no such table:\s*/i, '') : null;
+  } finally {
+    shape.close();
+  }
 }
 
 /**
@@ -106,19 +141,21 @@ export function describeSource(
 }
 
 /**
- * Validate and run a report query against the read-only source db,
- * enforcing the row cap and a wall-clock timeout. Returns the columns
- * and rows, flagging truncation. Throws QueryError(422) for a query the
- * policy rejects, and QueryError(422) for any SQLite error (bad column,
- * syntax, or a write blocked by the read-only handle).
+ * Validate and run a report query against the source, in a process of its own
+ * that is killed when the time is up (server/query-process.ts), with a row
+ * cap. Returns the columns and rows, flagging truncation. QueryError(422) for
+ * a query the policy rejects and for any SQLite error (bad column, syntax, or
+ * a write blocked by the read-only handle).
  */
-export function runReportQuery(
+export async function runReportQuery(
   db: Database.Database,
   sql: string,
   policy: PolicyOptions = {},
   /** Parameter values, bound by SQLite by name — never spliced into the SQL. */
   bind: Record<string, unknown> = {},
-): QueryResult {
+  maxRows: number = QUERY_POLICY.maxRows,
+  timeoutMs: number = QUERY_POLICY.timeoutMs,
+): Promise<QueryResult> {
   // A restricted policy that arrived without its published set gets one from
   // this very connection's catalog, so an execution path can never be checked
   // against an empty (or stale) allowed set by accident.
@@ -128,61 +165,59 @@ export function runReportQuery(
   if (!check.ok) {
     throw new QueryError(422, check.reason ?? 'Query rejected by policy');
   }
-
-  let stmt: Database.Statement;
+  let raw;
   try {
-    stmt = db.prepare(sql);
+    raw = await runInProcess(resolve(db.name), sql, bind, maxRows, timeoutMs);
   } catch (err) {
-    throw new QueryError(422, `Query could not be prepared: ${(err as Error).message}`);
+    if (err instanceof QueryProcessError) throw new QueryError(422, err.message);
+    throw err;
   }
+  const { columns, truncated, elapsed_ms } = raw;
+  const twice = duplicateColumn(columns);
+  if (twice !== null) throw new QueryError(422, duplicateMessage(twice));
+  const rows = raw.rows.map((r) => Object.fromEntries(columns.map((c, n) => [c, r[n]])) as QueryResult['rows'][number]);
+  return { columns, rows, truncated, elapsed_ms };
+}
 
-  // A SELECT returns columns; a statement that doesn't (shouldn't happen
-  // past the guard, but be explicit) is rejected.
-  stmt.raw(false);
-  let columns: string[];
+/**
+ * Two result columns of one name: a row is read by column name everywhere
+ * from here on — table, CSV, Excel, pivot, chart — so the second would show
+ * its value in the first one's place, and the first would be lost.
+ */
+function duplicateColumn(columns: string[]): string | null {
+  return columns.find((c, i) => columns.indexOf(c) !== i) ?? null;
+}
+const duplicateMessage = (name: string): string =>
+  `Two columns are called "${name}" — name them apart with AS, e.g. a.name AS customer, b.name AS project`;
+
+/** The same, told to the author when saving. Null when the query cannot be prepared: running it says why. */
+export function duplicateColumnIn(db: Database.Database, sql: string): string | null {
   try {
-    columns = stmt.columns().map((c) => c.name);
+    const twice = duplicateColumn(db.prepare(sql).columns().map((c) => c.name));
+    return twice === null ? null : duplicateMessage(twice);
   } catch {
-    throw new QueryError(422, 'Only queries that return rows are allowed');
+    return null;
   }
+}
 
-  // Wall-clock timeout via a progress handler on the connection. The
-  // handler runs every N virtual-machine steps; if we've blown the
-  // budget it throws, aborting the query.
-  const deadline = Date.now() + QUERY_POLICY.timeoutMs;
-  const started = Date.now();
-  const rows: Record<string, unknown>[] = [];
-  let truncated = false;
-
-  // Use an iterator so we can stop at the cap without materialising more
-  // than maxRows + 1 rows.
-  // better-sqlite3 refuses an empty object for a statement without
-  // parameters, so one is passed only when there is something to bind.
-  const args = Object.keys(bind).length > 0 ? [bind] : [];
-  let iter: IterableIterator<Record<string, unknown>>;
-  try {
-    iter = stmt.iterate(...args) as IterableIterator<Record<string, unknown>>;
-  } catch (err) {
-    throw new QueryError(422, `Query could not run: ${(err as Error).message}`);
+/**
+ * The WHOLE result, or a refusal: for everything that adds rows up or hands
+ * them on without a person looking at them. A pivot over the first 10,000 of
+ * 12,000 rows shows a total like any other, only smaller.
+ */
+export async function runCompleteQuery(
+  db: Database.Database,
+  sql: string,
+  policy: PolicyOptions,
+  bind: Record<string, unknown>,
+  maxRows: number = QUERY_POLICY.maxCompleteRows,
+): Promise<QueryResult> {
+  const result = await runReportQuery(db, sql, policy, bind, maxRows);
+  if (result.truncated) {
+    throw new QueryError(
+      422,
+      `The report returns more than ${maxRows.toLocaleString('en-US')} rows, and the rest would be missing here without a trace — group or filter in the query, or narrow its parameters`,
+    );
   }
-  try {
-    for (const row of iter) {
-      if (Date.now() > deadline) {
-        throw new QueryError(422, `Query exceeded the ${QUERY_POLICY.timeoutMs}ms time limit`);
-      }
-      if (rows.length >= QUERY_POLICY.maxRows) {
-        truncated = true;
-        break;
-      }
-      rows.push(row);
-    }
-  } catch (err) {
-    if (err instanceof QueryError) throw err;
-    throw new QueryError(422, `Query failed: ${(err as Error).message}`);
-  } finally {
-    // Releasing the iterator finalises the underlying statement handle.
-    if (typeof iter.return === 'function') iter.return();
-  }
-
-  return { columns, rows, truncated, elapsed_ms: Date.now() - started };
+  return result;
 }

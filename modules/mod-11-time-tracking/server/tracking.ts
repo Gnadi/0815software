@@ -1,3 +1,5 @@
+import { rateOn, type ProjectRate } from '../shared/rates.js';
+import { RATE_SQL, ratesByProject, setRate } from './rates.js';
 import type Database from 'better-sqlite3';
 import { businessDate } from './business-date.js';
 import { billableCents, MAX_MINUTES_PER_DAY, weekEndOf, weekStartOf } from '../shared/time.js';
@@ -15,6 +17,7 @@ import type {
   TimesheetEvent,
   TimesheetRow,
   TimesheetStatus,
+  TimeEntryChange,
 } from '../shared/types.js';
 
 /** Error with an HTTP status and optional per-field details. */
@@ -93,13 +96,14 @@ function tasksOf(db: Database.Database, projectId: number): Task[] {
   return rows.map(toTask);
 }
 
-function toProjectHead(row: ProjectStored): Omit<Project, 'entry_count' | 'tasks'> {
+function toProjectHead(row: ProjectStored, rates: ProjectRate[]): Omit<Project, 'entry_count' | 'tasks'> {
   return {
     id: row.id,
     name: row.name,
     client: row.client,
     billable_default: row.billable_default === 1,
-    rate_cents: row.rate_cents,
+    rate_cents: rateOn(rates, todayIso()),
+    rates,
     active: row.active === 1,
     created_at: row.created_at,
     budget_minutes: row.budget_minutes,
@@ -108,7 +112,7 @@ function toProjectHead(row: ProjectStored): Omit<Project, 'entry_count' | 'tasks
 
 function toProject(db: Database.Database, row: ProjectStored): Project {
   return {
-    ...toProjectHead(row),
+    ...toProjectHead(row, ratesByProject(db, row.id).get(row.id) ?? []),
     entry_count: (
       db.prepare('SELECT COUNT(*) AS n FROM time_entries WHERE project_id = ?').get(row.id) as {
         n: number;
@@ -127,7 +131,7 @@ export function getProject(db: Database.Database, id: number): Project {
 }
 
 /**
- * Every project with its tasks and entry count. Three queries whatever the
+ * Every project with its tasks, rates and entry count. Four queries whatever the
  * number of projects — `toProject` would take two per project, and this list
  * feeds every picker and the shell summary.
  */
@@ -137,19 +141,23 @@ export function listProjects(db: Database.Database, includeArchived = true): Pro
   const counts = new Map(
     (db.prepare('SELECT project_id, COUNT(*) AS n FROM time_entries GROUP BY project_id').all() as { project_id: number; n: number }[]).map((r) => [r.project_id, r.n]),
   );
+  const rates = ratesByProject(db);
   const tasks = new Map<number, Task[]>();
   const taskRows = db
     .prepare(`${TASK_SELECT} WHERE t.project_id IN (SELECT id FROM projects ${where}) ORDER BY t.name`)
     .all() as TaskStored[];
   for (const t of taskRows) tasks.set(t.project_id, [...(tasks.get(t.project_id) ?? []), toTask(t)]);
-  return rows.map((row) => ({ ...toProjectHead(row), entry_count: counts.get(row.id) ?? 0, tasks: tasks.get(row.id) ?? [] }));
+  return rows.map((row) => ({ ...toProjectHead(row, rates.get(row.id) ?? []), entry_count: counts.get(row.id) ?? 0, tasks: tasks.get(row.id) ?? [] }));
 }
 
 export interface ProjectInput {
   name: string;
   client: string | null;
   billableDefault: boolean;
-  rateCents: number;
+  /** Omitted: 0 for a new project, unchanged for an existing one. */
+  rateCents?: number;
+  /** The day a changed rate starts to hold; omitted: today. */
+  rateValidFrom?: string;
   active: boolean;
   /** Planned hours for the project in minutes; null clears it, omitted keeps it. */
   budgetMinutes?: number | null;
@@ -167,7 +175,7 @@ export function createProject(db: Database.Database, input: ProjectInput): numbe
       input.name,
       input.client,
       input.billableDefault ? 1 : 0,
-      input.rateCents,
+      input.rateCents ?? 0,
       input.active ? 1 : 0,
       input.budgetMinutes ?? null,
       input.createdAt ?? nowIso(),
@@ -175,15 +183,17 @@ export function createProject(db: Database.Database, input: ProjectInput): numbe
   return Number(info.lastInsertRowid);
 }
 
-export function updateProject(db: Database.Database, id: number, input: ProjectInput): void {
+export function updateProject(db: Database.Database, id: number, input: ProjectInput, actor: string): void {
   const current = getProject(db, id);
+  if (input.rateCents !== undefined) {
+    setRate(db, id, input.rateCents, input.rateValidFrom ?? todayIso(), input.rateValidFrom !== undefined, actor, nowIso());
+  }
   db.prepare(
-    'UPDATE projects SET name = ?, client = ?, billable_default = ?, rate_cents = ?, active = ?, budget_minutes = ? WHERE id = ?',
+    'UPDATE projects SET name = ?, client = ?, billable_default = ?, active = ?, budget_minutes = ? WHERE id = ?',
   ).run(
     input.name,
     input.client,
     input.billableDefault ? 1 : 0,
-    input.rateCents,
     input.active ? 1 : 0,
     input.budgetMinutes === undefined ? current.budget_minutes : input.budgetMinutes,
     id,
@@ -204,6 +214,9 @@ export function deleteProject(db: Database.Database, id: number): void {
     .get(id) as { n: number };
   if (moved.n > 0) throw new DomainError(409, 'Project has a history on the board and cannot be deleted — archive it instead');
   if (db.prepare('SELECT 1 FROM timers WHERE project_id = ?').get(id)) throw new DomainError(409, 'A timer is running on this project — stop or discard it first');
+  if (db.prepare('SELECT 1 FROM expense_trips WHERE project_id = ? UNION ALL SELECT 1 FROM expense_receipts WHERE project_id = ?').get(id, id)) {
+    throw new DomainError(409, 'Trips or expenses are booked on this project — archive it instead');
+  }
   db.prepare('DELETE FROM projects WHERE id = ?').run(id); // cascades to tasks (all unused)
 }
 
@@ -243,6 +256,7 @@ interface EmployeeStored {
   id: number;
   name: string;
   email: string | null;
+  left_on: string | null;
   created_at: string;
 }
 
@@ -250,7 +264,7 @@ function toEmployee(db: Database.Database, row: EmployeeStored): Employee {
   // Today's working-time model (server/schedules.ts); Monday to Friday and no
   // flexitime account for someone who has none yet.
   const schedule = db
-    .prepare('SELECT work_days, weekly_minutes FROM work_schedules WHERE employee_id = ? AND valid_from <= ? ORDER BY valid_from DESC LIMIT 1')
+    .prepare('SELECT work_days, weekly_minutes FROM work_schedules_in_force WHERE employee_id = ? AND valid_from <= ? ORDER BY valid_from DESC LIMIT 1')
     .get(row.id, todayIso()) as { work_days: string; weekly_minutes: number | null } | undefined;
   return {
     ...row,
@@ -275,7 +289,7 @@ export function getEmployee(db: Database.Database, id: number): Employee {
 /**
  * Every employee with today's schedule and entry count — three queries in
  * all, not two per person. The schedule is the newest one in force today,
- * as in `toEmployee` (UNIQUE (employee_id, valid_from) leaves no tie).
+ * as in `toEmployee` (the view has one per person and date, so no tie).
  */
 export function listEmployees(db: Database.Database): Employee[] {
   const rows = db.prepare('SELECT * FROM employees ORDER BY name').all() as EmployeeStored[];
@@ -284,8 +298,8 @@ export function listEmployees(db: Database.Database): Employee[] {
     (
       db
         .prepare(
-          `SELECT s.employee_id, s.work_days, s.weekly_minutes FROM work_schedules s
-            WHERE s.valid_from = (SELECT MAX(x.valid_from) FROM work_schedules x WHERE x.employee_id = s.employee_id AND x.valid_from <= ?)`,
+          `SELECT s.employee_id, s.work_days, s.weekly_minutes FROM work_schedules_in_force s
+            WHERE s.valid_from = (SELECT MAX(x.valid_from) FROM work_schedules_in_force x WHERE x.employee_id = s.employee_id AND x.valid_from <= ?)`,
         )
         .all(today) as { employee_id: number; work_days: string; weekly_minutes: number | null }[]
     ).map((s) => [s.employee_id, s]),
@@ -307,18 +321,68 @@ export function listEmployees(db: Database.Database): Employee[] {
 export interface EmployeeInput {
   name: string;
   email: string | null;
+  /** The last day of employment; null takes it back, undefined leaves it as it is. */
+  leftOn?: string | null;
 }
 
 export function createEmployee(db: Database.Database, input: EmployeeInput): number {
+  assertEmailFree(db, input.email, null);
   const info = db
-    .prepare('INSERT INTO employees (name, email, created_at) VALUES (?, ?, ?)')
-    .run(input.name, input.email, nowIso());
+    .prepare('INSERT INTO employees (name, email, left_on, created_at) VALUES (?, ?, ?, ?)')
+    .run(input.name, input.email, input.leftOn ?? null, nowIso());
   return Number(info.lastInsertRowid);
 }
 
-export function updateEmployee(db: Database.Database, id: number, input: EmployeeInput): void {
-  getEmployee(db, id);
-  db.prepare('UPDATE employees SET name = ?, email = ? WHERE id = ?').run(input.name, input.email, id);
+/** One address, one person: who somebody is here, and whose hours are theirs, hangs on it. */
+function assertEmailFree(db: Database.Database, email: string | null, except: number | null): void {
+  if (email === null) return;
+  const taken = db.prepare('SELECT name FROM employees WHERE lower(email) = lower(?) AND id IS NOT ?').get(email, except) as { name: string } | undefined;
+  if (taken) throw new DomainError(422, 'Validation failed', [{ field: 'email', message: `${taken.name} already has this address` }]);
+}
+
+/**
+ * The address says which login a record belongs to, and so whose week, leave
+ * and claims somebody may not decide. Hence nobody changes their own: with it
+ * blanked for a minute, a manager would be approving a stranger.
+ */
+export function updateEmployee(db: Database.Database, id: number, input: EmployeeInput, actor: string): void {
+  const before = getEmployee(db, id);
+  if ((before.email ?? '').toLowerCase() !== (input.email ?? '').toLowerCase()) {
+    if (before.email?.toLowerCase() === actor.toLowerCase()) {
+      throw new DomainError(403, 'Nobody changes the address of their own record — somebody else with manage access has to');
+    }
+    assertEmailFree(db, input.email, id);
+  }
+  const leftOn = input.leftOn === undefined ? before.left_on : input.leftOn;
+  if (leftOn !== null && leftOn !== before.left_on) assertNothingAfter(db, id, leftOn);
+  db.prepare('UPDATE employees SET name = ?, email = ?, left_on = ? WHERE id = ?').run(input.name, input.email, leftOn, id);
+}
+
+/** What lies after somebody's last day. Of its own kind so that the directory can be told in figures (directory-peer.ts). */
+export class BookedAfterError extends DomainError {
+  constructor(
+    readonly what: 'hours' | 'leave',
+    readonly last: string,
+    message: string,
+  ) {
+    super(409, message);
+  }
+}
+
+/** Hours or leave after the last day contradict it: one of the two is wrong, and only a person knows which. */
+function assertNothingAfter(db: Database.Database, id: number, leftOn: string): void {
+  const worked = (db.prepare('SELECT MAX(entry_date) AS last FROM time_entries WHERE employee_id = ? AND entry_date > ?').get(id, leftOn) as { last: string | null }).last;
+  if (worked) throw new BookedAfterError('hours', worked, `Hours are recorded up to ${worked} — correct them first, or give that day as the last one`);
+  const away = (
+    db.prepare("SELECT MAX(end_date) AS last FROM leave_requests WHERE employee_id = ? AND status IN ('requested', 'approved') AND end_date > ?").get(id, leftOn) as { last: string | null }
+  ).last;
+  if (away) throw new BookedAfterError('leave', away, `Leave is entered up to ${away} — withdraw or correct it first`);
+}
+
+/** Nothing is recorded for somebody after their last day. */
+export function assertEmployed(db: Database.Database, employeeId: number, date: string, field: string): void {
+  const { name, left_on: leftOn } = getEmployee(db, employeeId);
+  if (leftOn !== null && date > leftOn) throw new DomainError(422, 'Validation failed', [{ field, message: `${name}'s last day was ${leftOn}` }]);
 }
 
 export function deleteEmployee(db: Database.Database, id: number): void {
@@ -349,6 +413,7 @@ export function deleteEmployee(db: Database.Database, id: number): void {
       .get(id, id, id, id, id) as { n: number }
   ).n;
   if (expenses > 0) throw new DomainError(409, 'Employee has expense records and cannot be deleted');
+  if (db.prepare('SELECT 1 FROM tasks WHERE assignee_id = ?').get(id)) throw new DomainError(409, 'Employee is still assigned to tasks — give those to somebody else first');
   db.prepare('DELETE FROM employees WHERE id = ?').run(id);
 }
 
@@ -367,12 +432,16 @@ export function timesheetStatus(
 }
 
 function assertWeekEditable(db: Database.Database, employeeId: number, weekStart: string): void {
-  if (timesheetStatus(db, employeeId, weekStart) === 'approved') {
-    throw new DomainError(
-      409,
-      `The week of ${weekStart} is approved and locked — reopen it before changing its entries`,
-    );
-  }
+  const status = timesheetStatus(db, employeeId, weekStart);
+  if (status === 'draft') return;
+  // A submitted week is being looked at: changing it now would have somebody
+  // approve hours they never saw.
+  throw new DomainError(
+    409,
+    status === 'approved'
+      ? `The week of ${weekStart} is approved and locked`
+      : `The week of ${weekStart} is submitted — withdraw it before changing its entries`,
+  );
 }
 
 // ── Time entries ─────────────────────────────────────────────────────
@@ -392,49 +461,56 @@ interface EntryStored {
   timer_capped: number;
 }
 
-/** Join an entry row with its project/employee/task labels and derived money. */
-function toEntry(db: Database.Database, row: EntryStored): TimeEntry {
-  const project = db
-    .prepare('SELECT name, client, rate_cents FROM projects WHERE id = ?')
-    .get(row.project_id) as { name: string; client: string | null; rate_cents: number };
-  const employee = db.prepare('SELECT name FROM employees WHERE id = ?').get(row.employee_id) as {
-    name: string;
-  };
-  const task = row.task_id
-    ? (db.prepare('SELECT name FROM tasks WHERE id = ?').get(row.task_id) as { name: string })
-    : null;
+/**
+ * An entry with everything a reader sees of it, in one statement. Asking for
+ * the project, person, task, rate and week of each entry on its own made the
+ * summary of a year (30,000 entries) stop time tracking for everybody.
+ */
+const ENTRY_SQL = `
+  SELECT te.*, p.name AS project_name, p.client, e.name AS employee_name, k.name AS task_name,
+         ${RATE_SQL} AS rate_cents, COALESCE(ts.status, 'draft') AS timesheet_status
+    FROM time_entries te
+    JOIN projects p ON p.id = te.project_id
+    JOIN employees e ON e.id = te.employee_id
+    LEFT JOIN tasks k ON k.id = te.task_id
+    LEFT JOIN timesheets ts ON ts.employee_id = te.employee_id AND ts.week_start = date(te.entry_date, '-6 days', 'weekday 1')`;
+
+interface EntryJoined extends EntryStored {
+  project_name: string;
+  client: string | null;
+  employee_name: string;
+  task_name: string | null;
+  rate_cents: number;
+  timesheet_status: TimesheetStatus;
+}
+
+function toEntry(row: EntryJoined): TimeEntry {
   const billable = row.billable === 1;
-  const weekStart = weekStartOf(row.entry_date);
-  const status = timesheetStatus(db, row.employee_id, weekStart);
   return {
     id: row.id,
     employee_id: row.employee_id,
-    employee_name: employee.name,
+    employee_name: row.employee_name,
     project_id: row.project_id,
-    project_name: project.name,
-    client: project.client,
+    project_name: row.project_name,
+    client: row.client,
     task_id: row.task_id,
-    task_name: task?.name ?? null,
+    task_name: row.task_name,
     entry_date: row.entry_date,
     minutes: row.minutes,
     billable,
     note: row.note,
-    billable_cents: billable ? billableCents(row.minutes, project.rate_cents) : 0,
-    rate_cents: project.rate_cents,
-    week_start: weekStart,
-    timesheet_status: status,
-    locked: status === 'approved',
+    billable_cents: billable ? billableCents(row.minutes, row.rate_cents) : 0,
+    rate_cents: row.rate_cents,
+    week_start: weekStartOf(row.entry_date),
+    timesheet_status: row.timesheet_status,
+    locked: row.timesheet_status === 'approved' || row.timesheet_status === 'submitted',
     created_at: row.created_at,
     timer: row.timer_started_at && row.timer_stopped_at ? { started_at: row.timer_started_at, stopped_at: row.timer_stopped_at, capped: row.timer_capped === 1 } : null,
   };
 }
 
 export function getEntry(db: Database.Database, id: number): TimeEntry {
-  const row = requireRow(
-    db.prepare('SELECT * FROM time_entries WHERE id = ?').get(id) as EntryStored | undefined,
-    'Time entry',
-  );
-  return toEntry(db, row);
+  return toEntry(requireRow(db.prepare(`${ENTRY_SQL} WHERE te.id = ?`).get(id) as EntryJoined | undefined, 'Time entry'));
 }
 
 export interface EntryInput {
@@ -447,15 +523,26 @@ export interface EntryInput {
   billable: boolean | null;
   note: string | null;
   createdAt?: string;
+  /** The app's own name for this entry (db.ts: idx_entries_client). */
+  clientId?: string | null;
+  /** Set by the timer: it was started while the project still ran, and the work was done. */
+  projectMayBeArchived?: boolean;
 }
 
-/** Resolve project/task references and the effective billable flag, or throw 422/404. */
-function resolveRefs(db: Database.Database, input: EntryInput): { billable: boolean } {
-  getEmployee(db, input.employeeId);
+/**
+ * Resolve project/task references and the effective billable flag, or throw
+ * 422/404. Nothing new is booked to an archived project; an entry it already
+ * has (`staysOn`) can still be corrected.
+ */
+function resolveRefs(db: Database.Database, input: EntryInput, staysOn: number | null = null): { billable: boolean } {
+  assertEmployed(db, input.employeeId, input.entryDate, 'entry_date');
   const project = db
-    .prepare('SELECT billable_default FROM projects WHERE id = ?')
-    .get(input.projectId) as { billable_default: number } | undefined;
+    .prepare('SELECT billable_default, active FROM projects WHERE id = ?')
+    .get(input.projectId) as { billable_default: number; active: number } | undefined;
   requireRow(project, 'Project');
+  if (project!.active !== 1 && input.projectId !== staysOn && !input.projectMayBeArchived) {
+    throw new DomainError(422, 'Validation failed', [{ field: 'project_id', message: 'The project is archived' }]);
+  }
   if (input.taskId !== null) {
     const task = db.prepare('SELECT project_id FROM tasks WHERE id = ?').get(input.taskId) as
       | { project_id: number }
@@ -494,15 +581,37 @@ function assertDailyCap(
   }
 }
 
-export function createEntry(db: Database.Database, input: EntryInput): number {
+/** The entry as it is now, for the history. */
+const entryNow = (db: Database.Database, id: number): string => JSON.stringify(db.prepare('SELECT * FROM time_entries WHERE id = ?').get(id));
+
+function recordChange(db: Database.Database, change: { entryId: number; employeeId: number; action: TimeEntryChange['action']; before: string | null; after: string | null; actor: string }): void {
+  db.prepare('INSERT INTO time_entry_events (entry_id, employee_id, action, before, after, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+    change.entryId, change.employeeId, change.action, change.before, change.after, change.actor, nowIso(),
+  );
+}
+
+/** What happened to one entry, oldest first — also after it is gone. */
+export function entryChanges(db: Database.Database, entryId: number): TimeEntryChange[] {
+  const rows = db.prepare('SELECT * FROM time_entry_events WHERE entry_id = ? ORDER BY id').all(entryId) as (Omit<TimeEntryChange, 'before' | 'after'> & { before: string | null; after: string | null })[];
+  const read = (json: string | null) => (json === null ? null : (JSON.parse(json) as Record<string, unknown>));
+  return rows.map((r) => ({ ...r, before: read(r.before), after: read(r.after) }));
+}
+
+/** The entry the app has already booked under this name, if it has. */
+export function entryOfClient(db: Database.Database, employeeId: number, clientId: string): number | null {
+  const row = db.prepare('SELECT id FROM time_entries WHERE employee_id = ? AND client_id = ?').get(employeeId, clientId) as { id: number } | undefined;
+  return row?.id ?? null;
+}
+
+export function createEntry(db: Database.Database, input: EntryInput, actor: string): number {
   const { billable } = resolveRefs(db, input);
   return db.transaction(() => {
     assertWeekEditable(db, input.employeeId, weekStartOf(input.entryDate));
     assertDailyCap(db, input.employeeId, input.entryDate, input.minutes, null);
     const info = db
       .prepare(
-        `INSERT INTO time_entries (employee_id, project_id, task_id, entry_date, minutes, billable, note, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO time_entries (employee_id, project_id, task_id, entry_date, minutes, billable, note, created_at, client_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.employeeId,
@@ -513,24 +622,28 @@ export function createEntry(db: Database.Database, input: EntryInput): number {
         billable ? 1 : 0,
         input.note,
         input.createdAt ?? nowIso(),
+        input.clientId ?? null,
       );
-    return Number(info.lastInsertRowid);
+    const id = Number(info.lastInsertRowid);
+    recordChange(db, { entryId: id, employeeId: input.employeeId, action: 'create', before: null, after: entryNow(db, id), actor });
+    return id;
   })();
 }
 
-/** Replace an entry. Refused (409) if either the old or new week is approved. */
-export function updateEntry(db: Database.Database, id: number, input: EntryInput): void {
+/** Replace an entry. Refused (409) if either the old or new week is submitted or approved. */
+export function updateEntry(db: Database.Database, id: number, input: EntryInput, actor: string): void {
   const existing = db.prepare('SELECT * FROM time_entries WHERE id = ?').get(id) as
     | EntryStored
     | undefined;
   requireRow(existing, 'Time entry');
-  const { billable } = resolveRefs(db, input);
+  const { billable } = resolveRefs(db, input, existing!.project_id);
   db.transaction(() => {
     // Both the entry's current week and its target week must be unlocked:
     // you can neither pull an entry out of an approved week nor push one in.
     assertWeekEditable(db, existing!.employee_id, weekStartOf(existing!.entry_date));
     assertWeekEditable(db, input.employeeId, weekStartOf(input.entryDate));
     assertDailyCap(db, input.employeeId, input.entryDate, input.minutes, id);
+    const before = entryNow(db, id);
     db.prepare(
       `UPDATE time_entries
        SET employee_id = ?, project_id = ?, task_id = ?, entry_date = ?, minutes = ?, billable = ?, note = ?
@@ -545,21 +658,27 @@ export function updateEntry(db: Database.Database, id: number, input: EntryInput
       input.note,
       id,
     );
+    // Filed under whom it was taken from; moved to somebody else, under them too.
+    const change = { entryId: id, action: 'update' as const, before, after: entryNow(db, id), actor };
+    recordChange(db, { ...change, employeeId: existing!.employee_id });
+    if (input.employeeId !== existing!.employee_id) recordChange(db, { ...change, employeeId: input.employeeId });
   })();
 }
 
-export function deleteEntry(db: Database.Database, id: number): void {
+export function deleteEntry(db: Database.Database, id: number, actor: string): void {
   const existing = db.prepare('SELECT * FROM time_entries WHERE id = ?').get(id) as
     | EntryStored
     | undefined;
   requireRow(existing, 'Time entry');
   assertWeekEditable(db, existing!.employee_id, weekStartOf(existing!.entry_date));
-  db.prepare('DELETE FROM time_entries WHERE id = ?').run(id);
+  db.transaction(() => {
+    recordChange(db, { entryId: id, employeeId: existing!.employee_id, action: 'delete', before: entryNow(db, id), after: null, actor });
+    db.prepare('DELETE FROM time_entries WHERE id = ?').run(id);
+  })();
 }
 
 function entriesWhere(db: Database.Database, sql: string, params: unknown[]): TimeEntry[] {
-  const rows = db.prepare(`SELECT * FROM time_entries ${sql}`).all(...params) as EntryStored[];
-  return rows.map((r) => toEntry(db, r));
+  return (db.prepare(`${ENTRY_SQL} ${sql}`).all(...params) as EntryJoined[]).map(toEntry);
 }
 
 // ── Daily grid ───────────────────────────────────────────────────────
@@ -568,7 +687,7 @@ export function daySheet(db: Database.Database, employeeId: number, date: string
   getEmployee(db, employeeId);
   const entries = entriesWhere(
     db,
-    'WHERE employee_id = ? AND entry_date = ? ORDER BY id',
+    'WHERE te.employee_id = ? AND te.entry_date = ? ORDER BY te.id',
     [employeeId, date],
   );
   const weekStart = weekStartOf(date);
@@ -580,7 +699,7 @@ export function daySheet(db: Database.Database, employeeId: number, date: string
     date,
     week_start: weekStart,
     timesheet_status: status,
-    locked: status === 'approved',
+    locked: status !== 'draft',
     entries,
     total_minutes: totalMinutes,
     billable_minutes: billableMinutes,
@@ -615,29 +734,6 @@ function rollupByProject(entries: TimeEntry[]): ProjectRollup[] {
   return [...map.values()].sort((a, b) => b.total_minutes - a.total_minutes);
 }
 
-function rollupByEmployee(entries: TimeEntry[]): EmployeeRollup[] {
-  const map = new Map<number, EmployeeRollup>();
-  for (const e of entries) {
-    let r = map.get(e.employee_id);
-    if (!r) {
-      r = {
-        employee_id: e.employee_id,
-        employee_name: e.employee_name,
-        total_minutes: 0,
-        billable_minutes: 0,
-        billable_cents: 0,
-        entry_count: 0,
-      };
-      map.set(e.employee_id, r);
-    }
-    r.total_minutes += e.minutes;
-    if (e.billable) r.billable_minutes += e.minutes;
-    r.billable_cents += e.billable_cents;
-    r.entry_count += 1;
-  }
-  return [...map.values()].sort((a, b) => b.total_minutes - a.total_minutes);
-}
-
 export interface RangeSummary {
   from: string;
   to: string;
@@ -648,18 +744,50 @@ export interface RangeSummary {
   billable_cents: number;
 }
 
-/** Per-project and per-employee rollups over an inclusive date range. */
+/**
+ * Per-project and per-employee rollups over an inclusive date range — any
+ * range, so the database adds up and only the sums are read. Money is rounded
+ * per entry, as `billableCents` rounds it.
+ */
 export function rangeSummary(db: Database.Database, from: string, to: string): RangeSummary {
-  const entries = entriesWhere(db, 'WHERE entry_date BETWEEN ? AND ?', [from, to]);
+  const parts = db
+    .prepare(
+      `SELECT project_id, project_name, client, employee_id, employee_name, SUM(minutes) AS total_minutes, SUM(minutes * billable) AS billable_minutes,
+              SUM(CASE WHEN billable = 1 THEN CAST(ROUND(minutes * rate_cents / 60.0) AS INTEGER) ELSE 0 END) AS billable_cents, COUNT(*) AS entry_count
+         FROM (SELECT te.minutes, te.billable, te.project_id, te.employee_id, p.name AS project_name, p.client, e.name AS employee_name, ${RATE_SQL} AS rate_cents
+                 FROM time_entries te JOIN projects p ON p.id = te.project_id JOIN employees e ON e.id = te.employee_id
+                WHERE te.entry_date BETWEEN ? AND ?)
+        GROUP BY project_id, employee_id`,
+    )
+    .all(from, to) as (ProjectRollup & EmployeeRollup)[];
+  const by_project = rollup(parts, (p) => p.project_id, ({ project_id, project_name, client }): ProjectRollup => ({ project_id, project_name, client, ...ZERO }));
+  const by_employee = rollup(parts, (p) => p.employee_id, ({ employee_id, employee_name }): EmployeeRollup => ({ employee_id, employee_name, ...ZERO }));
+  const total = (pick: (p: ProjectRollup) => number): number => by_project.reduce((sum, p) => sum + pick(p), 0);
   return {
     from,
     to,
-    by_project: rollupByProject(entries),
-    by_employee: rollupByEmployee(entries),
-    total_minutes: entries.reduce((s, e) => s + e.minutes, 0),
-    billable_minutes: entries.filter((e) => e.billable).reduce((s, e) => s + e.minutes, 0),
-    billable_cents: entries.reduce((s, e) => s + e.billable_cents, 0),
+    by_project: by_project.sort((a, b) => b.total_minutes - a.total_minutes || a.project_name.localeCompare(b.project_name)),
+    by_employee: by_employee.sort((a, b) => b.total_minutes - a.total_minutes || a.employee_name.localeCompare(b.employee_name)),
+    total_minutes: total((p) => p.total_minutes),
+    billable_minutes: total((p) => p.billable_minutes),
+    billable_cents: total((p) => p.billable_cents),
   };
+}
+
+const ZERO = { total_minutes: 0, billable_minutes: 0, billable_cents: 0, entry_count: 0 };
+
+function rollup<P extends typeof ZERO, R extends typeof ZERO>(parts: P[], keyOf: (p: P) => number, start: (p: P) => R): R[] {
+  const rows = new Map<number, R>();
+  for (const p of parts) {
+    const key = keyOf(p);
+    const row = rows.get(key) ?? start(p);
+    row.total_minutes += p.total_minutes;
+    row.billable_minutes += p.billable_minutes;
+    row.billable_cents += p.billable_cents;
+    row.entry_count += p.entry_count;
+    rows.set(key, row);
+  }
+  return [...rows.values()];
 }
 
 // ── Weekly timesheets & approval ─────────────────────────────────────
@@ -667,7 +795,7 @@ export function rangeSummary(db: Database.Database, from: string, to: string): R
 function weekEntries(db: Database.Database, employeeId: number, weekStart: string): TimeEntry[] {
   return entriesWhere(
     db,
-    'WHERE employee_id = ? AND entry_date BETWEEN ? AND ? ORDER BY entry_date, id',
+    'WHERE te.employee_id = ? AND te.entry_date BETWEEN ? AND ? ORDER BY te.entry_date, te.id',
     [employeeId, weekStart, weekEndOf(weekStart)],
   );
 }
@@ -773,6 +901,15 @@ export function submitTimesheet(
     ]);
   }
   transition(db, employeeId, weekStart, 'submit', 'draft', 'submitted', actor, null);
+  return timesheetDetail(db, employeeId, weekStart);
+}
+
+/** Take a submitted week back: `draft` again, by the person or whoever records for them. */
+export function withdrawTimesheet(db: Database.Database, employeeId: number, weekStart: string, actor: string): TimesheetDetail {
+  getEmployee(db, employeeId);
+  const status = timesheetStatus(db, employeeId, weekStart);
+  if (status !== 'submitted') throw new DomainError(409, `Only a submitted week can be withdrawn (current status: ${status})`);
+  transition(db, employeeId, weekStart, 'withdraw', 'submitted', 'draft', actor, null);
   return timesheetDetail(db, employeeId, weekStart);
 }
 

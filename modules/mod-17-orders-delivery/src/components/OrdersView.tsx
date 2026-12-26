@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { FieldError, OrderRow, OrderStatus } from '../../shared/types';
+import { fmtRate, VAT_RATES } from '../../shared/vat';
 import { Can } from '../access';
 import { api, ApiError, fmtEur, parseEurToCents } from '../api';
+import { parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { Pager } from './Pager';
+import { Draft } from '../unsaved';
 
 const PAGE_SIZE = 50;
 
@@ -121,7 +125,7 @@ export function OrdersView({ onOpen, onAuthLost }: Props) {
         <Can>
           <div className="resource__actions">
             <form className="toolbar" onSubmit={(e) => void importOffer(e)}>
-              <input
+              <input aria-label="Accepted offer number"
                 className="field__input"
                 placeholder="Accepted offer no."
                 value={offerNumber}
@@ -138,11 +142,11 @@ export function OrdersView({ onOpen, onAuthLost }: Props) {
         </Can>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input className="toolbar__search field__input" placeholder="Search number or customer" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <select className="field__input" value={status} onChange={(e) => setStatus(e.target.value as OrderStatus | '')}>
+        <input aria-label="Search number or customer" className="toolbar__search field__input" placeholder="Search number or customer" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select aria-label="Status" className="field__input" value={status} onChange={(e) => setStatus(e.target.value as OrderStatus | '')}>
           <option value="">All</option>
           {(Object.keys(STATUS_LABEL) as OrderStatus[]).map((s) => (
             <option key={s} value={s}>
@@ -221,6 +225,17 @@ function NewOrderForm({ onDone, onAuthLost }: { onDone: (id: number | null) => v
   const [reference, setReference] = useState('');
   const [note, setNote] = useState('');
   const [lines, setLines] = useState<EditableLine[]>([{ ...EMPTY }]);
+  const [rates, setRates] = useState<{ rates: readonly number[]; standard: number }>({ rates: VAT_RATES, standard: 20 });
+  useEffect(() => {
+    // On failure every rate stays on offer; the server still refuses a wrong one.
+    api.vatRates().then(
+      (vat) => {
+        setRates(vat);
+        setLines((prev) => prev.map((l) => (l.description === '' && l.unitPrice === '' ? { ...l, vatRate: String(vat.standard) } : l)));
+      },
+      () => undefined,
+    );
+  }, []);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
   const [busy, setBusy] = useState(false);
@@ -239,9 +254,9 @@ function NewOrderForm({ onDone, onAuthLost }: { onDone: (id: number | null) => v
         note,
         lines: lines.map((l) => ({
           description: l.description,
-          quantity: Number(l.quantity.replace(',', '.')),
+          quantity: parseDecimal(l.quantity) ?? NaN,
           unit_price_cents: parseEurToCents(l.unitPrice) ?? -1,
-          discount_percent: Number(l.discount.replace(',', '.')) || 0,
+          discount_percent: parseDecimal(l.discount) ?? 0,
           vat_rate: Number(l.vatRate),
           sku: l.sku.trim() || undefined,
         })),
@@ -280,73 +295,75 @@ function NewOrderForm({ onDone, onAuthLost }: { onDone: (id: number | null) => v
           <p className="resource__desc">Saving confirms it: the order gets its number, and its lines are what the customer ordered from then on.</p>
         </div>
       </div>
-      {error && <div className="resource__error mono">{error}</div>}
-      {fieldErrors.length > 0 && <div className="resource__error mono">{fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}</div>}
-      <form onSubmit={(e) => void submit(e)}>
-        <div className="modal__fields">
-          {field('CUSTOMER', name, setName, true)}
-          {field('CONTACT', contact, setContact)}
-          {field('EMAIL', email, setEmail)}
-          {field('VAT ID', vatId, setVatId)}
-          <label className="field">
-            <span className="field__label mono">ADDRESS (ONE LINE PER ROW)</span>
-            <textarea className="field__input" rows={3} value={address} onChange={(e) => setAddress(e.target.value)} />
-          </label>
-          {field('THEIR ORDER NO', reference, setReference)}
-          {field('NOTE', note, setNote)}
-        </div>
-        <div className="section-title mono">LINES</div>
-        {lines.map((line, i) => (
-          <div key={i} className="po-line">
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
+      {fieldErrors.length > 0 && <div className="resource__error mono" role="alert">{fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}</div>}
+      <Draft>
+        <form onSubmit={(e) => void submit(e)}>
+          <div className="modal__fields">
+            {field('CUSTOMER', name, setName, true)}
+            {field('CONTACT', contact, setContact)}
+            {field('EMAIL', email, setEmail)}
+            {field('VAT ID', vatId, setVatId)}
             <label className="field">
-              <span className="field__label mono">
-                {i + 1} · DESCRIPTION <span className="field__req">*</span>
-              </span>
-              <input className="field__input" value={line.description} onChange={(e) => setLine(i, { description: e.target.value })} />
+              <span className="field__label mono">ADDRESS (ONE LINE PER ROW)</span>
+              <textarea className="field__input" rows={3} value={address} onChange={(e) => setAddress(e.target.value)} />
             </label>
-            <label className="field">
-              <span className="field__label mono">SKU</span>
-              <input className="field__input" value={line.sku} placeholder="—" title="MOD-03 article number — empty for a service" onChange={(e) => setLine(i, { sku: e.target.value })} />
-            </label>
-            <label className="field">
-              <span className="field__label mono">QTY</span>
-              <input className="field__input" value={line.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
-            </label>
-            <label className="field">
-              <span className="field__label mono">UNIT €</span>
-              <input className="field__input" placeholder="0,00" value={line.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} />
-            </label>
-            <label className="field">
-              <span className="field__label mono">DISC %</span>
-              <input className="field__input" value={line.discount} onChange={(e) => setLine(i, { discount: e.target.value })} />
-            </label>
-            <label className="field">
-              <span className="field__label mono">VAT</span>
-              <select className="field__input" value={line.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })}>
-                {[20, 13, 10, 19, 7, 0].map((r) => (
-                  <option key={r} value={r}>
-                    {r}%
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button className="rowbtn rowbtn--danger mono po-line__remove" type="button" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}>
-              ✕
+            {field('THEIR ORDER NO', reference, setReference)}
+            {field('NOTE', note, setNote)}
+          </div>
+          <div className="section-title mono">LINES</div>
+          {lines.map((line, i) => (
+            <div key={i} className="po-line">
+              <label className="field">
+                <span className="field__label mono">
+                  {i + 1} · DESCRIPTION <span className="field__req">*</span>
+                </span>
+                <input className="field__input" value={line.description} onChange={(e) => setLine(i, { description: e.target.value })} />
+              </label>
+              <label className="field">
+                <span className="field__label mono">SKU</span>
+                <input className="field__input" value={line.sku} placeholder="—" title="MOD-03 article number — empty for a service" onChange={(e) => setLine(i, { sku: e.target.value })} />
+              </label>
+              <label className="field">
+                <span className="field__label mono">QTY</span>
+                <DecimalInput required value={line.quantity} onText={(quantity) => setLine(i, { quantity })} />
+              </label>
+              <label className="field">
+                <span className="field__label mono">UNIT €</span>
+                <DecimalInput money required placeholder="0,00" value={line.unitPrice} onText={(unitPrice) => setLine(i, { unitPrice })} />
+              </label>
+              <label className="field">
+                <span className="field__label mono">DISC %</span>
+                <DecimalInput value={line.discount} onText={(discount) => setLine(i, { discount })} />
+              </label>
+              <label className="field">
+                <span className="field__label mono">VAT</span>
+                <select className="field__input" value={line.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })}>
+                  {[...rates.rates].reverse().map((r) => (
+                    <option key={r} value={r}>
+                      {fmtRate(r)}%
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button className="rowbtn rowbtn--danger mono po-line__remove" type="button" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}>
+                ✕
+              </button>
+            </div>
+          ))}
+          <button className="toolbar__clear mono" type="button" onClick={() => setLines([...lines, { ...EMPTY, vatRate: String(rates.standard) }])}>
+            + ADD LINE
+          </button>
+          <div className="modal__actions">
+            <button className="btn btn--ghost" type="button" onClick={() => onDone(null)}>
+              CANCEL
+            </button>
+            <button className="btn btn--primary" type="submit" disabled={busy}>
+              {busy ? 'SAVING…' : 'CONFIRM ORDER →'}
             </button>
           </div>
-        ))}
-        <button className="toolbar__clear mono" type="button" onClick={() => setLines([...lines, { ...EMPTY }])}>
-          + ADD LINE
-        </button>
-        <div className="modal__actions">
-          <button className="btn btn--ghost" type="button" onClick={() => onDone(null)}>
-            CANCEL
-          </button>
-          <button className="btn btn--primary" type="submit" disabled={busy}>
-            {busy ? 'SAVING…' : 'CONFIRM ORDER →'}
-          </button>
-        </div>
-      </form>
+        </form>
+      </Draft>
     </div>
   );
 }

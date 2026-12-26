@@ -3,12 +3,13 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
-import { assertProductionConfig } from './guard.js';
+import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
-import { ensureSourceDb, seedMeta } from './seed.js';
+import { stopCleanly } from './shutdown.js';
+import { ensureEmptySourceDb, ensureSourceDb, seedMeta } from './seed.js';
 import { startScheduler } from './scheduler.js';
 import { openSourceDb } from './source-db.js';
 import { buildPeople } from './people.js';
@@ -17,6 +18,7 @@ import { watchReports } from './inbox-rules.js';
 import { MODULE_SLUG } from './access.js';
 
 const config = configFromEnv();
+const demoData = demoDataFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
@@ -34,13 +36,16 @@ if (config.sourceDbExplicit && !existsSync(config.sourceDbPath)) {
   process.exit(1);
 }
 
-// Default (unset) source path: generate the demo database on first start.
+// Default (unset) source path: generate the demo database on first start. In
+// production there is no source to invent — reports over made-up revenue would
+// be believed — so it starts on an empty one and says what is missing.
 if (!config.sourceDbExplicit) {
-  ensureSourceDb(config.sourceDbPath);
+  if (demoData) ensureSourceDb(config.sourceDbPath);
+  else ensureEmptySourceDb(config.sourceDbPath);
 }
 
 const db = openDb(config.databasePath);
-seedMeta(db, config.exportsDir); // first start only; existing metadata untouched
+if (demoData) seedMeta(db, config.exportsDir); // first start only; existing metadata untouched
 
 const sourceDb = openSourceDb(config.sourceDbPath);
 
@@ -48,10 +53,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const candidates = [resolve(here, '../../client'), resolve(here, '../../dist/client')];
 const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')));
 
-const app = createApp({ mcpAllowed: config.mcpAllowed, db, hardening: hardeningFromEnv(), sourceDb, sourceViewsOnly: config.sourceViewsOnly, auth: config.auth, exportsDir: config.exportsDir, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins });
+const app = createApp({ mcpAllowed: config.mcpAllowed, db, hardening: hardeningFromEnv(), sourceDb, sourceViewsOnly: config.sourceViewsOnly, auth: config.auth, exportsDir: config.exportsDir, exportRetentionDays: config.exportRetentionDays, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.peerCallers, shellOrigins: config.shellOrigins });
 
 startScheduler(
-  { db, sourceDb, exportsDir: config.exportsDir, sourceViewsOnly: config.sourceViewsOnly },
+  { db, sourceDb, exportsDir: config.exportsDir, exportRetentionDays: config.exportRetentionDays, sourceViewsOnly: config.sourceViewsOnly },
   config.schedulerTickSeconds,
 );
 
@@ -67,7 +72,7 @@ const people = buildPeople({
 });
 startWatch(db, people, watchReports);
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[mod-08] reporting suite API on http://localhost:${config.port}`);
   console.log(`[mod-08] source db (read-only): ${config.sourceDbPath}`);
   if (config.sourceViewsOnly) {
@@ -78,3 +83,4 @@ app.listen(config.port, () => {
     console.warn('[mod-08] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }
 });
+stopCleanly(server, db);

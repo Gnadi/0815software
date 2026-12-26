@@ -5,6 +5,7 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
+import { serviceCaller } from '../server/callers.js';
 import type { SessionConfig } from '../server/auth.js';
 
 /**
@@ -31,6 +32,16 @@ const login = async (email: string, password: string, org = 'acme'): Promise<str
 };
 
 describe('subject export', () => {
+  it('answers the operator’s token for one named organization', async () => {
+    const own = createApp({ db, session, callers: [serviceCaller('operator', 'operator-token', ['export']), serviceCaller('mod-04', 'module-token', ['directory'])] });
+    const ask = (query: string, token: string) => request(own).get(`/api/export?${query}`).set('X-Service-Token', token);
+    const { body, status } = await ask('subject=owner@acme.test&org_slug=acme', 'operator-token');
+    expect([status, body.records.user[0].email]).toEqual([200, 'owner@acme.test']);
+    expect((await ask('subject=owner@acme.test&org_slug=nobody', 'operator-token')).status).toBeGreaterThanOrEqual(400);
+    expect((await ask('subject=owner@acme.test&org_slug=acme', 'module-token')).status).toBe(403);
+    expect((await ask('subject=owner@acme.test&org_slug=acme', 'wrong')).status).toBe(401);
+  });
+
   it('returns the user, their roles and their auth events', async () => {
     const owner = await login('owner@acme.test', 'demo-owner');
     const res = await request(app)

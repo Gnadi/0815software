@@ -5,6 +5,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { rewriteHistory } from './rewrite-history.js';
 import { seed } from '../server/seed.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { noopPlatform, type PlatformHooks } from '../server/platform.js';
@@ -50,17 +51,20 @@ const till = (no: string, normal = '23,40', reduced = '0,00', at = '2026-10-05T1
 const upload = (cookie: string, id: number, data: Buffer) =>
   request(app).put(`/api/expenses/receipts/${id}/file`).set('Cookie', cookie).set('Content-Type', 'application/octet-stream').send(data);
 
+/** A week after TRIP: two at once are refused. */
+const LATER = { start_local: '2026-10-12T07:00', end_local: '2026-10-13T19:00' };
+
 /** Anna's trip, drive and pictured receipt, ready to claim. */
-async function annasItems() {
-  const trip = (await post(ANNA, '/api/expenses/trips', TRIP).expect(201)).body;
+async function annasItems(when: Record<string, unknown> = {}) {
+  const trip = (await post(ANNA, '/api/expenses/trips', { ...TRIP, ...when }).expect(201)).body;
   const drive = (await post(ANNA, '/api/expenses/mileage', { travel_date: '2026-10-05', from_place: 'Wien', to_place: 'Linz', purpose: 'Workshop', km_tenths: 1850, vehicle: 'car', passengers: 1 }).expect(201)).body;
   const receipt = (await post(ANNA, '/api/expenses/receipts', { merchant: 'Parkgarage Linz', category: 'parking', receipt_date: '2026-10-05', gross_cents: 1200, vat_lines: [{ rate_bp: 2000, gross_cents: 1200 }] }).expect(201)).body;
   await upload(ANNA, receipt.id, JPEG).expect(200);
   return { trip, drive, receipt };
 }
 
-async function annasClaim(extra: Record<string, unknown> = {}) {
-  const { trip, drive, receipt } = await annasItems();
+async function annasClaim(extra: Record<string, unknown> = {}, when: Record<string, unknown> = {}) {
+  const { trip, drive, receipt } = await annasItems(when);
   const res = await post(ANNA, '/api/expenses/claims', { trip_ids: [trip.id], mileage_ids: [drive.id], receipt_ids: [receipt.id], ...extra }).expect(201);
   return { trip, drive, receipt, detail: res.body };
 }
@@ -69,9 +73,9 @@ beforeEach(() => {
   db = openDb(':memory:');
   seed(db);
   // The seed brings example expenses; these tests count from empty.
-  db.exec(
+  rewriteHistory(db, () => db.exec(
     'DELETE FROM expense_claim_events; DELETE FROM expense_claim_items; DELETE FROM expense_claims; DELETE FROM expense_files; DELETE FROM expense_receipts; DELETE FROM expense_mileage; DELETE FROM expense_trips; DELETE FROM expense_bank_accounts;',
-  );
+  ));
   const id = (email: string) => (db.prepare('SELECT id FROM employees WHERE email = ?').get(email) as { id: number }).id;
   anna = id('anna@0815software.example');
   bob = id('bob@0815software.example');
@@ -229,6 +233,19 @@ describe('whose expenses', () => {
     expect(forBob.body).toMatchObject({ employee_id: bob, created_by: 'david@0815software.example' });
   });
 
+  it('a drive likewise: only its person reads, changes or deletes it', async () => {
+    const { drive } = await annasItems();
+    const path = `/api/expenses/mileage/${drive.id}`;
+    const del = (cookie: string) => request(app).delete(path).set('Cookie', cookie);
+    await get(BOB, path).expect(404);
+    await put(BOB, path, { km_tenths: 9990 }).expect(404);
+    await del(BOB).expect(404);
+    expect((await get(BOSS, path).expect(200)).body.km_tenths).toBe(1850);
+    expect((await put(ANNA, path, { km_tenths: 1900 }).expect(200)).body.km_tenths).toBe(1900);
+    await del(ANNA).expect(200);
+    await get(ANNA, path).expect(404);
+  });
+
   it('view, without an employee record, sees nothing and writes nothing', async () => {
     await post(ANNA, '/api/expenses/trips', TRIP).expect(201);
     expect((await get(VIEWER, '/api/expenses/trips')).body.trips).toEqual([]);
@@ -311,6 +328,25 @@ describe('a receipt', () => {
   });
 });
 
+describe('a trip is paid once', () => {
+  it('refuses a second one at the same time, whatever it is called', async () => {
+    const first = (await post(ANNA, '/api/expenses/trips', TRIP).expect(201)).body;
+    const again = await post(ANNA, '/api/expenses/trips', { ...TRIP, destination: 'Graz', start_local: '2026-10-06T10:00', end_local: '2026-10-07T10:00', meals: [], nights_flat: 0 }).expect(409);
+    expect(again.body.error).toBe('A trip to Linz from 2026-10-05 07:00 to 2026-10-06 19:00 is already recorded for that time');
+    // Home and off again at the same minute, and a colleague on the same train, are fine.
+    const next = (await post(ANNA, '/api/expenses/trips', { ...TRIP, start_local: '2026-10-06T19:00', end_local: '2026-10-07T19:00', meals: [], nights_flat: 0 }).expect(201)).body;
+    await post(BOB, '/api/expenses/trips', TRIP).expect(201);
+    // Nor can one be moved onto another; saved as it stands it does not collide with itself.
+    await put(ANNA, `/api/expenses/trips/${next.id}`, { start_local: '2026-10-06T18:00', meals: [] }).expect(409);
+    await put(ANNA, `/api/expenses/trips/${first.id}`, { purpose: 'Workshop, day two' }).expect(200);
+  });
+
+  it('refuses one that has not ended', async () => {
+    const res = await post(ANNA, '/api/expenses/trips', { ...TRIP, start_local: '2126-10-05T07:00', end_local: '2126-10-06T19:00' }).expect(422);
+    expect(res.body.details).toEqual([{ field: 'end_local', message: 'The trip has not ended yet' }]);
+  });
+});
+
 describe('a claim', () => {
   it('gathers items and adds them up; a receipt without its picture holds it back', async () => {
     const { trip, drive, receipt } = await annasItems();
@@ -335,6 +371,13 @@ describe('a claim', () => {
     expect(res.body.events).toEqual([expect.objectContaining({ type: 'submitted', actor: 'anna@0815software.example', total_cents: 19775 })]);
   });
 
+  it('holds only its person\'s own items', async () => {
+    const { trip, drive, receipt } = await annasItems();
+    const res = await post(BOB, '/api/expenses/claims', { trip_ids: [trip.id], mileage_ids: [drive.id], receipt_ids: [receipt.id] }).expect(422);
+    expect(res.body.details.map((d: { field: string }) => d.field)).toEqual(['trip_ids[0]', 'mileage_ids[0]', 'receipt_ids[0]']);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM expense_claims').get()).toEqual({ n: 0 });
+  });
+
   it('locks its items: no change, no deletion, no second claim', async () => {
     const { trip, receipt } = await annasClaim();
     expect((await put(ANNA, `/api/expenses/trips/${trip.id}`, { purpose: 'Something else' }).expect(409)).body.error).toMatch(/^This is part of claim SP-\d{4}-0001 \(submitted\) and cannot change$/);
@@ -344,6 +387,14 @@ describe('a claim', () => {
     expect(twice.body.details[0].message).toMatch(/^Already in claim SP-\d{4}-0001$/);
     expect((await get(ANNA, '/api/expenses/trips')).body.trips[0]).toMatchObject({ locked: true });
     expect((await get(ANNA, '/api/expenses/trips?open=1')).body.trips).toEqual([]);
+  });
+
+  it('locks the drive in it too', async () => {
+    const { drive } = await annasClaim();
+    const path = `/api/expenses/mileage/${drive.id}`;
+    await put(ANNA, path, { km_tenths: 9990 }).expect(409);
+    await request(app).delete(path).set('Cookie', ANNA).expect(409);
+    expect((await get(ANNA, path).expect(200)).body.km_tenths).toBe(1850);
   });
 
   it('is decided by manage — never by an editor, and never by the person themselves', async () => {
@@ -371,7 +422,7 @@ describe('a claim', () => {
     expect(after.claim.totals).toEqual(detail.claim.totals);
     expect(after.trips[0].per_diem_cents).toBe(4500);
     // A trip not yet claimed is priced with what is known now.
-    expect((await post(ANNA, '/api/expenses/trips', { ...TRIP, meals: [], nights_flat: 0 }).expect(201)).body.per_diem_cents).toBe(12000);
+    expect((await post(ANNA, '/api/expenses/trips', { ...TRIP, ...LATER, meals: [], nights_flat: 0 }).expect(201)).body.per_diem_cents).toBe(12000);
   });
 
   it('returned with a reason: the items are free again, the claim keeps what it asked for', async () => {
@@ -470,6 +521,27 @@ describe('paid by bank transfer, through the invoicing module', () => {
     expect(t.lines[3].vat_lines).toEqual([{ rate_bp: 2000, gross_cents: 1200 }]);
   });
 
+  it('a transfer the bank sends back is owed again, and the next one pays it', async () => {
+    const claim = await approvedForTransfer();
+    const actor = 'buchhaltung@0815software.example';
+    const say = (what: string, more: Record<string, unknown> = {}) => machine('post', `/api/transfer/expense-claims/${claim.number}/${what}`, { bill: 'B-1', reference: 'PR-7', actor, ...more });
+    await machine('post', `/api/transfer/expense-claims/${claim.number}/handed-over`, { reference: 'B-1', actor }).expect(200);
+    // Nothing paid yet: nothing to take back.
+    expect((await say('payment-returned').expect(200)).body).toEqual({ number: claim.number, status: 'approved', returned: false });
+    await say('paid').expect(200);
+    await say('payment-returned', { bill: 'B-2' }).expect(409);
+    await request(app).post(`/api/transfer/expense-claims/${claim.number}/payment-returned`).send({ bill: 'B-1', reference: 'PR-7', actor }).expect(401);
+    expect((await say('payment-returned', { reason: 'account closed' }).expect(200)).body.status).toBe('approved');
+    await say('payment-returned').expect(200);
+    const owed = (await get(ANNA, `/api/expenses/claims/${claim.id}`)).body;
+    expect(owed.claim).toMatchObject({ status: 'approved', paid_at: null, paid_ref: null, handed_over_ref: 'B-1' });
+    // Still that bill's: no second way to pay it.
+    expect((await get(BOSS, '/api/expenses/handover')).body.claims).toEqual([]);
+    await say('paid', { reference: 'PR-8' }).expect(200);
+    const events = (await get(ANNA, `/api/expenses/claims/${claim.id}`)).body.events as { type: string; note: string | null }[];
+    expect(events.slice(-3).map((e) => [e.type, e.note])).toEqual([['paid', 'PR-7'], ['payment_returned', 'PR-7: account closed'], ['paid', 'PR-8']]);
+  });
+
   it('handed over once, paid once — and never also by hand', async () => {
     const claim = await approvedForTransfer();
     await machine('post', `/api/transfer/expense-claims/${claim.number}/handed-over`, { reference: 'ER-2026-0042' }).expect(422);
@@ -492,7 +564,7 @@ describe('paid by bank transfer, through the invoicing module', () => {
     expect(sent.at(-1)).toMatchObject({ subject: `Your expense claim ${claim.number} is paid` });
     // A claim the office set to payroll is never handed over.
     await put(BOSS, '/api/expenses/settings', { payout_mode: 'payroll' }).expect(200);
-    const second = await annasClaim();
+    const second = await annasClaim({}, LATER);
     await post(BOSS, `/api/expenses/claims/${second.detail.claim.id}/approve`).expect(200);
     expect((await machine('get', `/api/transfer/expense-claims/${second.detail.claim.number}`).expect(409)).body.error).toMatch(/paid with the salary/);
   });
@@ -501,7 +573,7 @@ describe('paid by bank transfer, through the invoicing module', () => {
 describe('the person stays with their expenses', () => {
   it('an employee with expense records cannot be deleted', async () => {
     await post(ANNA, '/api/expenses/trips', TRIP).expect(201);
-    db.exec(`DELETE FROM time_entries WHERE employee_id = ${anna}; DELETE FROM leave_events WHERE request_id IN (SELECT id FROM leave_requests WHERE employee_id = ${anna}); DELETE FROM leave_requests WHERE employee_id = ${anna}; DELETE FROM leave_entitlements WHERE employee_id = ${anna}; DELETE FROM work_schedules WHERE employee_id = ${anna}; DELETE FROM flex_entries WHERE employee_id = ${anna}; DELETE FROM timer_events WHERE employee_id = ${anna}; DELETE FROM timers WHERE employee_id = ${anna}; DELETE FROM reminders_sent WHERE employee_id = ${anna}; UPDATE tasks SET assignee_id = NULL WHERE assignee_id = ${anna}; DELETE FROM timesheet_events WHERE employee_id = ${anna}; DELETE FROM timesheets WHERE employee_id = ${anna};`);
+    rewriteHistory(db, () => db.exec(`DELETE FROM time_entries WHERE employee_id = ${anna}; DELETE FROM leave_events WHERE request_id IN (SELECT id FROM leave_requests WHERE employee_id = ${anna}); DELETE FROM leave_requests WHERE employee_id = ${anna}; DELETE FROM leave_entitlements WHERE employee_id = ${anna}; DELETE FROM work_schedules WHERE employee_id = ${anna}; DELETE FROM flex_entries WHERE employee_id = ${anna}; DELETE FROM timer_events WHERE employee_id = ${anna}; DELETE FROM timers WHERE employee_id = ${anna}; DELETE FROM reminders_sent WHERE employee_id = ${anna}; UPDATE tasks SET assignee_id = NULL WHERE assignee_id = ${anna}; DELETE FROM timesheet_events WHERE employee_id = ${anna}; DELETE FROM timesheets WHERE employee_id = ${anna};`));
     expect((await request(app).delete(`/api/employees/${anna}`).set('Cookie', BOSS).expect(409)).body.error).toBe('Employee has expense records and cannot be deleted');
   });
 });
@@ -515,5 +587,27 @@ describe('the office addresses in the settings', () => {
     expect(() => validateExpenseSettings({ notify_on_submit: [long] })).toThrow('Validation failed');
     expect(performance.now() - started).toBeLessThan(200);
     expect(validateExpenseSettings({ notify_on_submit: [' Office@0815software.example '] }).notify_on_submit).toEqual(['office@0815software.example']);
+  });
+});
+
+describe('days and references', () => {
+  it('an approval half an hour into November is in November\'s export, not October\'s', async () => {
+    const { detail } = await annasClaim();
+    await post(BOSS, `/api/expenses/claims/${detail.claim.id}/approve`).expect(200);
+    db.prepare("UPDATE expense_claims SET decided_at = '2026-10-31T23:30:00Z' WHERE id = ?").run(detail.claim.id);
+    const rows = async (query: string) => (await get(BOSS, `/api/expenses/export.csv?${query}`).expect(200)).text.trimEnd().split('\r\n').slice(1);
+    expect(await rows('from=2026-10-01&to=2026-10-31')).toEqual([]);
+    expect((await rows('from=2026-11-01&to=2026-11-30'))[0]).toContain(';2026-11-01;');
+    await get(BOSS, '/api/expenses/export.csv?from=2026-02-30').expect(422);
+  });
+
+  it('a project with a trip and a person with a task stay, with the reason', async () => {
+    const project = (await post(BOSS, '/api/projects', { name: 'Linz', client: 'Donaufracht', billable_default: true }).expect(201)).body.id as number;
+    await post(ANNA, '/api/expenses/trips', { ...TRIP, project_id: project }).expect(201);
+    const remove = (path: string) => request(app).delete(path).set('Cookie', BOSS);
+    expect((await remove(`/api/projects/${project}`).expect(409)).body.error).toContain('archive it instead');
+    const person = (await post(BOSS, '/api/employees', { name: 'Neu', email: 'neu@0815software.example' }).expect(201)).body.id as number;
+    db.prepare('UPDATE tasks SET assignee_id = ? WHERE id = (SELECT MIN(id) FROM tasks)').run(person);
+    expect((await remove(`/api/employees/${person}`).expect(409)).body.error).toContain('assigned to tasks');
   });
 });

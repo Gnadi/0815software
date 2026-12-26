@@ -102,6 +102,12 @@ export interface TransferOrigin {
   issued_at: string | null;
   /** When the customer accepted it (for a delivery: placed the order). Always null for a deal — that is the point. */
   accepted_at: string | null;
+  /**
+   * The offer a delivery fulfils, when the order came from one. An offer can
+   * be billed as a whole or delivery by delivery; without this the two look
+   * unrelated to whoever bills them, and the customer pays twice.
+   */
+  offer?: { module: string; reference: string } | null;
 }
 
 export interface TransferTotals {
@@ -155,7 +161,8 @@ export function transferTotals(lines: TransferLine[]): TransferTotals {
   let vat = 0;
   for (const [rate, base] of [...baseByRate.entries()].sort((a, b) => a[0] - b[0])) {
     net += base;
-    vat += Math.round((base * rate) / 100);
+    // The rate in hundredths of a percent: 4.9 has no exact binary form.
+    vat += Math.round((base * Math.round(rate * 100)) / 10_000);
   }
   return { net_cents: net, vat_cents: vat, gross_cents: net + vat };
 }
@@ -198,6 +205,9 @@ export function validateTransfer(value: unknown): TransferProblem[] {
     if (typeof origin.module !== 'string' || origin.module === '') push('origin.module', 'is required');
     if (typeof origin.reference !== 'string' || origin.reference.trim() === '') {
       push('origin.reference', 'is required — it is what makes an import idempotent');
+    }
+    if (origin.offer != null && (typeof origin.offer.reference !== 'string' || origin.offer.reference.trim() === '')) {
+      push('origin.offer', 'must name the offer');
     }
   }
 

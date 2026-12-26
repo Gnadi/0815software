@@ -1,9 +1,11 @@
 import { createApp } from './app.js';
-import { assertProductionConfig } from './guard.js';
+import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
+import { purgeOldContent } from './retention.js';
 import { syncLocalModels, type ModelsContext } from './models.js';
 
 const config = configFromEnv();
@@ -14,7 +16,8 @@ assertProductionConfig([
 ]);
 const db = openDb(config.databasePath);
 
-seed(db);
+// Example data: always in development, in production only with DEMO_DATA=true.
+if (demoDataFromEnv()) seed(db);
 
 let models: ModelsContext | null = null;
 const app = createApp({
@@ -43,7 +46,7 @@ const app = createApp({
   hardening: hardeningFromEnv(), logRequests: true,
 });
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[ps-04] ai platform API on http://localhost:${config.port}`);
   if (config.auth.secret === 'dev-secret-change-me' || config.auth.password === 'change-me') {
     console.warn('[ps-04] WARNING: using default credentials/secret — set real ones in production');
@@ -64,6 +67,18 @@ app.listen(config.port, () => {
   if (!process.env.AI_ENCRYPTION_KEY) console.warn('[ps-04] WARNING: using the all-zero default AI_ENCRYPTION_KEY — set a real one');
 });
 
+// What was said to a model goes after its time (server/retention.ts). Often,
+// because a caller that keeps its own record has its text here for an hour only.
+const purge = () => {
+  try {
+    purgeOldContent(db, config.retentionDays);
+  } catch (err) {
+    console.warn('[ps-04] retention purge failed:', err);
+  }
+};
+purge();
+setInterval(purge, 600_000).unref();
+
 /**
  * PS-14's models are approved as they are installed — at start, and every
  * five minutes after, because a download of several gigabytes ends long
@@ -77,3 +92,4 @@ if (config.localModelsUrl) {
   sync();
   setInterval(sync, 300_000).unref();
 }
+stopCleanly(server, db);

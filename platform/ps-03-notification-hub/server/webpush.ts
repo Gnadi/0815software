@@ -64,7 +64,7 @@ export function encryptPayload(
   plaintext: Buffer,
   sub: Pick<Subscription, 'p256dh' | 'auth'>,
   opts: { ephemeralPrivate?: Buffer; salt?: Buffer } = {},
-): { body: Buffer; trace: EncryptionTrace } {
+): { body: Buffer<ArrayBuffer>; trace: EncryptionTrace } {
   const uaPublic = fromB64url(sub.p256dh);
   const authSecret = fromB64url(sub.auth);
   if (uaPublic.length !== 65 || uaPublic[0] !== 4) throw new Error('p256dh must be an uncompressed P-256 point');
@@ -159,7 +159,7 @@ export function vapidAuthorization(endpoint: string, keys: { privateKey: string;
 
 export type PushFetch = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body: Uint8Array },
+  init: { method: string; headers: Record<string, string>; body: Uint8Array<ArrayBuffer> },
 ) => Promise<{ status: number }>;
 
 export const defaultPushFetch: PushFetch = async (url, init) => {
@@ -190,7 +190,15 @@ export async function sendPush(
     now: number;
   },
 ): Promise<{ outcome: PushOutcome; status: number | null }> {
-  const { body } = encryptPayload(Buffer.from(JSON.stringify(payload)), sub);
+  // Keys nothing can be encrypted to will not become better: the row goes, like
+  // a subscription the push service dropped.
+  if (!isUsableSubscriptionKey(sub.p256dh, sub.auth)) return { outcome: 'gone', status: null };
+  let body: Buffer<ArrayBuffer>;
+  try {
+    body = encryptPayload(Buffer.from(JSON.stringify(payload)), sub).body;
+  } catch {
+    return { outcome: 'failed', status: null };
+  }
   const headers: Record<string, string> = {
     'Content-Encoding': 'aes128gcm',
     'Content-Type': 'application/octet-stream',
@@ -207,6 +215,22 @@ export async function sendPush(
     return { outcome: 'failed', status: res.status };
   } catch {
     return { outcome: 'failed', status: null };
+  }
+}
+
+/**
+ * Can a message be encrypted to these keys at all? The length alone does not
+ * say: 65 arbitrary bytes are not a point on P-256, and OpenSSL throws on them.
+ */
+export function isUsableSubscriptionKey(p256dh: string, auth: string): boolean {
+  if (fromB64url(auth).length !== 16 || fromB64url(p256dh).length !== 65) return false;
+  const ecdh = createECDH('prime256v1');
+  ecdh.generateKeys();
+  try {
+    ecdh.computeSecret(fromB64url(p256dh));
+    return true;
+  } catch {
+    return false;
   }
 }
 

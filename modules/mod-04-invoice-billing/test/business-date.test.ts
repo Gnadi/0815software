@@ -79,7 +79,7 @@ describe('the report views count in the same zone', () => {
       }
     }
     db.close();
-  });
+  }, 60_000);
 
   it('read the zone they were built with', () => {
     expect(businessDaySql("'now'", 'UTC', 2026)).toBe("date('now')");

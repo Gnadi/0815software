@@ -1,3 +1,4 @@
+import { peerCallersFromEnv, type PeerTokens } from './peer-callers.js';
 import { PLACEHOLDER_BIC, PLACEHOLDER_IBAN } from '../shared/sepa.js';
 import type { AuthConfig } from './auth.js';
 import { DEFAULT_BUSINESS_TIMEZONE, timeZoneProblem } from './business-date.js';
@@ -82,12 +83,14 @@ export interface ServerConfig {
   austrianRemittance: { TAXS: RegExp | null };
   platform: PlatformConfig;
   /**
-   * PEER_TOKEN: the stack-wide credential modules present to EACH OTHER —
+   * PEER_TOKEN: what this module presents to OTHER MODULES, its own —
    * summaries, inboxes, transfers, the shell handoff. Not a Platform Service
    * credential: that is PLATFORM_SERVICE_TOKEN, this module's own, which each
    * service grants only what this module calls.
    */
   peerToken?: string;
+  /** Who may ask THIS module for something, and for what (PEER_CALLERS). */
+  peerCallers?: PeerTokens;
   sso: SsoConfig;
   /**
    * MCP_ALLOWED: the operator's brake on the MCP server (server/mcp.ts).
@@ -218,6 +221,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       identityPermission: env.IDENTITY_PERMISSION || undefined,
     },
     peerToken: env.PEER_TOKEN || undefined,
+    peerCallers: peerCallersFromEnv(env),
     mcpAllowed: booleanFromEnv('MCP_ALLOWED', env.MCP_ALLOWED, true),
     platform: {
       notificationUrl: env.NOTIFICATION_URL || undefined,
@@ -242,6 +246,9 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       // PS-15 Document Reading — when set, a supplier invoice (e-invoice,
       // PDF, scan) can be read into the bill form instead of typed.
       readingUrl: env.READING_URL || undefined,
+      // PS-05 Integration Hub — when set, and switched on in Settings, the
+      // mailbox suppliers write to is read for invoices to enter.
+      integrationUrl: env.INTEGRATION_URL || undefined,
       // How long one reading may take. A scan read by a vision model, or a
       // text by a model on the company's own server loading from disk, takes
       // minutes; provision.mjs sets 720 there, above PS-15's own wait on PS-04.

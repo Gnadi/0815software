@@ -29,12 +29,22 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
   { method: 'GET', path: '/api/sessions', access: 'manage' },
   { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
+  // Who changed what (server/change-log.ts) shows colleagues' work.
+  { method: 'GET', path: '/api/change-log', access: 'manage' },
   // Self-service: one's own record, whatever the level — keeping one's own
   // phone number or emergency contact current is not editing the directory.
   // The paths carry no id; server/profile.ts acts on the signed-in person only.
   { method: 'PUT', path: '/api/me/profile', access: 'view' },
   { method: 'POST', path: '/api/me/profile/requests', access: 'view' },
   { method: 'POST', path: '/api/me/profile/requests/:id/withdraw', access: 'view' },
+  // Taking a person out of the records cannot be undone.
+  { method: 'POST', path: '/api/employees/:id/erase', access: 'manage' },
+  // The last working day ends leave, flexitime and reminders in MOD-11 as well,
+  // whose own screen asks for `manage` too: no way around it through here.
+  { method: 'POST', path: '/api/employees/:id/offboard', access: 'manage' },
+  { method: 'PUT', path: '/api/employees/:id/last-day', access: 'manage' },
+  { method: 'POST', path: '/api/employees/:id/reactivate', access: 'manage' },
+  { method: 'POST', path: '/api/employees/:id/last-day/tell', access: 'manage' },
   // Private data and the change requests are HR's to see and decide (`edit`,
   // the level that maintains records); nobody decides their own request
   // (server/profile.ts, mayDecide).

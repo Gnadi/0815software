@@ -180,6 +180,36 @@ describe('row cap', () => {
     expect(res.body.rows.length).toBe(10_000);
     expect(res.body.truncated).toBe(true);
   });
+
+  // 12,000 rows of 1: a pivot over the first 10,000 would say 10,000.
+  const SERIES = (n: number) => `WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < ${n}) SELECT 'x' || (n % 3) AS k, 1 AS v FROM s`;
+
+  it('pivots, exports and runs over every row beyond the display cap', async () => {
+    const id = await createReport('12,000 rows', SERIES(12_000));
+    const pivot = await request(app).post(`/api/reports/${id}/pivot`).set('Cookie', cookie).send({ row: 'k', col: null, measure: 'v', aggregation: 'sum' });
+    expect(pivot.status).toBe(200);
+    expect(pivot.body.grandTotal).toBe(12_000);
+    const csv = await request(app).get(`/api/reports/${id}/export.csv`).set('Cookie', cookie);
+    expect(csv.text.trim().split('\r\n')).toHaveLength(12_001);
+    const run = await request(app).post(`/api/reports/${id}/run-now`).set('Cookie', cookie).send({});
+    expect(run.body).toMatchObject({ status: 'ok', row_count: 12_000 });
+  });
+
+  it('refuses a pivot, chart, file or run it could only make from part of the rows', async () => {
+    const id = await createReport('100,001 rows', SERIES(100_001));
+    const pivot = await request(app).post(`/api/reports/${id}/pivot`).set('Cookie', cookie).send({ row: 'k', col: null, measure: 'v', aggregation: 'sum' });
+    expect(pivot.status).toBe(422);
+    expect(pivot.body.error).toContain('100,000 rows');
+    for (const format of ['csv', 'xlsx']) expect((await request(app).get(`/api/reports/${id}/export.${format}`).set('Cookie', cookie)).status).toBe(422);
+    const run = await request(app).post(`/api/reports/${id}/run-now`).set('Cookie', cookie).send({});
+    expect(run.body).toMatchObject({ status: 'error', row_count: null, file_path: null });
+    expect(run.body.error).toContain('100,000 rows');
+
+    const shorter = await createReport('10,001 rows', SERIES(10_001));
+    const chart = await request(app).post(`/api/reports/${shorter}/chart-preview`).set('Cookie', cookie).send({ kind: 'bar', x_column: 'k', y_column: 'v' });
+    expect(chart.status).toBe(422);
+    expect(chart.body.error).toContain('10,000 rows');
+  });
 });
 
 // ── Pivot correctness (hand-computed) ────────────────────────────────────
@@ -429,7 +459,7 @@ describe('scheduled + manual export runs', () => {
 
     // Never run → due now. One tick should create exactly one run for it.
     const before = (db.prepare('SELECT COUNT(*) AS n FROM runs WHERE schedule_id = ?').get(scheduleId) as { n: number }).n;
-    const created = tick({ db, sourceDb, exportsDir });
+    const created = await tick({ db, sourceDb, exportsDir });
     expect(created.length).toBeGreaterThanOrEqual(1);
     const after = (db.prepare('SELECT COUNT(*) AS n FROM runs WHERE schedule_id = ?').get(scheduleId) as { n: number }).n;
     expect(after).toBe(before + 1);
@@ -438,8 +468,33 @@ describe('scheduled + manual export runs', () => {
     expect(sched.last_run_at).not.toBeNull();
 
     // A second immediate tick must NOT run it again (not due until +1h).
-    const again = tick({ db, sourceDb, exportsDir });
+    const again = await tick({ db, sourceDb, exportsDir });
     expect(again).not.toContain(scheduleId);
+  });
+
+  it('a chart, an alert and a schedule are read back and deleted', async () => {
+    const id = await createReport('crud-report', 'SELECT id AS k, id AS v FROM regions');
+    const chart = (await request(app).post('/api/charts').set('Cookie', cookie).send({ report_id: id, name: 'crud', kind: 'bar', x_column: 'k', y_column: 'v' }).expect(201)).body as { id: number };
+    expect((await request(app).get(`/api/charts/${chart.id}`).set('Cookie', cookie).expect(200)).body).toMatchObject({ id: chart.id, name: 'crud', x_column: 'k' });
+    await request(app).delete(`/api/charts/${chart.id}`).set('Cookie', cookie).expect(200);
+    await request(app).get(`/api/charts/${chart.id}`).set('Cookie', cookie).expect(404);
+    await request(app).delete(`/api/charts/${chart.id}`).set('Cookie', cookie).expect(404);
+
+    const alerts = async (who: string) => (await request(app).get(`/api/reports/${id}/alerts`).set('Cookie', who).expect(200)).body.alerts as { id: number }[];
+    const alert = (await request(app).post(`/api/reports/${id}/alerts`).set('Cookie', cookie).send({ column: 'v', op: 'above', threshold: 3 }).expect(201)).body as { id: number };
+    expect((await alerts(cookie)).map((a) => a.id)).toEqual([alert.id]);
+    // Everybody's alerts are their own, whatever their level.
+    const colleague = `${COOKIE_NAME}=${openSessions(db, auth).create('ada@example', 'manage')}`;
+    expect(await alerts(colleague)).toEqual([]);
+    await request(app).delete(`/api/alerts/${alert.id}`).set('Cookie', colleague).expect(404);
+    await request(app).delete(`/api/alerts/${alert.id}`).set('Cookie', cookie).expect(200);
+    expect(await alerts(cookie)).toEqual([]);
+
+    const schedule = (await request(app).put(`/api/schedules/report/${id}`).set('Cookie', cookie).send({ interval: 'daily' }).expect(200)).body as { id: number };
+    await request(app).delete(`/api/schedules/${schedule.id}`).set('Cookie', cookie).expect(200);
+    const left = (await request(app).get('/api/schedules').set('Cookie', cookie).expect(200)).body.schedules as { id: number }[];
+    expect(left.map((s) => s.id)).not.toContain(schedule.id);
+    await request(app).delete(`/api/schedules/${schedule.id}`).set('Cookie', cookie).expect(404);
   });
 
   it('manual run-now on a schedule appends history', async () => {

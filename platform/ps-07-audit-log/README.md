@@ -40,7 +40,7 @@ AGPL-licensed, self-contained (Express 5 + SQLite, Node built-in crypto only).
 
 | Layer   | Choice                                      |
 | ------- | ------------------------------------------- |
-| API     | Node 20+ · Express 5 · TypeScript (strict)  |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict)  |
 | Storage | better-sqlite3 (single file, zero services) |
 | Crypto  | Node built-in SHA-256 (hash chain)          |
 | Tests   | Vitest + Supertest (offline, deterministic) |
@@ -49,12 +49,13 @@ Runtime dependencies: `express`, `better-sqlite3`. Nothing else.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd platform/ps-07-audit-log
 npm install
-npm run seed        # optional — the server also seeds an empty DB on boot
+npm run seed        # optional — in development the server also seeds an empty DB on boot;
+                    # production loads example data only with DEMO_DATA=true
 npm run dev:api     # API on http://localhost:4007
 ```
 
@@ -89,6 +90,7 @@ Business Modules, over this API. The Audit Log depends on no Business
 Module. Set `IDENTITY_URL` (see [`.env.example`](./.env.example)) to verify
 end-user callers against PS-01's `POST /api/tokens/verify`; unset, the
 service runs standalone on its own admin/service-token.
+Only administrators of the organization named in `IDENTITY_ORG` are admitted, and the service refuses to start with `IDENTITY_URL` alone: every organization's owner holds `platform:admin` — of their own.
 
 ## Tests
 

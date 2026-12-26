@@ -1,3 +1,4 @@
+import { LEGAL } from './legal';
 import { UC } from './use-cases';
 
 export type Lang = 'en' | 'de';
@@ -7,6 +8,8 @@ export const T: Record<Lang, Record<string, string>> = {
   en: {
     // Use-case copy lives in its own file (src/i18n/use-cases.ts).
     ...UC.en,
+    // So does the imprint and the privacy policy (src/i18n/legal.ts).
+    ...LEGAL.en,
 
     // ─── Nav ────────────────────────────────────────────────────────────
     'nav.compare':       `Your own SaaS`,
@@ -307,14 +310,14 @@ export const T: Record<Lang, Record<string, string>> = {
 
     'page.platform.eyebrow':   'DIN 0815/S · PLATFORM SERVICES',
     'page.platform.heading':   'What modules run on.',
-    'page.platform.lead':      'Twelve shared backend services. Reusable capabilities the modules consume over APIs — never the other way around.',
+    'page.platform.lead':      'Shared backend services. Reusable capabilities the modules consume over APIs — never the other way around.',
     'page.platform.intro':     'Platform Services are shared backend capabilities — each does one cross-cutting job and exposes it over an API. A module may depend on several; a service never depends on a module. All ship AGPL-licensed with full source code.',
     'page.platform.arch.h2':   'Business Modules → Platform Services → Infrastructure',
     'page.platform.arch.body': 'Dependencies point strictly downward. <a href="/modules">Business Modules</a> are customer-facing applications; Platform Services are the reusable backend capabilities they compose. Services may depend on each other and on infrastructure — never on a module.',
 
     'page.modules.eyebrow':    'DIN 0815/M · MODULE CATALOGUE',
     'page.modules.heading':    'What we build.',
-    'page.modules.lead':       `Sixteen standard modules, each one a solved problem. Choose the ones you need and we turn them into your own software, handed over in weeks.`,
+    'page.modules.lead':       `Standard modules, each one a solved problem. Choose the ones you need and we turn them into your own software, handed over in weeks.`,
     'page.modules.intro':      `Every module ships AGPL-licensed with full source code. Pick one, combine several into your own package, or commission a custom scope built on top of an existing module.`,
     'page.modules.cta.h2':     'Need something not on this list?',
     'page.modules.cta.body':   "If it's a standard business problem, we've likely seen it. Describe what you need in a paragraph — we'll tell you if it maps to an existing module, a combination, or a new scope. New modules get published to this catalogue once built.",
@@ -417,7 +420,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'svc.integration-hub.resp.3':                    'Inbound webhook signature verification per provider',
     'svc.integration-hub.resp.4':                    'OAuth connect and sync jobs as documented seams',
     'svc.integration-hub.resp.5':                    'IMAP mailboxes: unread mail parsed (MIME, RFC 2047/2231), acknowledged separately',
-    'svc.integration-hub.consumers':                 'Any module that talks to a third-party SaaS or external API — MOD-12 reads its support mailbox through it; MOD-18’s agents reach Microsoft 365 and approved MCP servers through its connector gateway.',
+    'svc.integration-hub.consumers':                 'Any module that talks to a third-party SaaS or external API — MOD-12 reads its support mailbox through it, and MOD-04 the one suppliers send invoices to; MOD-18’s agents reach Microsoft 365 and approved MCP servers through its connector gateway.',
     'svc.file-storage.overview':                     'One place for the files modules produce — invoice PDFs, product images, report exports, uploaded documents — instead of each writing to its own disk and reinventing checksums, metadata and links. Objects are addressed by bucket and key, and every one carries its size and SHA-256 alongside a content type and free-form metadata. A module can mint a short-lived HMAC-signed URL and hand it straight to a browser: it serves the bytes without a session, always as an attachment under a sandbox CSP, and a tampered or expired link is refused. Bytes live in SQLite as BLOBs by default, so there is nothing else to run.',
     'svc.file-storage.resp.0':                       'Buckets and objects addressed by bucket + key, with free-form metadata',
     'svc.file-storage.resp.1':                       'Content addressing — SHA-256 and size recorded for every object',
@@ -771,6 +774,7 @@ export const T: Record<Lang, Record<string, string>> = {
 
   de: {
     ...UC.de,
+    ...LEGAL.de,
 
     // ─── Nav ────────────────────────────────────────────────────────────
     'nav.compare':       `Ihr eigenes SaaS`,
@@ -1067,14 +1071,14 @@ export const T: Record<Lang, Record<string, string>> = {
 
     'page.platform.eyebrow':   'DIN 0815/S · PLATTFORM-DIENSTE',
     'page.platform.heading':   'Worauf Module laufen.',
-    'page.platform.lead':      'Zwölf gemeinsame Backend-Dienste. Wiederverwendbare Fähigkeiten, die die Module über APIs nutzen — nie umgekehrt.',
+    'page.platform.lead':      'Gemeinsame Backend-Dienste. Wiederverwendbare Fähigkeiten, die die Module über APIs nutzen — nie umgekehrt.',
     'page.platform.intro':     'Plattform-Dienste sind gemeinsame Backend-Fähigkeiten — jeder erledigt eine übergreifende Aufgabe und stellt sie über eine API bereit. Ein Modul darf von mehreren abhängen; ein Dienst hängt nie von einem Modul ab. Alle sind AGPL-lizenziert und kommen mit vollem Quellcode.',
     'page.platform.arch.h2':   'Business-Module → Plattform-Dienste → Infrastruktur',
     'page.platform.arch.body': 'Abhängigkeiten zeigen strikt nach unten. <a href="/modules">Business-Module</a> sind die Anwendungen für Kunden; Plattform-Dienste sind die wiederverwendbaren Backend-Fähigkeiten, aus denen sie sich zusammensetzen. Dienste dürfen voneinander und von der Infrastruktur abhängen — nie von einem Modul.',
 
     'page.modules.eyebrow':    'DIN 0815/M · MODULKATALOG',
     'page.modules.heading':    'Was wir bauen.',
-    'page.modules.lead':       `Sechzehn Standardmodule, jedes ein gelöstes Problem. Wählen Sie die passenden aus, und wir machen daraus Ihre eigene Software, übergeben in wenigen Wochen.`,
+    'page.modules.lead':       `Standardmodule, jedes ein gelöstes Problem. Wählen Sie die passenden aus, und wir machen daraus Ihre eigene Software, übergeben in wenigen Wochen.`,
     'page.modules.intro':      `Jedes Modul ist AGPL-lizenziert und kommt mit vollem Quellcode. Nehmen Sie eines, kombinieren Sie mehrere zu Ihrem eigenen Paket oder beauftragen Sie einen eigenen Umfang auf Basis eines bestehenden Moduls.`,
     'page.modules.cta.h2':     'Sie brauchen etwas, das nicht auf dieser Liste steht?',
     'page.modules.cta.body':   'Wenn es ein Standard-Geschäftsproblem ist, haben wir es wahrscheinlich schon gesehen. Beschreiben Sie in einem Absatz, was Sie brauchen — wir sagen Ihnen, ob es auf ein bestehendes Modul, eine Kombination oder einen neuen Umfang hinausläuft. Neue Module werden nach dem Bau in diesem Katalog veröffentlicht.',
@@ -1177,7 +1181,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'svc.integration-hub.resp.3':                    'Signaturprüfung eingehender Webhooks je Anbieter',
     'svc.integration-hub.resp.4':                    'OAuth-Verbindung und Sync-Jobs als dokumentierte Schnittstellen',
     'svc.integration-hub.resp.5':                    'IMAP-Postfächer: ungelesene Post zerlegt (MIME, RFC 2047/2231), getrennt bestätigt',
-    'svc.integration-hub.consumers':                 'Jedes Modul, das mit einem Drittanbieter-SaaS oder einer externen API spricht — MOD-12 liest darüber sein Support-Postfach; die Agenten von MOD-18 erreichen über sein Konnektor-Gateway Microsoft 365 und freigegebene MCP-Server.',
+    'svc.integration-hub.consumers':                 'Jedes Modul, das mit einem Drittanbieter-SaaS oder einer externen API spricht — MOD-12 liest darüber sein Support-Postfach, MOD-04 das Postfach für Lieferantenrechnungen; die Agenten von MOD-18 erreichen über sein Konnektor-Gateway Microsoft 365 und freigegebene MCP-Server.',
     'svc.file-storage.overview':                     'Ein Ort für die Dateien, die Module erzeugen — Rechnungs-PDFs, Produktbilder, Report-Exporte, hochgeladene Dokumente — statt dass jedes auf die eigene Platte schreibt und Prüfsummen, Metadaten und Links neu erfindet. Objekte werden über Bucket und Key adressiert und tragen jeweils Größe und SHA-256 neben einem Content-Type und freien Metadaten. Ein Modul kann eine kurzlebige HMAC-signierte URL erzeugen und direkt an einen Browser geben: Sie liefert die Bytes ohne Session, immer als Download-Anhang unter einer Sandbox-CSP, und ein manipulierter oder abgelaufener Link wird abgewiesen. Die Bytes liegen standardmäßig als BLOBs in SQLite, es ist also nichts weiter zu betreiben.',
     'svc.file-storage.resp.0':                       'Buckets und Objekte, adressiert über Bucket + Key, mit freien Metadaten',
     'svc.file-storage.resp.1':                       'Inhaltsadressierung — SHA-256 und Größe für jedes Objekt festgehalten',

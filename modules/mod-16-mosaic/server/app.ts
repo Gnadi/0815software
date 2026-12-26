@@ -1,6 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import {
   accessOf,
   actorOf,
@@ -12,6 +13,7 @@ import {
   openSessions,
   sessionRoutes,
   type SessionCheck,
+  usesDefaultCredentials,
 } from './auth.js';
 import {
   addPane,
@@ -27,11 +29,15 @@ import {
   writeActiveBoard,
 } from './boards.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
+import type { PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
 import type { PeerClient } from './peers.js';
 import { createGrants, type Grants } from './grants.js';
 import { accountRouter, collectShellInbox, createIdentityVault, type IdentityVault } from './account.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import { CATALOGUE } from '../shared/catalogue.js';
+import { isModulePath } from '../shared/summary.js';
 import type { PanePlacement } from '../shared/types.js';
 
 function body(req: Request): Record<string, unknown> {
@@ -82,6 +88,8 @@ export interface AppOptions {
   grants?: Grants;
   /** PS-01, for the account page (server/account.ts); null = local sign-in. */
   identityUrl?: string | null;
+  /** Who may ask this module for something (PEER_CALLERS): the operator, for a person's data. */
+  serviceToken?: PeerTokens;
   /** PS-03 and the stack's service token, for notifications to people. */
   notification?: { url: string; serviceToken: string } | null;
   /** Held PS-01 tokens, for account changes made through this shell. */
@@ -99,6 +107,7 @@ export function createApp({
   loginMode = LOCAL_LOGIN,
   grants = createGrants({ sso: loginMode.sso, ttlMs: auth.ttlHours * 3600_000 }),
   identityUrl = null,
+  serviceToken,
   notification = null,
   vault = createIdentityVault(),
 }: AppOptions): express.Express {
@@ -148,7 +157,7 @@ export function createApp({
   // advertising them would send people at a password that cannot work. The org
   // slug is deployment configuration, not a secret.
   app.get('/api/auth-mode', (_req, res) => {
-    res.json(loginMode);
+    res.json({ ...loginMode, defaultCredentials: usesDefaultCredentials(auth) });
   });
 
   app.post('/api/login', async (req, res) => {
@@ -183,6 +192,9 @@ export function createApp({
     res.json({ ok: true, username: actor, access, ...(verdict?.ok && verdict.recoveryCodes ? { recovery_codes: verdict.recoveryCodes } : {}) });
   });
 
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
+
   // ── Everything below requires a valid session ────────────────────────
   // Writes from pages of another origin are refused there (auth.ts:
   // crossSiteWrite); the operator's CORS allow-list names the exceptions.
@@ -197,6 +209,7 @@ export function createApp({
       identity: identityUrl ? { url: identityUrl } : null,
       notification,
       vault,
+      relink: (res, token) => sessions.relink(res.locals.sessionId as string, token),
       actorOf: (res) => actorOf(res, auth),
       inbox: (actor) =>
         collectShellInbox(
@@ -212,10 +225,14 @@ export function createApp({
     // This module holds no credential for anybody — a pane's frame carries the
     // module's OWN cookie, minted by that module from a single-use ticket and
     // never seen by this one. What it does hold is what the person may do in
-    // each module (grants.ts), and that goes with them.
-    grants.forget(actorOf(res, auth));
-    vault.forget(actorOf(res, auth));
+    // each module (grants.ts), and that goes with them — unless they are still
+    // signed in on another device, which opens its panes by the same.
+    const actor = actorOf(res, auth);
     endSession(sessions, res);
+    if (!sessions.live().some((s) => s.actor === actor)) {
+      grants.forget(actor);
+      vault.forget(actor);
+    }
     res.json({ ok: true });
   });
 
@@ -287,15 +304,15 @@ export function createApp({
 
   app.get('/api/embed/:moduleId', async (req, res) => {
     const moduleId = req.params.moduleId;
-    // Always the module's own front door. A pane shows the module, not one of
-    // its screens: ten of the fourteen do not read window.location at start-up
-    // (docs/SHELL-CONTRACT.md), so a path would be honoured by four of them and
-    // silently ignored by the rest — a setting that works sometimes is worse
-    // than one that is not offered.
+    // A pane opens the module's front door; what waits for a person, or was
+    // notified, opens the record (docs/SHELL-CONTRACT.md). Here the path becomes
+    // an address the browser follows, so it is checked again.
+    const path = typeof req.query.path === 'string' && req.query.path !== '' ? req.query.path : '/';
+    if (!isModulePath(path)) throw new DomainError(422, 'path must be module-relative');
     // The level PS-01 grants this person on THAT module, never this shell's own.
     const level = grants.levelFor(actorOf(res, auth), moduleId);
     if (!level.ok) throw new DomainError(409, level.problem);
-    const result = await peers.handoff(moduleId, actorOf(res, auth), '/', level.access);
+    const result = await peers.handoff(moduleId, actorOf(res, auth), path, level.access);
     if (!result.ok) throw new DomainError(409, result.problem);
     res.json({ url: result.url });
   });
@@ -328,6 +345,11 @@ export function createApp({
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

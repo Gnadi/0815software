@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LeaveSettings } from '../../shared/types';
 import { api } from '../api';
+import { fmtDate } from '../when';
 
 /**
  * The holiday calendar absences are counted against: the country's statutory
@@ -15,13 +16,18 @@ export function LeaveSettingsPanel({ year, onSaved, onError }: { year: number; o
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
       const [s, h] = await Promise.all([api.leaveSettings(), api.holidays(year)]);
+      if (asked !== latest.current) return;
       setSettings(s.settings);
       setStamp({ updated_at: s.updated_at, updated_by: s.updated_by });
       setHolidays(h.holidays);
     } catch (err) {
+      if (asked !== latest.current) return;
       onError(err);
     }
   }, [year, onError]);
@@ -48,7 +54,7 @@ export function LeaveSettingsPanel({ year, onSaved, onError }: { year: number; o
     <>
       <div className="section-title mono">HOLIDAY CALENDAR {year}</div>
       <div className="editbar">
-        <select
+        <select aria-label="Holidays of"
           className="field__input field__input--narrow"
           value={settings.country}
           disabled={busy}
@@ -57,8 +63,8 @@ export function LeaveSettingsPanel({ year, onSaved, onError }: { year: number; o
           <option value="AT">Austria — statutory holidays</option>
           <option value="DE">Germany — nationwide holidays</option>
         </select>
-        <input className="field__input field__input--narrow" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-        <input className="field__input" placeholder="Company or regional day off, e.g. Christmas Eve" value={name} onChange={(e) => setName(e.target.value)} />
+        <input aria-label="Date of the day off" className="field__input field__input--narrow" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        <input aria-label="Name of the day off" className="field__input" placeholder="Company or regional day off, e.g. Christmas Eve" value={name} onChange={(e) => setName(e.target.value)} />
         <button
           className="btn btn--primary"
           disabled={busy || date === '' || name.trim() === ''}
@@ -73,7 +79,7 @@ export function LeaveSettingsPanel({ year, onSaved, onError }: { year: number; o
         </button>
         {stamp.updated_by && (
           <span className="toolbar__count mono">
-            CHANGED {stamp.updated_at?.slice(0, 10)} · {stamp.updated_by}
+            CHANGED {fmtDate(stamp.updated_at)} · {stamp.updated_by}
           </span>
         )}
       </div>

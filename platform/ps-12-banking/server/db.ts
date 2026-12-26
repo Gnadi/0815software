@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
 import { runMigrations, type Migration } from './migrations.js';
 
 /**
@@ -18,16 +19,9 @@ import { runMigrations, type Migration } from './migrations.js';
  *    appended record so an edit to any of it is detectable. See
  *    `server/exchanges.ts` and `server/chain.ts`.
  *
- * **One migration, on purpose.** PS-12 has never been deployed: no database
- * anywhere has applied a schema older than this one. Migrations exist to move
- * a database somebody already has, and there is none — so the whole schema is
- * one baseline in its final shape, rather than a replay of how it was built.
- *
- * From the first real installation onwards the usual rule takes over:
- * migrations are append-only and never edited once shipped, so a deployed
- * database can always roll forward. The machinery in `migrations.ts` is
- * unchanged and ready for migration 2 — there is simply nothing yet for it to
- * carry.
+ * Migrations are append-only and never edited once shipped, so a deployed
+ * database can always roll forward. Migration 1 is the whole schema up to the
+ * first release; everything after it is a step of its own.
  */
 export const MIGRATIONS: Migration[] = [
   {
@@ -478,12 +472,59 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 2,
+    name: 'reports-per-transfer',
+    up(db) {
+      // Which transfer a status is about, and at which level it was said.
+      // Rows from before carry neither, and are read as a status about an
+      // unnamed transfer: too little to release anything on.
+      const has = (db.prepare("SELECT name FROM pragma_table_info('download_reports')").all() as { name: string }[]).map((c) => c.name);
+      if (!has.includes('level')) db.exec("ALTER TABLE download_reports ADD COLUMN level TEXT NOT NULL DEFAULT 'tx'");
+      if (!has.includes('end_to_end_id')) db.exec('ALTER TABLE download_reports ADD COLUMN end_to_end_id TEXT');
+    },
+  },
+  {
+    id: 3,
+    name: 'statement-identity-with-source',
+    up(db) {
+      // An intraday report (camt.052) and the day's statement (camt.053) may
+      // carry the same Id. `storeStatement` always treated them as two; the
+      // index did not, and the refused INSERT stopped every statement of every
+      // connection behind that file, on every tick.
+      db.exec(`
+        DROP INDEX IF EXISTS idx_statements_identity;
+        CREATE UNIQUE INDEX idx_statements_identity
+          ON statements (connection_id, account_iban, statement_id, source);
+      `);
+    },
+  },
+  {
+    id: 4,
+    name: 'entry-dates-without-time',
+    up(db) {
+      // Banks that send DtTm: the time went along into a column everyone reads
+      // as a date (dateOf in server/camt.ts).
+      for (const column of ['booking_date', 'value_date']) {
+        db.exec(`UPDATE statement_entries SET ${column} = substr(${column}, 1, 10) WHERE ${column} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]?*'`);
+      }
+    },
+  },
 ];
 
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
   db.pragma('foreign_keys = ON');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
   runMigrations(db, MIGRATIONS);
+  appendOnly(db, {
+    order_events: { goesWith: ['orders', 'order_id'] },
+    connection_events: { goesWith: ['bank_connections', 'connection_id'] },
+    event_chain: { mayChange: ['pruned_at'] },
+  });
   return db;
 }

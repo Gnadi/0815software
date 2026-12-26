@@ -7,7 +7,6 @@ let db: Database.Database;
 let sent: PersonEvent[];
 const people: People = { enabled: true, notify: (e) => void sent.push(e), flush: async () => {} };
 const T = '2026-11-09T09:00:00Z';
-const NOW = Date.parse(T);
 import { watchReports } from '../server/inbox-rules.js';
 import { checkAlerts, createAlert, deleteAlert, listAlerts } from '../server/alerts.js';
 
@@ -53,5 +52,12 @@ describe('MOD-08', () => {
     expect(sent.filter((e) => e.kind === 'threshold')).toEqual([
       expect.objectContaining({ recipients: ['ada@acme.test'], urgency: 'now', detail: 'Receivables · open_cents = 6000000 (above 5000000)' }),
     ]);
+  });
+
+  it('staying beyond the threshold is not crossing it again', () => {
+    createAlert(db, 1, 'ada@acme.test', { column: 'open_cents', op: 'above', threshold: 5000000 }, T);
+    for (const open_cents of [6_000_000, 6_000_000, 6_100_000, 4_000_000, 7_000_000, 7_000_000]) checkAlerts(db, 1, run('ok', 'manual'), { open_cents }, T);
+    watchReports(db, people);
+    expect(sent.filter((e) => e.kind === 'threshold').map((e) => /= (\d+)/.exec(e.detail ?? '')?.[1])).toEqual(['6000000', '7000000']);
   });
 });

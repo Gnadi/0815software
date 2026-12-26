@@ -335,6 +335,10 @@ describe('POST /api/projects/import-offer — what it refuses', () => {
       .expect(502);
     expect(String(res.body.error)).toMatch(/unreachable/i);
     expect(String(res.body.error)).not.toBe('Internal server error');
+
+    // A number of `..` would walk to another route of the peer: refused here, before any call.
+    const walked = await request(app).post('/api/projects/import-offer').set('Cookie', cookie).send({ offer_number: '..' }).expect(404);
+    expect(String(walked.body.error)).not.toMatch(/unreachable/i);
   });
 
   it('requires an offer number', async () => {

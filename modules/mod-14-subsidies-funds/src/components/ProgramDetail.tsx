@@ -57,7 +57,7 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
   }
 
   async function remove() {
-    if (!program) return;
+    if (!program || !window.confirm(`Delete the program "${program.name}"?`)) return;
     setBusy(true);
     setError('');
     try {
@@ -77,7 +77,7 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
         <button className="backlink mono" onClick={onBack}>
           ← BACK TO PROGRAMS
         </button>
-        {error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>}
+        {error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>}
       </div>
     );
   }
@@ -108,7 +108,7 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="detail">
         <div className="detail__main">
@@ -140,7 +140,7 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
                       <StatusBadge status={a.status} />
                     </td>
                     <td className="num mono">{fmtEur(a.requested_amount_cents)}</td>
-                    <td className="num mono">{a.approved_amount_cents === null ? '—' : fmtEur(a.approved_amount_cents)}</td>
+                    <td className="num mono">{a.granted_cents === null ? '—' : fmtEur(a.granted_cents)}</td>
                     <td className="num mono">{a.remaining_cents === null ? '—' : fmtEur(a.remaining_cents)}</td>
                   </tr>
                 ))}

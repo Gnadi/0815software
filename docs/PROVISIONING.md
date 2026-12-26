@@ -6,14 +6,14 @@ this document automates.*
 
 ## The shape of it
 
-A customer licenses a subset of the fifteen modules. That selection determines
+A customer licenses a subset of the modules. That selection determines
 everything else: which Platform Services have to run, which secrets exist, which
 subdomains Caddy issues certificates for, whether a ticker sidecar is needed, and
 which module-to-module bridges are wired. One command turns the selection into a
 deployment, and one command proves the deployment works.
 
 ```
-modules/registry.json          the source of truth: 15 modules, 11 services
+modules/registry.json          the source of truth: every module, every service
         │
         ├─ deploy/provision.mjs      → customers/<name>/{docker-compose.yml, .env,
         │                              Caddyfile, README.md, manifest.json}
@@ -42,7 +42,7 @@ secrets, any module peers it bridges to, and its deployment constraints —
 worker; it needs the HTTPS the generated stack serves, and the shells open it
 from the browser's copy when offline — see SHELL-CONTRACT.md, section 5).
 Each module also lists its **`grants`**: per service it calls, the scopes it
-needs there (`"ps-08-payments": ["intents"]`). It also carries the twelve
+needs there (`"ps-08-payments": ["intents", "intents:confirm", "refunds"]`). It also carries the
 Platform Services with their ports, Caddy route prefixes, URL env var,
 tick-driven flag, per-stack secrets and `callsModules` (the service rings back
 into modules: workflow and notification webhooks).
@@ -99,8 +99,8 @@ node deploy/provision.mjs \
 
 What it decides for you:
 
-- **The minimal service set.** MOD-04 + MOD-13 reference PS-01, PS-03, PS-06,
-  PS-07, PS-08, PS-10 and PS-11 — seven, not twelve. Services nobody references
+- **The minimal service set.** MOD-04 + MOD-13 bring up PS-01, PS-03 to
+  PS-08, PS-10 to PS-12 and PS-15 — eleven, not fifteen. Services nobody references
   are not started. `--all-services` overrides this when you want the full
   platform available for later.
 - **The browser's memory.** With PS-13 in the stack, `--browsers <n>` (1–20,
@@ -118,13 +118,21 @@ What it decides for you:
   own `MODxx_PLATFORM_SERVICE_TOKEN`; each service gets `SERVICE_CALLERS`
   listing exactly the callers the registry grants on it, each with only those
   scopes. A module that does not list a service holds no token it accepts —
-  MOD-01 has nothing PS-12 knows, the shop (MOD-07) may create payment intents
-  on PS-08 and do nothing else. The ticker (`STACK_TICKER_TOKEN`, `tick`),
+  MOD-01 has nothing PS-12 knows, the shop (MOD-07) may start and refund payments
+  on PS-08 — its own, not MOD-04's — but not read the ledger. The ticker (`STACK_TICKER_TOKEN`, `tick`),
   alerting and the backup's ops events (`STACK_OPS_TOKEN`, `ops` on PS-03) and
-  the subject export (`STACK_OPERATOR_TOKEN`, `export` on PS-11) are callers of
-  their own; PS-01 has its own towards PS-03. Modules that bridge to each other
-  share `PEER_TOKEN` for summaries, transfers and the shell handoff, and only
-  they get it. Rotate a token by replacing it in `.env` and restarting.
+  the subject export (`STACK_OPERATOR_TOKEN`, `export` on the services that know people and,
+  by its SHA-256 in `PEER_CALLERS`, on every module) are callers of
+  their own; PS-01 has its own towards PS-03. Modules that call each other work the
+  same way: the caller has a `MODxx_PEER_TOKEN` of its own, the module it calls
+  gets `PEER_CALLERS` with only that token's SHA-256 and what the caller may ask
+  for — `transfer`, `read` (summary, inbox), `employment` (MOD-05 tells MOD-11
+  somebody's last working day), `export` (what a module holds about a person, the
+  operator's alone: [`SUBJECT-EXPORT.md`](./SUBJECT-EXPORT.md)) or `session`, which signs somebody
+  in and is given to the shells (MOD-15, MOD-16) alone. The public shop calls
+  nobody and holds no such token: whoever breaks into it finds nothing that
+  opens another module. Rotate a token by replacing it in `.env` (a peer token
+  and the operator's with its `_SHA256` line) and restarting.
 - **Narrow egress.** Services refuse outbound calls into private address space.
   Only a `callsModules` service (PS-02, PS-03) is given `EGRESS_ALLOW_HOSTS`,
   and it lists the stack's module hosts — never a service, so a webhook cannot
@@ -136,7 +144,8 @@ What it decides for you:
   05, 08). A stack of PS-07 alone gets no sidecar.
 - **Cross-cutting env.** Internal container URLs (`http://ps03:4003`),
   `IDENTITY_URL` only where the registry says `supportsSso` (so MOD-01/07/09
-  never get one), `PUBLIC_BASE_URL` set to the module's real external URL where
+  never get one) and in every service, each time with `IDENTITY_ORG` — a service
+  takes only that organization's administrators, `PUBLIC_BASE_URL` set to the module's real external URL where
   `needsPublicBaseUrl`, and persisted directories moved onto the volume.
 - **Module bridges.** A registry `peers` entry is wired only when the peer module
   is in the *same* stack: a customer who licensed MOD-04 without MOD-13 gets no
@@ -202,7 +211,7 @@ processes, in production mode, with freshly generated secrets, and asserts:
 - the generated `.env` has no `FILL-ME-IN` left, no value a boot guard would
   reject, and defines every variable the compose file references.
 
-A seven-service stack takes about ten seconds. All fifteen modules against every
+A seven-service stack takes about ten seconds. All modules against every
 service takes about twenty.
 
 `deploy/smoke.mjs` is the narrower, older check: every Platform Service, no
@@ -215,7 +224,7 @@ With `--image-version` the stack pulls the release images CI built
 `docker login ghcr.io` once while they are private, then `docker compose pull &&
 docker compose up -d` — no repository on the host. Add `--image-digests
 images-<v>.json` (the release's CI artifact) to pin every image to the digest
-CI tested ([how](../deploy/README.md#release-images-instead-of-a-build-on-the-host)).
+that release published ([how](../deploy/README.md#release-images-instead-of-a-build-on-the-host)).
 Without `--image-version`, the images are built from the checkout:
 
 ```sh
@@ -244,14 +253,25 @@ loaded on the host with the bundle's `load.sh`. See [`NETWORK.md`](./NETWORK.md)
 README says so. `--mail smtp` (the company's mail server) or `--mail resend`
 adds the settings to fill in.
 
+**Before the shop opens.** MOD-07 starts selling to businesses only and with
+blank legal pages. Fill in Admin → Shop settings (seller, terms, privacy); to
+sell to consumers as well, the right of withdrawal, a phone number and the
+shipping note too, and set up `--mail`: they are owed a confirmation and a
+withdrawal receipt by mail.
+
 **The first sign-in.** On its first start PS-01 creates the customer's
 organization (`IDENTITY_ORG`) with one owner: `OWNER_EMAIL` (default
 `admin@<domain>`, or `--owner-email`) and `PS01_OWNER_PASSWORD`, both in
 `.env`. Sign in to any module with them, change the password, add everyone
 else. PS-01 reads them once — editing them later changes nothing, and a
-re-provision keeps them. Production loads **no demo accounts**: an empty
-database with no owner refuses to start, and only `DEMO_DATA=true` (the public
-demo, `deploy/demo`) brings the acme/globex tenants back. A stack provisioned
+re-provision keeps them. MOD-09 signs in its own users: its first administrator
+is `admin` with `MOD09_ADMIN_PASSWORD`, read only while it has none.
+
+**No example data.** Every module and service of a stack starts empty and
+without demo accounts; only `DEMO_DATA=true` (the public demo, `deploy/demo`)
+loads them. An empty PS-01 with no owner, or MOD-09 with no administrator,
+refuses to start. An older installation keeps the rows it has, but MOD-01 and
+MOD-09 close every example account whose password is still the published one. A stack provisioned
 before this started with them; PS-01 now names them in its log at every start
 until they are disabled.
 
@@ -280,19 +300,31 @@ HTTPS on its own domain — so, before people use it on their phones:
 ## 5. Upgrade
 
 ```sh
+node <repo>/deploy/backup.mjs run customers/blaustern   # first: there is no way back but this
 cd <repo> && git pull
 cd customers/blaustern && docker compose up -d --build
 ```
 
 Schema migrations are append-only and idempotent and apply on boot, so rolling a
-customer forward is pull + rebuild + restart. Re-run the stack smoke test
+customer forward is pull + rebuild + restart. They only go forward: a build that
+is older than the database refuses to start on it, so going back means restoring
+the backup from before (`deploy/backup.mjs restore`). Re-run the stack smoke test
 afterwards.
 
 **If the selection changed** — the customer licensed another module — re-run
 `provision.mjs` with `--force --keep-secrets` (or open the stack in the setup
 assistant, which does the same). It regenerates `docker-compose.yml` and
 `Caddyfile` from the new selection and carries every secret and filled-in value
-of the existing `.env` over, minting only the new module's entries. Without
+of the existing `.env` over, minting only the new module's entries. That
+includes the keys of a service you leave out this time, and lines you added:
+they move into a section of their own at the end of the file, because the
+service's volume still holds data only that key opens. Options you do not
+repeat (`--mail`, `--tls`, `--org`, `--image-version` …) are taken from
+`manifest.json`, and the run says which; `--reset-options` starts from the
+defaults. `monitoring/alertmanager.yml` is left alone once a receiver is in it,
+and the `.env` that was replaced stays as `.env.<time>` (0600) until you delete
+it. Settings of your own belong in `docker-compose.override.yml`, which the
+generator never writes. Without
 `--keep-secrets`, `--force` writes a `.env` of fresh secrets, and reconciling it
 by hand is on you. `manifest.json`
 records what the previous run resolved, which is what makes that diff readable.
@@ -322,12 +354,24 @@ is the runbook for bringing a real bank connection up, and that is step 0 in it.
 
 ## 6. Decommission
 
-```sh
-docker compose down -v
-```
+`docker compose down -v` alone is not the erasure of a customer: the backups are
+still there. In this order:
 
-All of that customer's data is on those volumes, so that is the whole erasure —
-which is the point of one stack per customer.
+1. **Hand over or keep what the law keeps.** Invoices, bank statements and
+   payroll records have to be kept for years (§ 147 AO, § 132 BAO) — by the
+   customer, whoever ran the server. Agree in writing who holds them, and give
+   the customer a last archive with its passphrase before anything is deleted.
+2. **The running data:** `docker compose down -v` deletes every volume of this
+   stack.
+3. **The backups:** every target in `backup.env` holds up to twelve monthly
+   archives. Delete this stack's archives there (`backup.mjs list` names them),
+   and look for versions or snapshots the storage keeps on its own.
+4. **The stack folder:** `.env` with its secrets, `backup.env`, `certs/`,
+   `restore-*/`, `.backup-work/` — and the passphrase in the password manager.
+5. **Outside this server:** what was sent to others stays with them — the AI
+   vendor, Stripe, the mail provider, the bank.
+
+Only then can the erasure be confirmed (Art. 28(3)(g) GDPR).
 
 ## Non-goals
 

@@ -253,6 +253,21 @@ function ownerOf(dir) {
 }
 
 /**
+ * Nothing of ours runs as root, and what it writes is its own — the two things
+ * deploy/run-as-node.mjs is for, and only a real container shows them. After an
+ * update from a release that ran as root this also proves the handover.
+ */
+function assertNotRoot(dir, manifest) {
+  const probe =
+    'const fs=require("fs");const uid=fs.readFileSync("/proc/1/status","utf8").match(/^Uid:\\s+(\\d+)/m)[1];' +
+    'process.stdout.write(uid+" "+fs.statSync(process.env.DATABASE_PATH).uid)';
+  for (const name of [...manifest.services.map((s) => s.composeName), ...manifest.modules.map((m) => m.subdomain)]) {
+    const said = execFileSync('docker', ['compose', 'exec', '-T', name, 'node', '-e', probe], { cwd: dir, encoding: 'utf8' }).trim();
+    if (said !== '1000 1000') throw new StackTestError(`${name}: process and database should belong to uid 1000, got "${said}"`);
+  }
+}
+
+/**
  * `up --wait` says the container is healthy, which its own healthcheck
  * decides from inside. The published port can lag that by a moment, above
  * all right after a recreate (the first release run failed exactly there,
@@ -371,6 +386,7 @@ async function main(argv) {
       if (opts.build) build(manifest);
       up(dir);
       assertImages(dir, manifest);
+      assertNotRoot(dir, manifest);
       await expectSkus(opts.port, ownerOf(dir), [a]);
     }
 
@@ -382,6 +398,7 @@ async function main(argv) {
     step('restore the archive');
     backup(dir, 'restore', '--apply', '--yes');
     up(dir);
+    assertNotRoot(dir, manifest);
     await expectSkus(opts.port, ownerOf(dir), [a], [b]);
     ok = true;
     console.log(`\n✓ stack test passed on ${opts.version}${opts.from ? ` (updated from ${opts.from})` : ''}${opts.offline ? ' (installed from a bundle)' : ''}`);

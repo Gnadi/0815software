@@ -12,7 +12,9 @@
     "build": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json && vite build",
     "start": "node dist/server/server/index.js",
     "backup": "node scripts/backup.mjs",
+    "manage": "tsx server/manage.ts",
     "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p test/tsconfig.json --noEmit",
     "preview": "npm run build && npm start"
   },
   "dependencies": {

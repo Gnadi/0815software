@@ -7,7 +7,6 @@ let db: Database.Database;
 let sent: PersonEvent[];
 const people: People = { enabled: true, notify: (e) => void sent.push(e), flush: async () => {} };
 const T = '2026-11-09T09:00:00Z';
-const NOW = Date.parse(T);
 import { collectInbox, watchShop } from '../server/inbox-rules.js';
 
 /** MOD-07's notification rule: every new shop order, now and at any hour, to the named recipients. */

@@ -1,5 +1,8 @@
 import Database from 'better-sqlite3';
 import { installExpensePresets } from './expense-presets.js';
+import { appendOnly } from './append-only.js';
+import { bringUp } from './schema.js';
+import { SCHEMA_VERSION } from './schema-version.js';
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -11,7 +14,7 @@ import { installExpensePresets } from './expense-presets.js';
  *    entry at 24h); the whole-day cap across several entries is enforced
  *    in a transaction in tracking.ts. No billable amount is ever stored
  *    — it is always round(minutes × rate_cents ÷ 60) from the project's
- *    current rate (shared/time.ts), so hours and money can never drift.
+ *    rate on that day (shared/time.ts), so hours and money can never drift.
  *
  * 2. APPROVAL IS APPEND-ONLY. A `timesheets` row holds the stored status
  *    of one (employee, week) — draft / submitted / approved. Every
@@ -23,8 +26,15 @@ import { installExpensePresets } from './expense-presets.js';
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
+  bringUp(db, SCHEMA_VERSION, schema);
+  return db;
+}
 
+function schema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS projects (
       id               INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -86,7 +96,7 @@ export function openDb(path: string): Database.Database {
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
       employee_id INTEGER NOT NULL REFERENCES employees(id),
       week_start  TEXT NOT NULL,
-      action      TEXT NOT NULL CHECK (action IN ('submit', 'approve', 'reject')),
+      action      TEXT NOT NULL CHECK (action IN ('submit', 'withdraw', 'approve', 'reject')),
       from_status TEXT NOT NULL,
       to_status   TEXT NOT NULL,
       actor       TEXT NOT NULL,
@@ -158,6 +168,20 @@ export function openDb(path: string): Database.Database {
   if (!taskColumns.includes('milestone_id')) db.exec('ALTER TABLE tasks ADD COLUMN milestone_id INTEGER REFERENCES milestones(id)');
   if (!taskColumns.includes('description')) db.exec('ALTER TABLE tasks ADD COLUMN description TEXT');
   // A budget in hours for the whole project; spent is derived from the entries.
+  // A new hourly rate holds from a day on (server/rates.ts). `projects.rate_cents`
+  // is the rate from the beginning; every change after that is a row here,
+  // append-only — a second row for the same day replaces the first.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS project_rates (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      valid_from TEXT    NOT NULL,
+      rate_cents INTEGER NOT NULL CHECK (rate_cents >= 0),
+      actor      TEXT    NOT NULL,
+      created_at TEXT    NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_project_rates ON project_rates (project_id, valid_from, id);
+  `);
   if (!columns('projects').includes('budget_minutes')) {
     db.exec('ALTER TABLE projects ADD COLUMN budget_minutes INTEGER CHECK (budget_minutes IS NULL OR budget_minutes > 0)');
   }
@@ -237,6 +261,9 @@ export function openDb(path: string): Database.Database {
       CHECK (half_day = 0 OR start_date = end_date)
     );
     CREATE INDEX IF NOT EXISTS idx_leave_requests_employee ON leave_requests (employee_id, start_date);
+    -- Sick leave carries no note (server/app.ts). One from before that was a
+    -- reason somebody wrote down: health data nobody may keep, so it goes.
+    UPDATE leave_requests SET note = NULL WHERE type = 'sick' AND note IS NOT NULL;
 
     -- Every step of every request, append-only, with the person.
     CREATE TABLE IF NOT EXISTS leave_events (
@@ -309,6 +336,10 @@ export function openDb(path: string): Database.Database {
   if (!entryColumns.includes('timer_started_at')) db.exec('ALTER TABLE time_entries ADD COLUMN timer_started_at TEXT');
   if (!entryColumns.includes('timer_stopped_at')) db.exec('ALTER TABLE time_entries ADD COLUMN timer_stopped_at TEXT');
   if (!entryColumns.includes('timer_capped')) db.exec('ALTER TABLE time_entries ADD COLUMN timer_capped INTEGER NOT NULL DEFAULT 0');
+  // The app names each entry it books: sent twice — Enter pressed again on a
+  // slow connection, an answer that got lost — it is still one hour, not two.
+  if (!entryColumns.includes('client_id')) db.exec('ALTER TABLE time_entries ADD COLUMN client_id TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_entries_client ON time_entries (employee_id, client_id)');
 
   // ── Expenses (server/expenses.ts) ────────────────────────────────────
   // Travel and out-of-pocket costs, claimed by the person and decided by the
@@ -499,5 +530,91 @@ export function openDb(path: string): Database.Database {
   `);
   installExpensePresets(db);
 
-  return db;
+  // A change to somebody's hours, as they were and as they became (rule 4):
+  // the entry itself only shows the last of them, and nothing once deleted.
+  // No foreign key on the entry for that reason; the person's go with them.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS time_entry_events (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      entry_id    INTEGER NOT NULL,
+      employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      action      TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete')),
+      before      TEXT,
+      after       TEXT,
+      actor       TEXT NOT NULL,
+      created_at  TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_entry_events_entry ON time_entry_events (entry_id, id);
+    CREATE INDEX IF NOT EXISTS idx_entry_events_person ON time_entry_events (employee_id, id);
+  `);
+
+  // 'withdraw' came later than the CHECK on timesheet_events.action, which
+  // SQLite cannot alter: rebuilt once, rows and ids unchanged.
+  const weekEvents = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'timesheet_events'").get() as { sql: string };
+  if (!weekEvents.sql.includes("'withdraw'")) {
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE timesheet_events_next (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          employee_id INTEGER NOT NULL REFERENCES employees(id),
+          week_start  TEXT NOT NULL,
+          action      TEXT NOT NULL CHECK (action IN ('submit', 'withdraw', 'approve', 'reject')),
+          from_status TEXT NOT NULL,
+          to_status   TEXT NOT NULL,
+          actor       TEXT NOT NULL,
+          note        TEXT,
+          created_at  TEXT NOT NULL
+        );
+        INSERT INTO timesheet_events_next SELECT id, employee_id, week_start, action, from_status, to_status, actor, note, created_at FROM timesheet_events;
+        DROP TABLE timesheet_events;
+        ALTER TABLE timesheet_events_next RENAME TO timesheet_events;
+        CREATE INDEX IF NOT EXISTS idx_events_week ON timesheet_events (employee_id, week_start);
+      `);
+    })();
+  }
+
+  // The last day of employment: from the day after, nothing is due.
+  if (!columns('employees').includes('left_on')) db.exec('ALTER TABLE employees ADD COLUMN left_on TEXT');
+
+  // A model entered wrongly is corrected by another row for the same date, or
+  // one that takes it away (`removed`); the newest row for a date holds. The
+  // table refused that with a UNIQUE, which SQLite cannot drop: rebuilt once.
+  if (!columns('work_schedules').includes('removed')) {
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE work_schedules_next (
+          id             INTEGER PRIMARY KEY AUTOINCREMENT,
+          employee_id    INTEGER NOT NULL REFERENCES employees(id),
+          valid_from     TEXT    NOT NULL,
+          weekly_minutes INTEGER CHECK (weekly_minutes IS NULL OR (weekly_minutes > 0 AND weekly_minutes <= 4200)),
+          work_days      TEXT    NOT NULL,
+          note           TEXT,
+          actor          TEXT    NOT NULL,
+          created_at     TEXT    NOT NULL,
+          removed        INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1))
+        );
+        INSERT INTO work_schedules_next SELECT id, employee_id, valid_from, weekly_minutes, work_days, note, actor, created_at, 0 FROM work_schedules;
+        DROP TABLE work_schedules;
+        ALTER TABLE work_schedules_next RENAME TO work_schedules;
+      `);
+    })();
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_work_schedules_date ON work_schedules (employee_id, valid_from, id);
+    -- The models that count. Everything derived reads these, never the table.
+    CREATE VIEW IF NOT EXISTS work_schedules_in_force AS
+      SELECT s.id, s.employee_id, s.valid_from, s.weekly_minutes, s.work_days, s.note, s.actor, s.created_at
+        FROM work_schedules s
+       WHERE s.removed = 0
+         AND NOT EXISTS (SELECT 1 FROM work_schedules n WHERE n.employee_id = s.employee_id AND n.valid_from = s.valid_from AND n.id > s.id);
+  `);
+  appendOnly(db, {
+    expense_claim_events: { erasable: ['note', 'actor'] },
+    flex_entries: { erasable: ['note'] },
+    leave_events: { erasable: ['note', 'actor'] },
+    timesheet_events: { erasable: ['note', 'actor'] },
+    time_entry_events: { erasable: ['before', 'after', 'actor'], goesWith: ['employees', 'employee_id'] },
+    timer_events: { erasable: ['actor'] },
+    task_events: { goesWith: ['tasks', 'task_id'] },
+  });
 }

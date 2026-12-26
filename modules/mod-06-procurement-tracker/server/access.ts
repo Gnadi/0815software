@@ -29,6 +29,8 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
   { method: 'GET', path: '/api/sessions', access: 'manage' },
   { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
+  // Who changed what (server/change-log.ts) shows colleagues' work.
+  { method: 'GET', path: '/api/change-log', access: 'manage' },
   // Signs off an approval tier.
   { method: 'POST', path: '/api/pos/:id/approvals', access: 'manage' },
   // Rejects at an approval tier.
@@ -36,6 +38,10 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   // The matching tolerance decides which invoices are paid without a person
   // releasing them; the receiving warehouse where stock lands. The office's.
   { method: 'PUT', path: '/api/settings/matching', access: 'manage' },
+  // Erasing a supplier's contact person cannot be undone, and looking first
+  // lists the documents that may name them.
+  { method: 'GET', path: '/api/suppliers/:id/erasure', access: 'manage' },
+  { method: 'POST', path: '/api/suppliers/:id/erase-contact', access: 'manage' },
   // The AI-apps screen (server/mcp.ts): keeping your own keys is anyone's,
   // switching MCP on and seeing everyone's keys and calls is the admin's.
   ...MCP_ACCESS_RULES,

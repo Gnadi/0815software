@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { businessDate } from './business-date.js';
 import {
   appliedFilters,
   SUMMARY_VERSION,
@@ -41,7 +42,7 @@ function employeeItem(employee: EmployeeRow): SummaryItem {
     badge: employee.status.toUpperCase(),
     tone: employee.status === 'active' ? 'neutral' : 'warn',
     at: employee.start_date,
-    href: `/employees/${employee.id}`,
+    href: `/#employee?id=${employee.id}`,
   };
 }
 
@@ -53,7 +54,7 @@ function departmentItem(department: DepartmentRow): SummaryItem {
     badge: department.code,
     tone: 'neutral',
     at: null,
-    href: `/departments/${department.id}`,
+    href: '/#departments',
   };
 }
 
@@ -70,10 +71,12 @@ export function moduleSummary(
   const now = options.now ?? (() => new Date());
   const applied = appliedFilters(context, SUPPORTED);
 
-  const employees = listEmployees(db, {});
+  const today = businessDate(now());
+  const employees = listEmployees(db, {}, today);
   const departments = listDepartments(db);
-  const active = employees.filter((e) => e.status === 'active');
-  const unmanaged = active.filter((e) => e.manager_id === null);
+  // Somebody entered for the first of next month is not here yet.
+  const active = employees.filter((e) => e.status === 'active' && (e.start_date ?? '') <= today);
+  const unmanaged = active.filter((e) => e.manager_status !== 'active');
 
   // Newest first: a directory's useful board widget is who has just joined,
   // not an alphabetical slice of everyone.
@@ -90,7 +93,7 @@ export function moduleSummary(
         value: String(active.length),
         unit: 'active',
         tone: 'neutral',
-        href: '/employees',
+        href: '/#directory',
       },
       {
         key: 'departments',
@@ -98,7 +101,7 @@ export function moduleSummary(
         value: String(departments.length),
         unit: null,
         tone: 'neutral',
-        href: '/departments',
+        href: '/#departments',
       },
       {
         key: 'no_manager',
@@ -106,7 +109,7 @@ export function moduleSummary(
         value: String(unmanaged.length),
         unit: 'people',
         tone: unmanaged.length > 1 ? 'warn' : 'neutral',
-        href: '/employees',
+        href: '/#directory',
       },
     ],
     lists: [
@@ -114,7 +117,7 @@ export function moduleSummary(
         key: 'recent_starters',
         label: 'Recently started',
         items: recent.slice(0, LIST_LIMIT).map(employeeItem),
-        href: '/employees',
+        href: '/#directory',
       },
       {
         // Not `departments`: that key is already a tile, and keys are unique
@@ -126,7 +129,7 @@ export function moduleSummary(
           .sort((a, b) => b.employee_count - a.employee_count)
           .slice(0, LIST_LIMIT)
           .map(departmentItem),
-        href: '/departments',
+        href: '/#departments',
       },
     ],
     context: { supported: SUPPORTED, applied },

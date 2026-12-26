@@ -51,6 +51,8 @@ export interface PersonEvent {
 export interface People {
   readonly enabled: boolean;
   notify(event: PersonEvent): void;
+  /** The same, awaited: rejects when PS-01 or PS-03 did not take it, for the watcher to try again (server/watch.ts). */
+  deliver?(event: PersonEvent): Promise<void>;
   /** Settles once every notification reported so far has been handed over (tests). */
   flush(): Promise<void>;
 }
@@ -84,29 +86,32 @@ export function buildPeople(cfg: PeopleConfig, options: { fetch?: typeof fetch; 
     return emails;
   };
 
+  const deliver = async (event: PersonEvent): Promise<void> => {
+    const named = (event.recipients ?? []).filter((r): r is string => typeof r === 'string' && r.includes('@'));
+    const byLevel = event.holders ? await holders(event.holders) : [];
+    const actor = event.actor?.toLowerCase() ?? null;
+    const recipients = [...new Set([...named, ...byLevel].map((r) => r.toLowerCase()))].filter((r) => r !== actor);
+    if (recipients.length === 0) return;
+    await notifier.event({
+      module: cfg.module,
+      kind: event.kind,
+      category: event.category,
+      urgency: event.urgency,
+      recipients: recipients.slice(0, 100),
+      actor,
+      title: event.title,
+      detail: event.detail ?? null,
+      href: event.href ?? null,
+      oncall: event.oncall === true,
+      idempotency_key: `${cfg.module}:${event.key}`,
+    });
+  };
+
   return {
     enabled: true,
+    deliver,
     notify(event) {
-      const task = (async () => {
-        const named = (event.recipients ?? []).filter((r): r is string => typeof r === 'string' && r.includes('@'));
-        const byLevel = event.holders ? await holders(event.holders) : [];
-        const actor = event.actor?.toLowerCase() ?? null;
-        const recipients = [...new Set([...named, ...byLevel].map((r) => r.toLowerCase()))].filter((r) => r !== actor);
-        if (recipients.length === 0) return;
-        await notifier.event({
-          module: cfg.module,
-          kind: event.kind,
-          category: event.category,
-          urgency: event.urgency,
-          recipients: recipients.slice(0, 100),
-          actor,
-          title: event.title,
-          detail: event.detail ?? null,
-          href: event.href ?? null,
-          oncall: event.oncall === true,
-          idempotency_key: `${cfg.module}:${event.key}`,
-        });
-      })().catch((err: unknown) => console.warn(`[${cfg.module}] notification failed:`, err));
+      const task = deliver(event).catch((err: unknown) => console.warn(`[${cfg.module}] notification failed:`, err));
       pending = Promise.all([pending, task]);
     },
     flush: () => pending.then(() => undefined),

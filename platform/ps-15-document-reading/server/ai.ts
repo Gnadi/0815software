@@ -1,5 +1,6 @@
 import type { Routing, Tier } from '../shared/types.js';
 import { DomainError } from './errors.js';
+import { longFetch } from './long-fetch.js';
 
 /**
  * PS-04 AI Platform, as this service needs it: one call, `POST /api/extract`
@@ -38,7 +39,7 @@ export type AiFetch = (url: string, init: { method: string; headers: Record<stri
  * change. Its outage is a 502 that says so: the module then lets the person
  * type the bill, as before there was any reading.
  */
-export function aiPlatform(baseUrl: string, token: string | null, timeoutMs: number, doFetch: AiFetch = globalThis.fetch as unknown as AiFetch): AiPlatform {
+export function aiPlatform(baseUrl: string, token: string | null, timeoutMs: number, doFetch: AiFetch = longFetch): AiPlatform {
   const url = `${baseUrl.replace(/\/+$/, '')}/api/extract`;
   return {
     async extract(call) {
@@ -51,6 +52,7 @@ export function aiPlatform(baseUrl: string, token: string | null, timeoutMs: num
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (err) {
+        if ((err as Error).name === 'TimeoutError') throw new DomainError(504, `The AI platform took longer than AI_TIMEOUT_SECONDS allows (${Math.round(timeoutMs / 1000)} s)`);
         throw new DomainError(502, `The AI platform is unreachable: ${err instanceof Error ? err.message : String(err)}`);
       }
       const body = (await res.json().catch(() => ({}))) as Partial<ExtractAnswer> & { error?: string; details?: unknown };

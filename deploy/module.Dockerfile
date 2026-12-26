@@ -11,7 +11,7 @@
 # than tmpfs (so it survives a restart), no demo data is staged, and
 # NODE_ENV=production is set — which arms every module's boot guard, so the
 # container refuses to start on a default secret.
-FROM node:26-alpine
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 
 # The base image is rebuilt less often than Alpine publishes fixes: without
 # this, a patched CVE in busybox or openssl stays in every image, and the scan
@@ -53,11 +53,24 @@ RUN apk add --no-cache --virtual .gyp python3 make \
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
       /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
+# The licences of what is in the image ask that their notices travel with it
+# (deploy/lib/notices.mjs). Last, so it lists what is really left.
+COPY deploy/lib/notices.mjs /tmp/notices.mjs
+RUN node /tmp/notices.mjs /app /THIRD-PARTY-NOTICES.txt && rm /tmp/notices.mjs
+
 ENV NODE_ENV=production
 # The database (and anything else the module persists: documents, exports,
 # uploads) lives on the mounted volume — see the generated docker-compose.yml.
 ENV DATABASE_PATH=/data/data.db
 # scripts/backup.mjs writes here, on the same volume; deploy/backup.mjs drives it.
 ENV BACKUP_DIR=/data/backups
+# SQLite sorts on disk when memory is short. The container's own disk is
+# read-only (provision.mjs) and its /tmp is memory, so: beside the database.
+ENV SQLITE_TMPDIR=/data
 
+# Not root: run-as-node.mjs hands /data to `node` and then becomes that user
+# (why it is not simply USER node stands there).
+COPY deploy/run-as-node.mjs /run-as-node.mjs
+RUN mkdir -p /data && chown node:node /data
+ENTRYPOINT ["node", "/run-as-node.mjs"]
 CMD ["node", "dist/server/server/index.js"]

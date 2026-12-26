@@ -10,8 +10,9 @@
  */
 
 import { fmtEur } from '../shared/money.js';
-import type { Customer, OfferDetail } from '../shared/types.js';
+import type { OfferDetail } from '../shared/types.js';
 import type { SellerConfig } from './config.js';
+import { fmtRate } from '../shared/vat.js';
 
 export const A4 = { width: 595.28, height: 841.89 };
 
@@ -157,8 +158,22 @@ function tableHead(page: Page, y: number): number {
   return y + 22;
 }
 
+/**
+ * The top of a page: whose document it is, and which. The seller's name alone —
+ * their customer has no business with who wrote the software. A long name is set
+ * smaller rather than running into the title; 0.72 em a letter is what capitals
+ * take in Helvetica Bold, whose widths this file does not carry.
+ */
+function letterhead(page: Page, sellerName: string, title: string): void {
+  const room = R - M - title.length * COURIER_EM * 13 - 16;
+  page.text('F2', Math.min(18, room / (0.72 * Math.max(1, sellerName.length))), M, 88, sellerName);
+  page.textRight('F4', 13, R, 88, title);
+  page.line(M, 106, R, 0.8, 0.2);
+}
+
 /** Render an offer as a letterhead-style PDF. */
-export function renderOfferPdf(offer: OfferDetail, customer: Customer, seller: SellerConfig): Buffer {
+export function renderOfferPdf(offer: OfferDetail, seller: SellerConfig): Buffer {
+  const customer = offer.recipient;
   const pages: Page[] = [];
   let page = new Page();
   pages.push(page);
@@ -177,10 +192,7 @@ export function renderOfferPdf(offer: OfferDetail, customer: Customer, seller: S
               : 'OFFER';
 
   // ── Letterhead ──
-  page.text('F2', 26, M, 78, '0815');
-  page.text('F3', 6.5, M, 92, `${seller.name.toUpperCase()} · STANDARD BUSINESS SOFTWARE`, 0.45);
-  page.textRight('F4', 13, R, 78, heading);
-  page.line(M, 106, R, 0.8, 0.2);
+  letterhead(page, seller.name, heading);
 
   const sellerLine = [seller.name, ...seller.addressLines].join(' · ');
   page.text('F1', 7, M, 122, sellerLine, 0.45);
@@ -251,7 +263,7 @@ export function renderOfferPdf(offer: OfferDetail, customer: Customer, seller: S
     page.textRight('F3', 9, COL.qty, y, fmtQty(line.quantity));
     page.textRight('F3', 9, COL.disc, y, line.discount_percent > 0 ? `${fmtQty(line.discount_percent)}%` : '—');
     page.textRight('F3', 9, COL.price, y, fmtEur(line.unit_price_cents));
-    page.textRight('F3', 9, COL.vat, y, `${line.vat_rate}%`);
+    page.textRight('F3', 9, COL.vat, y, `${fmtRate(line.vat_rate)}%`);
     page.textRight('F3', 9, COL.net, y, fmtEur(line.net_cents));
     y += 16;
   }
@@ -276,7 +288,7 @@ export function renderOfferPdf(offer: OfferDetail, customer: Customer, seller: S
   label('NET TOTAL', fmtEur(offer.net_cents));
   for (const row of offer.vat_breakdown) {
     if (row.rate === 0) continue;
-    label(`VAT ${row.rate}% OF ${fmtEur(row.base_cents)}`, fmtEur(row.vat_cents));
+    label(`VAT ${fmtRate(row.rate)}% OF ${fmtEur(row.base_cents)}`, fmtEur(row.vat_cents));
   }
   page.line(330, y - 4, R, 0.8, 0.2);
   y += 6;

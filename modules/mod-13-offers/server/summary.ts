@@ -9,7 +9,7 @@ import {
   type SummaryItem,
   type SummaryTone,
 } from '../shared/summary.js';
-import { listOffers, todayIso } from './offers.js';
+import { billedOfferIds, listOffers, todayIso } from './offers.js';
 import type { OfferRow } from '../shared/types.js';
 
 /**
@@ -64,7 +64,7 @@ function toItem(row: OfferRow): SummaryItem {
     badge: row.status.toUpperCase(),
     tone: tone(row),
     at: row.valid_until ?? row.sent_at ?? row.created_at,
-    href: `/offers/${row.id}`,
+    href: `/#offer?id=${row.id}`,
   };
 }
 
@@ -103,6 +103,7 @@ export function moduleSummary(
 
   const open = withStatus('sent');
   const accepted = withStatus('accepted');
+  const billed = billedOfferIds(db);
   const rejected = withStatus('rejected');
   const expired = withStatus('expired');
   const drafts = withStatus('draft');
@@ -123,7 +124,7 @@ export function moduleSummary(
         value: String(open.length),
         unit: 'awaiting',
         tone: open.length > 0 ? 'warn' : 'neutral',
-        href: '/offers?status=sent',
+        href: '/#offers?status=sent',
       },
       {
         key: 'open_value',
@@ -131,7 +132,7 @@ export function moduleSummary(
         value: fmtEur(value(open)),
         unit: null,
         tone: 'neutral',
-        href: '/offers?status=sent',
+        href: '/#offers?status=sent',
       },
       {
         key: 'accepted_value',
@@ -139,7 +140,7 @@ export function moduleSummary(
         value: fmtEur(value(accepted)),
         unit: null,
         tone: accepted.length > 0 ? 'good' : 'neutral',
-        href: '/offers?status=accepted',
+        href: '/#offers?status=accepted',
       },
       {
         key: 'win_rate',
@@ -149,7 +150,7 @@ export function moduleSummary(
         value: decided === 0 ? '—' : `${Math.round((accepted.length / decided) * 100)} %`,
         unit: decided === 0 ? null : `of ${decided}`,
         tone: 'neutral',
-        href: '/offers',
+        href: '/#offers',
       },
       {
         key: 'expired',
@@ -157,7 +158,7 @@ export function moduleSummary(
         value: String(expired.length),
         unit: 'unanswered',
         tone: expired.length > 0 ? 'bad' : 'neutral',
-        href: '/offers?status=expired',
+        href: '/#offers?status=expired',
       },
       {
         key: 'drafts',
@@ -165,7 +166,7 @@ export function moduleSummary(
         value: String(drafts.length),
         unit: 'unsent',
         tone: 'neutral',
-        href: '/offers?status=draft',
+        href: '/#offers?status=draft',
       },
     ],
     lists: [
@@ -173,7 +174,7 @@ export function moduleSummary(
         key: 'awaiting_decision',
         label: 'Awaiting decision',
         items: awaiting.slice(0, LIST_LIMIT).map(toItem),
-        href: '/offers?status=sent',
+        href: '/#offers?status=sent',
       },
       {
         key: 'accepted_offers',
@@ -181,10 +182,10 @@ export function moduleSummary(
         // the offer NUMBER as its id: that is what MOD-04's import takes.
         label: 'Accepted, ready to bill',
         items: accepted
-          .filter((r) => r.number !== null)
+          .filter((r) => r.number !== null && !billed.has(r.id))
           .slice(0, LIST_LIMIT)
           .map(toItem),
-        href: '/offers?status=accepted',
+        href: '/#offers?status=accepted',
       },
     ],
     context: { supported: SUPPORTED, applied },

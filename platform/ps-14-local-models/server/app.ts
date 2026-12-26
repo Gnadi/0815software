@@ -4,19 +4,19 @@ import {
   admitService,
   checkCredentials,
   clearedCookie,
-  COOKIE_NAME,
   createToken,
   identityPrincipal,
   parseBearer,
-  parseCookies,
   SERVICE_HEADER,
   sessionCookie,
   verifyToken,
   type AuthConfig,
   type SeamFetch,
+  sessionCookieOf,
 } from './auth.js';
 import { DomainError, fail, pageParams } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
 import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
@@ -80,12 +80,12 @@ export function createApp(opts: AppOptions): express.Express {
    * principal holding `platform:admin`, named on every change it makes.
    */
   const adminActor = async (req: Request): Promise<string | null> => {
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+    const token = parseBearer(req.headers.authorization) ?? sessionCookieOf(req);
     if (!token) return null;
     if (verifyToken(auth, token)) return auth.username;
     if (!auth.identityUrl) return null;
     const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-    return identityPrincipal(auth.identityUrl, token, doFetch).catch(() => null);
+    return identityPrincipal(auth.identityUrl, auth.identityOrg, token, doFetch).catch(() => null);
   };
   const requireAdmin = (req: Request, res: Response, next: NextFunction): void => {
     void adminActor(req).then((actor) => {
@@ -258,6 +258,11 @@ export function createApp(opts: AppOptions): express.Express {
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

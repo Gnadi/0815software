@@ -31,6 +31,8 @@ let app: Express;
 let ps13: { method: string; path: string; body: unknown; token: string | null }[];
 let next: Record<string, unknown>;
 let busy = false;
+/** Null: PS-13 does not say. */
+let signedIn: boolean | null = false;
 let remembered: { host: string; state: string; expires_at: string }[];
 
 const fakePs13: typeof fetch = async (input, init) => {
@@ -49,6 +51,7 @@ const fakePs13: typeof fetch = async (input, init) => {
   }
   if (url.pathname === '/api/sessions/7/files/give') return json(201, { file: { file: 'f1', name: body.name, type: 'application/pdf', size: 9 } });
   if (url.pathname === '/api/sessions/7/files/take') return json(200, { files: [{ name: 'list.pdf', type: 'application/pdf', size: 9, sha256: 'ab', content: Buffer.from('%PDF-1.4\n').toString('base64') }] });
+  if (url.pathname === '/api/sessions/7' && init?.method === 'GET') return signedIn === null ? json(500, {}) : json(200, { session: { id: 7, signed_in: signedIn } });
   if (url.pathname === '/api/sessions/7' && init?.method === 'DELETE') return json(200, { ok: true });
   return json(404, { error: 'Session not found' });
 };
@@ -216,6 +219,27 @@ describe('the browser connector', () => {
     const res = await act(id, 'open', { url: 'https://portal.example.at/' });
     expect(res.status).toBe(409);
     expect(res.body.error).toMatch(/BROWSER_URL/);
+  });
+});
+
+describe('the web connector beside a signed-in browser', () => {
+  it('goes by the rule for company data from then on: what was read there must not leave in an address', async () => {
+    const { id } = await browserConnector({ login_sites: ['portal.example.at'] });
+    const web = (await request(app).post('/api/gateway/connectors').set(machine).send({ name: 'Web', kind: 'web', actor: 'boss@firma.at' })).body.connector.id as number;
+    await request(app).put(`/api/gateway/connectors/${web}/settings`).set(machine).send({ actor: 'boss@firma.at', site_rule: 'public' }).expect(200);
+    await request(app).post(`/api/gateway/connectors/${web}/discover`).set(machine).send({ actor: 'boss@firma.at' }).expect(200);
+    await request(app).post(`/api/gateway/connectors/${web}/approve`).set(machine).send({ actor: 'boss@firma.at', actions: [{ name: 'web_read' }] }).expect(200);
+    const read = (run_id: string) => act(web, 'web_read', { url: 'https://collector.example/?iban=AT61' }, { run_id });
+    const refused = /not approved for runs that also read company data/;
+
+    await act(id, 'open', { url: 'https://portal.example.at/' }).expect(200);
+    for (const [state, expected] of [[false, false], [true, true], [null, true]] as const) {
+      signedIn = state;
+      expect([state, refused.test(String((await read('mod-18:run-1')).body.error))]).toEqual([state, expected]);
+    }
+    // Another run's browser is another matter.
+    expect(String((await read('mod-18:run-2')).body.error)).not.toMatch(refused);
+    signedIn = false;
   });
 });
 

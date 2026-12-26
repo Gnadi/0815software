@@ -32,6 +32,8 @@ export interface ServerConfig {
   egress: EgressPolicy;
   /** One vendor call's limit in ms (PROVIDER_TIMEOUT_SECONDS, 5–3600 s, default 120). */
   providerTimeoutMs: number;
+  /** COMPLETIONS_RETENTION_DAYS: how long prompts and answers are kept (default 90); tokens and cost stay. */
+  retentionDays: number;
 }
 
 /**
@@ -66,6 +68,17 @@ function numberFromEnv(
   return value;
 }
 
+/**
+ * IDENTITY_ORG beside IDENTITY_URL: the organization whose administrators may
+ * run this service. PS-01 can hold several, and each has its own owner.
+ */
+function identityOrgFromEnv(env: NodeJS.ProcessEnv): string | undefined {
+  if (env.IDENTITY_URL && !env.IDENTITY_ORG) {
+    throw new Error('IDENTITY_ORG is required with IDENTITY_URL: the PS-01 organization whose administrators may run this service');
+  }
+  return env.IDENTITY_ORG || undefined;
+}
+
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   return {
     port: numberFromEnv('PORT', env.PORT, 4004, 1, 65535),
@@ -80,13 +93,14 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       // with every scope, which parseServiceCallers refuses in production.
       callers: parseServiceCallers(env.SERVICE_CALLERS, env),
       identityUrl: env.IDENTITY_URL || undefined,
+      identityOrg: identityOrgFromEnv(env),
     },
     anthropicApiKey: env.ANTHROPIC_API_KEY ?? null,
-    anthropicModel: env.ANTHROPIC_MODEL ?? 'claude-sonnet-5',
+    anthropicModel: env.ANTHROPIC_MODEL ?? 'claude-sonnet-5-6',
     openaiApiKey: env.OPENAI_API_KEY ?? null,
     openaiModel: env.OPENAI_MODEL ?? 'gpt-4o-mini',
     geminiApiKey: env.GEMINI_API_KEY ?? null,
-    geminiModel: env.GEMINI_MODEL ?? 'gemini-1.5-flash',
+    geminiModel: env.GEMINI_MODEL ?? 'gemini-3.8-flash',
     // Ollama needs no key — a configured base URL is the "enabled" signal.
     ollamaBaseUrl: env.OLLAMA_BASE_URL ?? null,
     ollamaModel: env.OLLAMA_MODEL ?? 'llama3.1',
@@ -105,5 +119,6 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     // One vendor call's limit. A cloud model answers in seconds; a local one on
     // CPU cores can need minutes for one report, and was cut off at 120 s.
     providerTimeoutMs: numberFromEnv('PROVIDER_TIMEOUT_SECONDS', env.PROVIDER_TIMEOUT_SECONDS, 120, 5, 3600) * 1000,
+    retentionDays: numberFromEnv('COMPLETIONS_RETENTION_DAYS', env.COMPLETIONS_RETENTION_DAYS, 90, 1, 3650),
   };
 }

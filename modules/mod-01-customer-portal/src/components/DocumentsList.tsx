@@ -25,7 +25,7 @@ export function DocumentsList({ onAuthLost }: { onAuthLost: () => void }) {
         <p className="page__desc">Invoices, delivery notes and statements — download any time.</p>
       </header>
 
-      {error && <div className="page__error mono">{error}</div>}
+      {error && <div className="page__error mono" role="alert">{error}</div>}
 
       <div className="table-wrap">
         <table className="table">

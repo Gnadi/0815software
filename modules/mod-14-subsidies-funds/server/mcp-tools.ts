@@ -30,9 +30,11 @@ const applicationRow = (a: ApplicationRow, origin: string) => ({
   funding_body: a.funding_body,
   status: a.status,
   requested: money(a.requested_amount_cents),
-  approved: a.approved_amount_cents === null ? null : money(a.approved_amount_cents),
+  // As it stands: approved less the reductions since.
+  approved: a.granted_cents === null ? null : money(a.granted_cents),
   disbursed: money(a.disbursed_cents),
   remaining: a.remaining_cents === null ? null : money(a.remaining_cents),
+  owed_back: money(a.repayable_cents),
   submission_date: a.submission_date,
   open_in_module: `${origin}/`,
 });
@@ -82,7 +84,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'funding_get',
     title: 'Förderantrag ansehen',
-    description: 'One funding application: amounts, the tranches paid out so far, and the reporting obligations with their due dates and state.',
+    description: 'One funding application: amounts, the tranches paid out so far, reductions of the grant and repayments, and the reporting obligations with their due dates and state.',
     route: 'GET /api/applications/:id',
     inputSchema: {
       type: 'object',
@@ -102,7 +104,10 @@ export const MCP_TOOLS: readonly McpTool[] = [
       const d = data as ApplicationDetail;
       return {
         application: { ...applicationRow(d, origin), eligible_costs: money(d.eligible_costs_cents), funding_cap: money(d.funding_cap_cents), reference: d.reference, notes: d.notes },
-        tranches: d.tranches.map((t) => ({ disbursed_on: t.disbursed_on, amount: money(t.amount_cents), reference: t.reference })),
+        corrections: d.corrections
+          .filter((c) => !c.cancelled && (c.kind === 'reduction' || c.kind === 'repayment'))
+          .map((c) => ({ kind: c.kind, amount: money(c.amount_cents), effective_on: c.effective_on, reason: c.reason })),
+        tranches: d.tranches.filter((t) => !t.cancelled).map((t) => ({ disbursed_on: t.disbursed_on, amount: money(t.amount_cents), reference: t.reference })),
         obligations: d.obligations.map((o) => ({ title: o.title, due_date: o.due_date, state: o.state, done_at: o.done_at })),
       };
     },
@@ -151,6 +156,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
           approved: money(p.approved_cents),
           disbursed: money(p.disbursed_cents),
           remaining: money(p.remaining_cents),
+          owed_back: money(p.repayable_cents),
           applications_by_status: p.counts_by_status,
         },
       };

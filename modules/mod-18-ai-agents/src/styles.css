@@ -7,10 +7,12 @@
   --bg-3: #070707;
   --fg: #e8e4dc;
   --fg-dim: #a8a39a;
-  --fg-mute: #6b675f;
+  --fg-mute: #8a857b;
   --accent: #e8e4dc;
   --line: rgba(232, 228, 220, 0.12);
   --line-strong: rgba(232, 228, 220, 0.22);
+  /* The edge of something to fill in: 3:1 against the page (WCAG 1.4.11). */
+  --line-field: rgba(232, 228, 220, 0.4);
   --danger: #d98a7a;
   --font-sans: "Inter Tight", "Inter", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
@@ -45,6 +47,12 @@ button {
   background: none;
   border: none;
   padding: 0;
+}
+
+/* Where the keyboard is. Never taken away without something as visible in its place. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 a {
@@ -160,7 +168,7 @@ a {
 }
 
 .field__label {
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.8px;
   color: var(--fg-mute);
 }
@@ -174,15 +182,14 @@ a {
   padding: 10px 12px;
   background: var(--bg-3);
   color: var(--fg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius);
   font-family: var(--font-sans);
   font-size: 14px;
 }
 
 .field__input:focus {
-  outline: none;
-  border-color: var(--line-strong);
+  border-color: var(--accent);
 }
 
 .field__error {
@@ -663,6 +670,18 @@ select.field__input {
   place-items: center;
   padding: 24px;
   z-index: 10;
+  /* What a browser gives its own <dialog>: a bordered box in the middle. */
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+
+.modal::backdrop {
+  background: none;
 }
 
 .modal__backdrop {
@@ -816,6 +835,12 @@ select.field__input {
 }
 
 /* ── MOD-18 ───────────────────────────────────────────────────────── */
+.screen__address { overflow-wrap: anywhere; }
+.screen__sending { display: grid; gap: 6px; margin: 10px 0 14px; }
+.screen__sending div { display: grid; grid-template-columns: minmax(120px, 1fr) 3fr; gap: 12px; }
+.screen__sending dt { color: inherit; opacity: 0.75; }
+.screen__sending dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+
 .notice {
   border: 1px solid var(--line, #ccc);
   padding: 10px 14px;
@@ -872,18 +897,18 @@ select.field__input {
   cursor: pointer;
 }
 .badge--run-succeeded {
-  color: #1d7a3a;
+  color: #6fbf8b;
 }
 .badge--run-failed {
-  color: #b42318;
+  color: var(--danger);
 }
 .badge--run-running,
 .badge--run-paused,
 .badge--run-queued {
-  color: #9a6700;
+  color: #d6a84f;
 }
 .badge--run-cancelled {
-  opacity: 0.6;
+  color: var(--fg-mute);
 }
 .step {
   border-bottom: 1px solid var(--line, #ccc);
@@ -973,11 +998,11 @@ select.field__input {
 
 /* ── Connectors (ConnectorsView) ─────────────────────────────────────── */
 .badge--connector-active {
-  color: #1d7a3a;
+  color: #6fbf8b;
 }
 .badge--connector-changed,
 .badge--connector-withdrawn {
-  color: #b3261e;
+  color: var(--danger);
 }
 .badge--connector-requested,
 .badge--connector-draft {
@@ -1009,7 +1034,6 @@ select.field__input {
   margin: 16px 0;
   border: 1px solid var(--line, #ccc);
   background: #f6f6f4;
-  outline: none;
   max-width: 1280px;
 }
 .screen--mine {
@@ -1017,6 +1041,13 @@ select.field__input {
 }
 .screen--mine:focus {
   box-shadow: 0 0 0 3px rgba(194, 65, 12, 0.25);
+}
+/* No picture yet: words on the light ground a page would have. */
+.screen .field__hint {
+  padding: 24px;
+  color: #3d3a34;
+  opacity: 1;
+  background: #f6f6f4;
 }
 .screen__picture {
   display: block;

@@ -46,6 +46,15 @@ export function runMigrations(db: Database.Database, migrations: Migration[]): n
   ensureTable(db);
   const isApplied = db.prepare('SELECT 1 FROM schema_migrations WHERE id = ?');
   const record = db.prepare('INSERT INTO schema_migrations (id, name, applied_at) VALUES (?, ?, ?)');
+  // Only forwards: an older build would write rows without what the newer one
+  // relies on, with every healthcheck green.
+  const newest = (db.prepare('SELECT MAX(id) AS id FROM schema_migrations').get() as { id: number | null }).id ?? 0;
+  if (newest > (migrations.at(-1)?.id ?? 0)) {
+    throw new Error(
+      `This database was written by a newer version (migration ${newest}, this build knows none after ${migrations.at(-1)?.id ?? 0}). ` +
+        'Start the newer version again, or restore the backup from before the update.',
+    );
+  }
   let applied = 0;
   for (const m of migrations) {
     if (isApplied.get(m.id)) continue;

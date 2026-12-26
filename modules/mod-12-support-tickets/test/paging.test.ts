@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { assignTicket, changePriority, changeStatus, createTicket, listTickets, nowIso, ticketDetail } from '../server/tickets.js';
+import { assignTicket, changePriority, changeStatus, createTicket, listTickets, openTickets, nowIso, ticketDetail } from '../server/tickets.js';
 import type { HelpdeskAuthConfig } from '../server/tokens.js';
 import { PRIORITIES, STATUSES, type TicketRow } from '../shared/types.js';
 
@@ -62,6 +62,23 @@ beforeEach(async () => {
 });
 
 const get = (path: string) => request(app).get(path).set('Cookie', cookie);
+
+describe('what a dashboard asks', () => {
+  it('gets the open tickets as the queue shows them, and counts the settled ones', () => {
+    for (const { ref } of listTickets(db, {}, NOW).filter((r) => r.status === 'open').slice(0, 9)) changeStatus(db, ref, 'resolved', 'lead', 'agent', nowIso(NOW));
+    const days = listTickets(db, {}, NOW).map((r) => r.created_at.slice(0, 10)).sort();
+    const middle = days[Math.floor(days.length / 3)]!;
+    for (const range of [{}, { from: middle }, { to: middle }, { from: middle, to: middle }]) {
+      const all = listTickets(db, {}, NOW).filter((r) => r.created_at.slice(0, 10) >= (range.from ?? '') && r.created_at.slice(0, 10) <= (range.to ?? '9'));
+      const open = all.filter((r) => ['new', 'open', 'pending'].includes(r.status));
+      expect(openTickets(db, range, NOW)).toEqual({
+        open,
+        byStatus: Object.fromEntries(STATUSES.map((s) => [s, all.filter((r) => r.status === s).length])),
+      });
+    }
+    expect(openTickets(db, {}, NOW).byStatus.resolved).toBeGreaterThan(0);
+  });
+});
 
 describe('GET /api/tickets paging', () => {
   it('returns 50 by default with the total, and pages in a stable order', async () => {

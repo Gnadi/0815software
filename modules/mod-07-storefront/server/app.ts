@@ -1,14 +1,19 @@
-import { timingSafeEqual } from 'node:crypto';
+import { businessDate } from './business-date.js';
+import { fmtEur } from '../shared/money.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { pageOr422 } from './paging.js';
 import type Database from 'better-sqlite3';
-import { VAT_RATES } from '../shared/money.js';
+import { eraseBuyer } from './erase.js';
+import { countryOfVatId, standardVatRate, vatRatesFor } from '../shared/vat.js';
 import {
   ORDER_STATUSES,
   PAYMENT_STATUSES,
   type FieldError,
+  type Buyer,
   type OrderStatus,
+  type ShopConfig,
   type PaymentStatus,
 } from '../shared/types.js';
 import {
@@ -19,7 +24,12 @@ import {
   requireAuth,
   sessionCookie,
   type AuthConfig,
+  usesDefaultCredentials,
 } from './auth.js';
+import { peerMay, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
+import { mountChangeLog } from './change-log.js';
 import {
   cartCookie,
   CART_COOKIE,
@@ -51,11 +61,15 @@ import {
   shopProduct,
   shopProducts,
   transitionOrder,
+  undoPayment,
 } from './store.js';
 import { ordersCsv } from './csv.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import { likeTerm } from './store.js';
-import { orderPaymentsOf, recordCheckoutPayment, reconcileOrder } from './online-payments.js';
+import { closeOpenPayments, orderPaymentsOf, reconcileOrder, refundOrderPayment, startOrderPayment, type StartedPayment } from './online-payments.js';
+import { currentSettings, missingSettings, saveSettings } from './shop-settings.js';
+import { handleWithdrawal, recordWithdrawal, withdrawalsPage } from './withdrawals.js';
+import { sendDueMails } from './mails.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
 import { inboxHandler } from './inbox.js';
@@ -115,7 +129,7 @@ interface ProductInput {
   archived: 0 | 1;
 }
 
-function validateProduct(input: Record<string, unknown>): ProductInput {
+function validateProduct(input: Record<string, unknown>, rates: readonly number[]): ProductInput {
   const errors: FieldError[] = [];
   const sku = requireText(input.sku, 'sku', errors, 40);
   const name = requireText(input.name, 'name', errors, 160);
@@ -129,8 +143,8 @@ function validateProduct(input: Record<string, unknown>): ProductInput {
   }
   const unit_price_cents = intIn(input.unit_price_cents, 'unit_price_cents', errors, 0, 100_000_000);
   const vat_rate = Number(input.vat_rate);
-  if (!(VAT_RATES as readonly number[]).includes(vat_rate)) {
-    errors.push({ field: 'vat_rate', message: `vat_rate must be one of: ${VAT_RATES.join(', ')}` });
+  if (!rates.includes(vat_rate)) {
+    errors.push({ field: 'vat_rate', message: `vat_rate must be one of: ${rates.join(', ')}` });
   }
   const stock = intIn(input.stock ?? 0, 'stock', errors, 0, 1_000_000);
   const category_id = intIn(input.category_id, 'category_id', errors, 1, Number.MAX_SAFE_INTEGER);
@@ -156,19 +170,21 @@ export interface AppOptions {
   staticDir?: string;
   /** Optional PS-08 Payments integration; defaults to a no-op (standalone). */
   platform?: PlatformHooks;
+  /** Where customers reach the shop; the payment page sends them back here. */
+  publicBaseUrl?: string;
   /**
-   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
+   * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens GET /api/summary — the shell's read of this
    * module. Unset means the endpoint is closed, which is the standalone
    * default. There is no handoff route here: this module's users are not
    * staff, so it is not embeddable.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /** Who is told of a new shop order, and sees open ones waiting (ORDER_NOTIFY_RECIPIENTS). */
   orderNotifyRecipients?: string[];
 }
 
-export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, serviceToken, orderNotifyRecipients = [] }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, publicBaseUrl = 'http://localhost:3007', serviceToken, orderNotifyRecipients = [] }: AppOptions): express.Express {
   const app = express();
   // Every admin session is a row too, so signing out can end it (auth.ts).
   const ledger = openLedger(db);
@@ -281,39 +297,66 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json(cartDetail(db, cartId));
   });
 
+  /** The guest's own status page — also where the payment page sends them back. */
+  const orderUrl = (ref: string) => `${publicBaseUrl}/order/${encodeURIComponent(ref)}?token=${encodeURIComponent(orderToken(auth.secret, ref))}`;
+
+  const mailContext = { platform, publicBaseUrl, orderUrl };
+  // Not awaited: PS-03 being slow is no reason for a buyer to wait, and what
+  // it did not take the next tick sends (server/mails.ts).
+  const mailSoon = (): void => {
+    void sendDueMails(db, mailContext).catch((err: unknown) => console.warn('[mod-07] sending the due mails failed:', err));
+  };
+
   // ── Public: checkout ─────────────────────────────────────────────────
   app.post('/api/shop/checkout', async (req, res) => {
     const input = body(req);
     const errors: FieldError[] = [];
     const customerName = requireText(input.name, 'name', errors, 160);
     const email = requireText(input.email, 'email', errors, 160);
-    if (email !== '' && !/^\S+@\S+\.\S+$/.test(email)) {
+    if (email !== '' && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(email)) {
       errors.push({ field: 'email', message: 'email must look like an email address' });
     }
     const address = requireText(input.address, 'address', errors, 500);
+    // A company gives other rights up than a person does, so who orders is
+    // asked, never guessed from the form.
+    const buyer = input.buyer as Buyer;
+    if (currentSettings(db).settings.audience === 'business' && buyer !== 'business') {
+      errors.push({ field: 'buyer', message: 'This shop sells to businesses only — confirm that you order as one' });
+    } else if (buyer !== 'business' && buyer !== 'consumer') {
+      errors.push({ field: 'buyer', message: 'buyer must be business or consumer' });
+    }
+    const company = buyer === 'business' ? requireText(input.company, 'company', errors, 160) : null;
+    let vatId: string | null = null;
+    if (buyer === 'business' && typeof input.vat_id === 'string' && input.vat_id.trim() !== '') {
+      vatId = input.vat_id.replace(/[\s.-]/g, '').toUpperCase();
+      if (!/^[A-Z]{2}[A-Z0-9+*]{2,13}$/.test(vatId)) errors.push({ field: 'vat_id', message: 'vat_id must start with a country code, like ATU12345678' });
+    }
+    if (input.payment !== undefined && input.payment !== 'online' && input.payment !== 'invoice') {
+      errors.push({ field: 'payment', message: 'payment must be online or invoice' });
+    }
+    const expectedGrossCents = input.expected_gross_cents === undefined ? undefined : intIn(input.expected_gross_cents, 'expected_gross_cents', errors, 0, Number.MAX_SAFE_INTEGER);
     if (errors.length > 0) fail(errors);
 
     const cartId = cartIdOf(req);
     if (cartId === null) {
       fail([{ field: 'cart', message: 'The cart is empty' }]);
     }
-    const { orderId, ref } = checkout(db, cartId, { customerName, email, address });
+    const { orderId, ref } = checkout(db, cartId, { customerName, email, address, buyer, company, vatId, expectedGrossCents });
     res.setHeader('Set-Cookie', clearedCartCookie());
 
-    // Collect payment via PS-08 when configured. Best-effort: a payments outage
-    // leaves the order placed-but-unpaid (an admin can mark it paid later), it
-    // never fails the checkout. A synchronous success marks the order paid now;
-    // anything else is followed up by server/online-payments.ts.
-    let payment: { status: string; public_id: string } | null = null;
-    try {
-      const total = guestOrder(db, orderId).totals.gross_cents;
-      const intent = await platform.payOrder({ ref, amountMinor: total, currency: 'EUR' });
-      if (intent) {
-        recordCheckoutPayment(db, orderId, intent);
-        payment = { status: intent.status, public_id: intent.public_id };
+    mailSoon();
+
+    // The customer pays online through PS-08 when it is configured, unless they
+    // chose to pay on invoice. A payments outage leaves the order
+    // placed-but-unpaid — payable from its status page — and never fails the
+    // checkout. What becomes of it is followed up by server/online-payments.ts.
+    let payment: StartedPayment | null = null;
+    if (input.payment !== 'invoice') {
+      try {
+        payment = await startOrderPayment(db, platform, orderId, orderUrl(ref));
+      } catch (err) {
+        console.warn('[mod-07] the online payment could not be started:', err);
       }
-    } catch (err) {
-      console.warn('[mod-07] platform.payOrder failed:', err);
     }
 
     res.status(201).json({
@@ -342,7 +385,44 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json(guestOrder(db, order.id));
   });
 
+  // Paying later: after giving up on the payment page, or one that ran out.
+  app.post('/api/shop/orders/:ref/pay', async (req, res) => {
+    const ref = req.params.ref;
+    if (!verifyOrderToken(auth.secret, ref, body(req).token)) throw new DomainError(404, 'Order not found');
+    const order = db.prepare('SELECT id FROM orders WHERE ref = ?').get(ref) as { id: number } | undefined;
+    if (!order) throw new DomainError(404, 'Order not found');
+    if (!platform.onlinePayments) throw new DomainError(409, 'This shop takes no online payments');
+    let payment: StartedPayment | null;
+    try {
+      payment = await startOrderPayment(db, platform, order.id, orderUrl(ref));
+    } catch (err) {
+      if (err instanceof DomainError) throw err;
+      console.warn('[mod-07] the online payment could not be started:', err);
+      throw new DomainError(502, 'The payment could not be started — nothing was charged. Please try again in a moment.');
+    }
+    res.json({ payment, order: guestOrder(db, order.id) });
+  });
+
+  // What the shop's pages need to know about this deployment.
+  app.get('/api/shop/config', (_req, res) => {
+    const config: ShopConfig = { online_payments: platform.onlinePayments, mail: platform.sendMail !== undefined, settings: currentSettings(db).settings };
+    res.json(config);
+  });
+
+  // ── Public: withdrawal (server/withdrawals.ts) ───────────────────────
+  app.post('/api/shop/withdrawals', (req, res) => {
+    const w = recordWithdrawal(db, body(req));
+    mailSoon();
+    // The receipt. Not whether an order matched: that would tell a stranger.
+    res.status(201).json({ received_at: w.received_at, name: w.name, email: w.email, order_ref: w.order_ref, scope: w.scope });
+  });
+
   // ── Admin: login (public), then the session guard ────────────────────
+  // What the admin sign-in screen may print, before anyone has signed in.
+  app.get('/api/admin/auth-mode', (_req, res) => {
+    res.json({ defaultCredentials: usesDefaultCredentials(auth) });
+  });
+
   app.post('/api/admin/login', (req, res) => {
     const { username, password } = body(req);
     if (!checkCredentials(auth, username, password)) {
@@ -364,15 +444,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // There is no handoff here. This module's users are not staff, so a staff
   // shell has no principal to sign in as, and it is not embeddable
   // (docs/PLATFORM-READINESS.md, item C1).
-  //
-  // The constant-time compare is local rather than imported from `handoff.ts`:
-  // that file does not exist here, because this module cannot do a handoff at
-  // all — its sessions carry a shape a shell has no principal for.
-  const tokenMatches = (provided: string): boolean => {
-    const a = Buffer.from(provided);
-    const b = Buffer.from(serviceToken ?? '');
-    return a.length === b.length && timingSafeEqual(a, b);
-  };
+
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
 
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
@@ -391,8 +465,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       next();
       return;
     }
-        const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !tokenMatches(provided)) {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], 'read')) {
       res.status(401).json({ error: 'Service token required' });
       return;
     }
@@ -404,6 +477,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // Who an admin write names (rule 4). The shop has one staff login, so the
   // person is its username — the session proves nothing more specific.
   const actorOf = (): string => auth.username;
+  mountChangeLog(app, { db, actorOf, base: '/api/admin' });
   // Fire-and-forget on purpose: the hook never throws, and the write it
   // describes is already committed whatever PS-07 answers.
   const audit = (action: string, resource: string, detail: { before?: unknown; after?: unknown; metadata?: Record<string, unknown> } = {}): void => {
@@ -491,6 +565,12 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   // ── Admin: products ──────────────────────────────────────────────────
+  // The rates the seller's own country charges, by the VAT id in the shop settings.
+  const sellerCountry = () => countryOfVatId(currentSettings(db).settings.seller_vat_id);
+  app.get('/api/admin/vat-rates', (_req, res) => {
+    res.json({ rates: vatRatesFor(sellerCountry()), standard: standardVatRate(sellerCountry()) });
+  });
+
   app.get('/api/admin/products', (req, res) => {
     const page = pageOr422(req, res);
     if (!page) return;
@@ -520,7 +600,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.post('/api/admin/products', (req, res) => {
-    const values = validateProduct(body(req));
+    const values = validateProduct(body(req), vatRatesFor(sellerCountry()));
     getCategory(db, values.category_id);
     const clash = db.prepare('SELECT 1 FROM products WHERE sku = ?').get(values.sku);
     if (clash) fail([{ field: 'sku', message: 'A product with this SKU already exists' }]);
@@ -552,7 +632,15 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   app.put('/api/admin/products/:id', (req, res) => {
     const product = getProduct(db, Number(req.params.id));
-    const values = validateProduct(body(req));
+    // A product may keep the rate it has: a VAT id entered later must not
+    // block archiving it or correcting its text.
+    const input = body(req);
+    const values = validateProduct({ ...input, stock: input.stock ?? product.stock }, [...vatRatesFor(sellerCountry()), product.vat_rate]);
+    // Orders take from the stock while somebody edits the text. The figure they
+    // read is not written back; it changes by orders and by a delta only.
+    if (values.stock !== product.stock) {
+      throw new DomainError(409, `Stock is ${product.stock} now — change it with the stock adjustment, not with the product`);
+    }
     getCategory(db, values.category_id);
     const clash = db
       .prepare('SELECT 1 FROM products WHERE sku = ? AND id != ?')
@@ -560,14 +648,13 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (clash) fail([{ field: 'sku', message: 'A product with this SKU already exists' }]);
     db.prepare(
       `UPDATE products SET sku = ?, name = ?, description = ?, unit_price_cents = ?, vat_rate = ?,
-       stock = ?, category_id = ?, accent = ?, archived = ? WHERE id = ?`,
+       category_id = ?, accent = ?, archived = ? WHERE id = ?`,
     ).run(
       values.sku,
       values.name,
       values.description,
       values.unit_price_cents,
       values.vat_rate,
-      values.stock,
       values.category_id,
       values.accent,
       values.archived,
@@ -669,18 +756,111 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json(order);
   });
 
-  app.post('/api/admin/orders/:id/cancel', (req, res) => {
+  app.post('/api/admin/orders/:id/cancel', async (req, res) => {
+    await closeOpenPayments(db, platform, orderDetail(db, Number(req.params.id)).id);
     cancelOrder(db, Number(req.params.id), actorOf());
     const order = orderDetail(db, Number(req.params.id));
     audit('order.cancelled', `order:${order.ref}`, { metadata: { stock_restored: true } });
     res.json(order);
   });
 
-  app.post('/api/admin/orders/:id/mark-paid', (req, res) => {
+  app.post('/api/admin/orders/:id/mark-paid', async (req, res) => {
+    await closeOpenPayments(db, platform, orderDetail(db, Number(req.params.id)).id);
     markPaid(db, Number(req.params.id), actorOf());
     const order = orderDetail(db, Number(req.params.id));
     audit('order.marked_paid', `order:${order.ref}`, { metadata: { gross_cents: order.gross_cents } });
     res.json(order);
+  });
+
+  // Give the payment back, or take back a mark that was a mistake. Online
+  // payments go back through PS-08; for the rest somebody has sent the money
+  // and says when, and under which reference.
+  app.post('/api/admin/orders/:id/refund', async (req, res) => {
+    const b = body(req);
+    const { id, ref } = orderDetail(db, Number(req.params.id));
+    const kind = b.kind ?? 'refund';
+    if (kind !== 'refund' && kind !== 'correction') fail([{ field: 'kind', message: 'kind must be refund or correction' }]);
+    const errors: FieldError[] = [];
+    const amount = b.amount_cents === undefined ? undefined : intIn(b.amount_cents, 'amount_cents', errors, 1, Number.MAX_SAFE_INTEGER);
+    const seen = b.expected_refunded_cents === undefined ? undefined : intIn(b.expected_refunded_cents, 'expected_refunded_cents', errors, 0, Number.MAX_SAFE_INTEGER);
+    if (errors.length > 0) fail(errors);
+    await reconcileOrder(db, platform, id);
+    const { gross_cents, refunded_cents } = orderDetail(db, id);
+    // A refund whose answer got lost is on record by now; the person who
+    // repeats it has not seen that, and would send the money twice.
+    if (seen !== undefined && seen !== refunded_cents) {
+      throw new DomainError(409, `${fmtEur(refunded_cents)} of order ${ref} went back in the meantime — look again before you refund more`);
+    }
+    const online = orderPaymentsOf(db, id).find((p) => p.booked);
+    let done = true;
+    if (online) {
+      if (kind === 'correction') throw new DomainError(409, `Order ${ref} was paid online (${online.public_id}) — that money arrived; refund it instead`);
+      done = await refundOrderPayment(db, platform, id, online.public_id, actorOf(), amount);
+    } else {
+      undoPayment(db, id, {
+        kind,
+        date: b.date === undefined ? businessDate() : String(b.date),
+        reference: typeof b.reference === 'string' ? b.reference : '',
+        actor: actorOf(),
+        amount,
+      });
+    }
+    audit(kind === 'refund' ? (done ? 'order.refunded' : 'order.refund_requested') : 'order.payment_corrected', `order:${ref}`, {
+      metadata: { gross_cents, amount_cents: amount ?? gross_cents - refunded_cents, ...(online ? { payment: online.public_id } : { reference: b.reference }) },
+    });
+    // 202: PS-08 has asked for it and does not know the outcome yet.
+    res.status(done ? 200 : 202).json(orderDetail(db, id));
+  });
+
+  // Money that arrived for an order that no longer took it (`problem`).
+  app.post('/api/admin/orders/:id/payments/:publicId/refund', async (req, res) => {
+    const { id, ref } = orderDetail(db, Number(req.params.id));
+    const done = await refundOrderPayment(db, platform, id, req.params.publicId, actorOf());
+    audit(done ? 'order.refunded' : 'order.refund_requested', `order:${ref}`, { metadata: { payment: req.params.publicId } });
+    res.status(done ? 200 : 202).json({ payments: orderPaymentsOf(db, id) });
+  });
+
+  // ── Admin: withdrawals and shop settings ─────────────────────────────
+  app.get('/api/admin/withdrawals', (req, res) => {
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...withdrawalsPage(db, page), ...page });
+  });
+
+  app.post('/api/admin/withdrawals/:id/handled', (req, res) => {
+    const w = handleWithdrawal(db, Number(req.params.id), actorOf());
+    audit('withdrawal.handled', `withdrawal:${w.id}`, { metadata: { order_ref: w.order_ref } });
+    res.json(w);
+  });
+
+  // GDPR Art. 17: one buyer, by email address. The answer is what the shop may
+  // tell them — what went, and what the law keeps until when.
+  app.post('/api/admin/erasures', (req, res) => {
+    const input = body(req);
+    const subject = typeof input.subject === 'string' ? input.subject.trim() : '';
+    if (!subject.includes('@') || subject.length > 160) fail([{ field: 'subject', message: 'subject is the email address the person ordered with' }]);
+    const report = eraseBuyer(db, subject, { today: businessDate(), country: sellerCountry(), dryRun: input.dry_run === true });
+    // Which rows, never whom: the trail must not keep what was just erased.
+    if (input.dry_run !== true) audit('customer.erased', 'shop:customer', { metadata: { erased: report.erased, kept: report.kept.length } });
+    res.json(report);
+  });
+
+  const settingsView = () => {
+    const stored = currentSettings(db);
+    return { ...stored, missing: missingSettings(stored.settings), mail: platform.sendMail !== undefined };
+  };
+
+  app.get('/api/admin/settings', (_req, res) => {
+    res.json(settingsView());
+  });
+
+  app.put('/api/admin/settings', (req, res) => {
+    const before = currentSettings(db).settings;
+    const after = saveSettings(db, body(req), actorOf()).settings;
+    // The texts themselves stay in shop_settings; the trail says which changed.
+    const changed = (Object.keys(after) as (keyof typeof after)[]).filter((field) => after[field] !== before[field]);
+    audit('settings.updated', 'shop:settings', { metadata: { changed, audience: after.audience } });
+    res.json(settingsView());
   });
 
   // ── Static client (production build) ─────────────────────────────────
@@ -713,6 +893,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       res
         .status(err.status)
         .json({ error: err.message, details: err.details, ...(err.items ? { items: err.items } : {}) });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

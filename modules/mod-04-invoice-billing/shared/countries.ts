@@ -34,3 +34,10 @@ export function hasVatPrefix(vatId: string): boolean {
   const prefix = vatId.replace(/\s/g, '').toUpperCase().slice(0, 2);
   return prefix === 'EL' || EN16931_COUNTRY_CODES.has(prefix);
 }
+
+/** The member states of the European Union — which side of its border a service or a buyer is on. */
+const EU_COUNTRY_CODES: ReadonlySet<string> = new Set('AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT RO SE SI SK'.split(' '));
+
+export function isEuCountry(code: string | null | undefined): boolean {
+  return typeof code === 'string' && EU_COUNTRY_CODES.has(code);
+}

@@ -1,5 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -15,7 +17,7 @@ import { describe, expect, it } from 'vitest';
  *   shell frame grants the camera — or a module's scanner cannot start there.
  */
 
-const root = new URL('../..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../..', import.meta.url));
 const registry = JSON.parse(readFileSync(join(root, 'modules/registry.json'), 'utf8')) as {
   modules: { id: string; constraints: Record<string, boolean> }[];
 };
@@ -63,6 +65,60 @@ describe('the service worker never holds an answer', () => {
   });
 });
 
+/** The service worker as a browser runs it, with what it reaches for stood in. */
+function worker(windows: { url: string; focus: () => unknown; postMessage: (m: unknown) => void }[]) {
+  const listeners = new Map<string, (event: unknown) => void>();
+  const opened: string[] = [];
+  const shown: { title: string; options: Record<string, unknown> }[] = [];
+  const self = {
+    location: { origin: 'https://workspace.example' },
+    navigator: {},
+    registration: { showNotification: async (title: string, options: Record<string, unknown>) => void shown.push({ title, options }) },
+    clients: { matchAll: async () => windows, openWindow: async (url: string) => void opened.push(url) },
+    addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
+  };
+  runInNewContext(read(REFERENCE, 'src/pwa/sw.js').replace('__PRECACHE__', '[]'), { self, URL });
+  const fire = async (type: string, event: Record<string, unknown>) => {
+    const waits: Promise<unknown>[] = [];
+    listeners.get(type)!({ ...event, waitUntil: (p: Promise<unknown>) => waits.push(p) });
+    await Promise.all(waits);
+  };
+  return { fire, opened, shown };
+}
+
+describe('a tapped notification', () => {
+  const tap = async (data: unknown, windows: Parameters<typeof worker>[0] = []) => {
+    const sw = worker(windows);
+    await sw.fire('push', { data: { json: () => data } });
+    await sw.fire('notificationclick', { notification: { close: () => undefined, data: sw.shown[0]!.options.data } });
+    return sw.opened;
+  };
+  const event = { title: 'A ticket was assigned to you', module: 'support-tickets', href: '/agent#ticket?ref=T-104' };
+
+  it('starts the app at the record', async () => {
+    const [url] = await tap(event);
+    const { origin, searchParams } = new URL(url!, 'https://workspace.example');
+    expect([origin, searchParams.get('open'), searchParams.get('path')]).toEqual(['https://workspace.example', event.module, event.href]);
+  });
+
+  it('tells the app that is open already, and only this one', async () => {
+    const told: [string, unknown][] = [];
+    const window = (url: string) => ({ url, focus: () => undefined, postMessage: (m: unknown) => void told.push([url, JSON.parse(JSON.stringify(m))]) });
+    expect(await tap(event, [window('https://elsewhere.example/'), window('https://workspace.example/#board')])).toEqual([]);
+    expect(told).toEqual([['https://workspace.example/#board', { type: 'open', module: event.module, href: event.href }]]);
+  });
+
+  it('opens no other origin, whatever the notification says', async () => {
+    for (const evil of ['https://evil.example/', '//evil.example', 'javascript:alert(1)', '&open=x#']) {
+      for (const data of [{ ...event, href: evil }, { ...event, module: evil }, { title: 'x', module: null, href: evil }]) {
+        const [url] = await tap(data);
+        expect(new URL(url!, 'https://workspace.example').origin).toBe('https://workspace.example');
+        expect(new URL(url!, 'https://workspace.example').pathname).toBe('/');
+      }
+    }
+  });
+});
+
 describe.each(SHELLS)('the shell %s', (shell) => {
   const catalogue = read(shell, 'shared/catalogue.ts');
   const entries = [...catalogue.matchAll(/\{ id: '([^']+)'[^\n]*installable: (true|false) \}/g)].map((m) => [m[1]!, m[2] === 'true'] as const);
@@ -77,9 +133,12 @@ describe.each(SHELLS)('the shell %s', (shell) => {
   });
 
   it('grants its frames the camera, the clipboard and full screen', () => {
-    const frames = [...read(shell, shell === 'mod-16-mosaic' ? 'src/components/PaneFrame.tsx' : 'src/App.tsx').matchAll(/<iframe[\s\S]*?\/>/g)].map((m) => m[0]);
-    expect(frames.length).toBeGreaterThan(0);
-    for (const frame of frames) expect(frame).toContain('allow={FRAME_ALLOW}');
+    // One component draws every frame; a second one would have to be found here.
+    const screens = readdirSync(join(root, 'modules', shell, 'src'), { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.tsx'));
+    const frames = screens.flatMap((f) => [...read(shell, join('src', f)).matchAll(/<iframe[\s\S]*?\n    \/>/g)].map((m) => [f, m[0]] as const));
+    expect(frames.map(([f]) => f)).toEqual(['components/ModuleFrame.tsx']);
+    expect(screens.filter((f) => read(shell, join('src', f)).includes('<iframe'))).toEqual(['components/ModuleFrame.tsx']);
+    for (const [, frame] of frames) expect(frame).toContain('allow={FRAME_ALLOW}');
     expect(read(shell, 'src/frame.ts')).toContain("export const FRAME_ALLOW = 'camera; clipboard-read; clipboard-write; fullscreen';");
   });
 });

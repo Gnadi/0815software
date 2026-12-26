@@ -188,6 +188,27 @@ describe('rate limiting', () => {
     expect(call(middleware, { method: 'GET', path: '/api/health' }).passed).toBe(true);
   });
 
+  it('the login bucket counts wrong passwords only: an office behind one address can sign in', () => {
+    const answer = (status: number, body: unknown, times: number) => {
+      const middleware = hardeningMiddleware(config({ rateLimitRpm: 100, loginRateLimitRpm: 2 }), () => 1_000);
+      let passed = 0;
+      for (let i = 0; i < times; i += 1) {
+        const res = { statusCode: 200, setHeader: () => res, status: (s: number) => ((res.statusCode = s), res), json: () => res, end: () => res, req: undefined } as Record<string, unknown> & { statusCode: number; json(b: unknown): unknown };
+        middleware({ method: 'POST', path: '/api/login', originalUrl: '/api/login', url: '/api/login', ip: '198.51.100.1', headers: {}, socket: {}, get: () => undefined } as never, res as never, () => {
+          passed += 1;
+          res.statusCode = status;
+          res.json(body);
+        });
+      }
+      return passed;
+    };
+    expect(answer(200, { token: 't' }, 50)).toBe(50);
+    // The password held, the code is still to come.
+    expect(answer(401, { error: 'x', details: [{ field: 'otp', message: 'is required' }] }, 50)).toBe(50);
+    expect(answer(401, { error: 'x', details: [{ field: 'otp', message: 'is invalid' }] }, 50)).toBe(2);
+    expect(answer(401, { error: 'Invalid credentials' }, 50)).toBe(2);
+  });
+
   it('the login bucket holds however the path is spelled', () => {
     for (const path of ['/api/LOGIN', '/api/login/', '/api/login/mfa']) {
       const middleware = hardeningMiddleware(config({ rateLimitRpm: 100, loginRateLimitRpm: 1 }), () => 1_000);

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { FieldError } from '../../shared/types';
 import { api, ApiError, type CustomerRow } from '../api';
 import { fmtDate } from '../format';
 import { Can } from '../access';
+import { Modal } from './Modal';
 
 interface Props {
   onAuthLost: () => void;
@@ -29,12 +30,17 @@ export function CustomersView({ onAuthLost }: Props) {
   const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
   const [busy, setBusy] = useState(false);
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
       const { customers } = await api.customers(search.trim() || undefined, showArchived);
+      if (asked !== latest.current) return;
       setRows(customers);
       setError('');
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load customers');
     }
@@ -106,10 +112,10 @@ export function CustomersView({ onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search name, contact, email, VAT id"
           className="field__input toolbar__search"
           placeholder="Search name, contact, email, VAT id…"
           value={search}
@@ -209,14 +215,13 @@ export function CustomersView({ onAuthLost }: Props) {
       </div>
 
       {form && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setForm(null)} />
+        <Modal onClose={() => setForm(null)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
             <div className="modal__eyebrow mono">{form.id === null ? 'NEW CUSTOMER' : 'EDIT CUSTOMER'}</div>
             <h2 className="modal__title">{form.id === null ? 'Create customer' : form.name}</h2>
-            {formError && <div className="modal__error mono">{formError}</div>}
+            {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             {fieldErrors.length > 0 && (
-              <div className="modal__error mono">
+              <div className="modal__error mono" role="alert">
                 {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
               </div>
             )}
@@ -275,7 +280,7 @@ export function CustomersView({ onAuthLost }: Props) {
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

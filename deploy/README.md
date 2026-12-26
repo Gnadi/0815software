@@ -4,7 +4,7 @@ One platform stack for **one customer** — see
 [`docs/DEPLOYMENT-MODEL.md`](../docs/DEPLOYMENT-MODEL.md) for the tenancy
 stance.
 
-There are three ways in:
+There are two ways in:
 
 - **[`setup.mjs`](#the-setup-assistant) — the setup assistant.** `node
   deploy/setup.mjs` opens a wizard in the browser that walks through the whole
@@ -14,10 +14,6 @@ There are three ways in:
   a module selection.** This is the normal path: pick the modules the customer
   licensed and get a compose file, fresh secrets, TLS routing, a README and a
   manifest, with exactly the Platform Services that selection needs.
-- **`docker-compose.yml` in this directory — the reference platform stack.**
-  All eleven services, no modules, hand-maintained. It is the shape a generated
-  stack is modelled on and what you bring up to evaluate the platform alone.
-
 Read [`docs/PROVISIONING.md`](../docs/PROVISIONING.md) for the release flow
 end to end.
 
@@ -28,7 +24,7 @@ node deploy/setup.mjs          # or: cd deploy && npm run setup
 ```
 
 Starts a small local web server on `127.0.0.1:8815` and opens it in the
-browser — Windows, macOS and Linux alike; Node 22 is all it needs, no
+browser — Windows, macOS and Linux alike; Node 22.13 or newer is all it needs, no
 `npm ci`. The wizard asks, in German or English and with every choice
 explained:
 
@@ -174,7 +170,9 @@ re-provisioning with the new version (`--force --keep-secrets`) and
 going back is the older version **plus** the backup taken before the upgrade.
 
 **Pinning by digest.** A tag can be pushed again; a digest names exactly the
-bytes CI tested. The release run leaves `images-<version>.json` among its
+bytes that release built, scanned and published. (The stack test builds its own
+few images from the same commit and the same Node base, itself named by digest —
+the same recipe, not the same file.) The release run leaves `images-<version>.json` among its
 artifacts (Actions → the run → *Artifacts*; GitHub keeps them 90 days, so
 store the file with the release notes). Pass it once:
 
@@ -238,7 +236,7 @@ Docker — in production mode with freshly generated secrets, and asserts:
 - the generated `.env` has no `FILL-ME-IN` left, no value a boot guard would
   reject, and defines every variable `docker-compose.yml` references.
 
-A seven-service customer stack runs in ~11s; all 14 modules against every
+A seven-service customer stack runs in ~11s; every module against every
 service in ~21s. `cd deploy && npm run predeploy -- --manifest <path>` is the
 same thing through npm, and the generated customer README points the operator
 at it.
@@ -257,29 +255,52 @@ from each package's own `server/config.ts`) plus the provisioning suite
 rules, clobber refusal, and the invariant that every `${VAR}` in a generated
 artifact is defined in the generated `.env`).
 
-## Reference stack bring-up
+## What a container may do
 
-```sh
-cd deploy
-cp .env.example .env
-# Replace every CHANGE-ME (openssl rand -hex 32) and set PLATFORM_DOMAIN.
-docker compose up -d --build
-docker compose ps          # all services should become healthy
-```
+Every container of a generated stack runs behind the same fence
+(`FENCE` in `provision.mjs`, `deploy/run-as-node.mjs`):
 
-Every container runs with `NODE_ENV=production`, so the **boot guard refuses
-to start** while any secret still carries a known dev default — an
-unconfigured stack cannot come up half-secured.
+- **Not root.** The entrypoint hands the volume to the `node` user and becomes
+  it; the service runs without a single capability and cannot get one back
+  (`no-new-privileges`). A volume from a release that still ran as root is
+  handed over on the first start — nothing to do by hand.
+- **A read-only disk.** Only `/data` (the volume) and `/tmp` (memory, empty
+  after a restart) can be written, so code that gets in cannot stay in.
+- **A memory ceiling** (1 GB; PS-13 by its number of browsers) and **a log
+  ceiling** (5 × 10 MB per container): one that leaks or chatters does not take
+  the server with it. Raise either in `docker-compose.override.yml`.
 
-Routing (via Caddy on `https://$PLATFORM_DOMAIN`):
-`/identity` → PS-01, `/workflow` → PS-02, `/notify` → PS-03, `/ai` → PS-04,
-`/integrations` → PS-05, `/files` → PS-06, `/audit` → PS-07,
-`/payments` → PS-08, `/search` → PS-09, `/number` → PS-10,
-`/customers` → PS-11.
+A command inside a running container names the user, because `exec` does not
+pass the entrypoint: `docker compose exec -u node <service> node …`. Files go in
+through `docker compose run --rm -v "$PWD/dir:/import:ro" <service> …`;
+`docker compose cp` cannot write to a read-only container.
+
+Routing, on `https://<platform domain>`: `/identity` → PS-01, `/workflow` →
+PS-02, `/notify` → PS-03, … (`routePrefix` in `modules/registry.json`), and one
+subdomain per module.
+
+### What is open to the outside
+
+From outside, `/api/metrics` and `/api/tick` of every service answer 404: Prometheus
+and the ticker ask inside. Modules' answers are compressed (`encode zstd gzip`).
+`--admin-from 203.0.113.7,10.0.0.0/24` opens the services' own addresses to those
+networks only; PS-01, the payment webhooks and the connectors' callbacks stay
+reachable, because people and other companies' servers need them
+(`PUBLIC_PATHS` in `provision.mjs`). It is for whoever knows where they
+administer from: `export-subject.mjs` and every API call of an administrator then
+have to come from there. Docker may show a visitor over IPv6 as its own bridge
+address (172.16.0.0/12), so do not put that range on the list.
+
+**Other publishers' images** — Caddy, curl, the monitoring — are named with version
+and digest in [`third-party.Dockerfile`](./third-party.Dockerfile). Dependabot
+raises them, `security.yml` scans them weekly, and a bundle carries exactly them.
+The model engine is pinned in `local-models.mjs` and raised only with a new
+evaluation (docs/LOCAL-AI.md).
 
 ## Tickers
 
-The `ticker` sidecar POSTs `/api/tick` to PS-02/03/05/08 once a minute with
+The `ticker` sidecar POSTs `/api/tick` to PS-02/03/05/08/12, each on a clock of its
+own, once a minute with
 the service token (advancing schedulers, delivery queues, sync jobs, and mock
 settlements). Alternatively set `TICK_INTERVAL_MS` on those services to use
 their in-process timers.
@@ -297,7 +318,7 @@ request with an `X-Request-Id` that is propagated when supplied by the caller.
 ## Monitoring
 
 A generated stack ships `monitoring/` (Prometheus, Alertmanager,
-blackbox-exporter) behind a compose profile:
+blackbox-exporter, node-exporter) behind a compose profile:
 
 ```sh
 cd /opt/customers/xy
@@ -314,9 +335,15 @@ re-derives every target from the plan and every metric name from that service's
 source.
 
 The rules cover a container down or unready and sustained 5xx, plus the
-failures that are otherwise silent: a queue that stops draining (the ticker
+failures that are otherwise silent: a disk filling up, a certificate about to
+end (asked through Caddy, under every public name), a backup older than 36 hours
+or none at all (`backup.mjs` leaves the time of the last good one in
+`monitoring/textfile/`, where node-exporter reads it), a queue that stops draining (the ticker
 died, and mail is quietly not going out), dead letters, payments stuck in
 processing, and an audit chain that no longer verifies.
+
+Both listen on the host alone: `ssh -L 19090:localhost:19090 -L 19093:localhost:19093 <host>`,
+then http://localhost:19090 and http://localhost:19093.
 
 Alertmanager is deliberately not routed through PS-03 — an alerting path
 through the system it watches goes quiet exactly when it matters.
@@ -359,7 +386,7 @@ verify|restore …` in its folder, which runs them from the release's `setup`
 image: that host needs Docker and nothing else
 ([Scheduling](../docs/BACKUP-RESTORE.md#scheduling)).
 
-Host requirements otherwise: Docker, Node 22, `tar`, and the `sftp` client for sftp://
+Host requirements otherwise: Docker, Node 22.13 or newer, `tar`, and the `sftp` client for sftp://
 targets. Nothing is installed from npm — S3 signing and the encryption are
 Node built-ins, tested against AWS's published signature examples.
 
@@ -396,8 +423,5 @@ checkout before building images.
 
 ## Decommissioning a customer
 
-Stop the stack and delete its volumes — all customer data lives there:
-
-```sh
-docker compose down -v
-```
+`docker compose down -v` deletes the volumes, not the backups. The whole list is
+in [`docs/PROVISIONING.md`](../docs/PROVISIONING.md#6-decommission).

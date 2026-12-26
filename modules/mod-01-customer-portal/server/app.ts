@@ -1,8 +1,11 @@
-import { timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
+import { peerMay, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
 import type Database from 'better-sqlite3';
 import { isOrderStatus, type CustomerProfile } from '../shared/types.js';
 import {
@@ -76,16 +79,18 @@ export interface AppOptions {
   /** Optional PS-07 Audit integration; defaults to a no-op (standalone). */
   platform?: PlatformHooks;
   /**
-   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
+   * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens GET /api/summary — the shell's read of this
    * module. Unset means the endpoint is closed, which is the standalone
    * default. There is no handoff route here: this module's users are not
    * staff, so it is not embeddable.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
+  /** The example accounts are loaded: the sign-in screen may print them. */
+  demoAccounts?: boolean;
 }
 
-export function createApp({ db, hardening, session, documentsDir, staticDir, platform = noopPlatform, serviceToken }: AppOptions): express.Express {
+export function createApp({ db, hardening, session, documentsDir, staticDir, platform = noopPlatform, serviceToken, demoAccounts = false }: AppOptions): express.Express {
   // Compute the equal-work dummy hash now, at startup and off the event loop,
   // so no request ever pays for generating it. Otherwise the first login
   // against an unknown account would be measurably slower than every later
@@ -134,6 +139,11 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
     }
   });
 
+  // What the sign-in screen may print, before anyone has signed in.
+  app.get('/api/auth-mode', (_req, res) => {
+    res.json({ demoAccounts });
+  });
+
   app.post('/api/login', (req, res, next) => {
     void (async () => {
       const { email, password } = (req.body ?? {}) as Record<string, unknown>;
@@ -147,7 +157,9 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
       // event loop — see server/auth.ts.
       const ok = await verifyPassword(
         password,
-        customer ? customer.password_hash : await dummyPasswordHash(),
+        // Also for a customer without a password yet (import.ts): a quick "no"
+        // would tell that the account exists.
+        customer?.password_hash.startsWith('scrypt:') ? customer.password_hash : await dummyPasswordHash(),
       );
       if (!customer || !ok) {
         res.status(401).json({ error: 'Invalid email or password' });
@@ -169,15 +181,8 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
   // There is no handoff here. This module's users are not staff, so a staff
   // shell has no principal to sign in as, and it is not embeddable
   // (docs/PLATFORM-READINESS.md, item C1).
-  //
-  // The constant-time compare is local rather than imported from `handoff.ts`:
-  // that file does not exist here, because this module cannot do a handoff at
-  // all — its sessions carry a shape a shell has no principal for.
-  const tokenMatches = (provided: string): boolean => {
-    const a = Buffer.from(provided);
-    const b = Buffer.from(serviceToken ?? '');
-    return a.length === b.length && timingSafeEqual(a, b);
-  };
+
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(documentsDir), secret: session.secret, audit: platform.audit });
 
   app.get('/api/summary', (req, res, next) => {
   // Only ours when a machine token is actually presented.
@@ -192,8 +197,7 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
       next();
       return;
     }
-        const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !tokenMatches(provided)) {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], 'read')) {
       res.status(401).json({ error: 'Service token required' });
       return;
     }
@@ -369,11 +373,11 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
       res.status(404).json({ error: 'Document not found' });
       return;
     }
-    // stored_name comes exclusively from the database (written by the
-    // seed script), never from user input.
+    // stored_name comes exclusively from the database (written by the seed
+    // and by import.ts, which makes it up), never from user input.
     const path = resolve(documentsDir, doc.stored_name);
     if (!existsSync(path)) {
-      res.status(404).json({ error: 'Document file missing — re-run the seed script' });
+      res.status(404).json({ error: 'Document file missing' });
       return;
     }
     res.download(path, doc.filename);
@@ -398,6 +402,23 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
       next();
     });
   }
+
+  // ── Terminal error middleware ────────────────────────────────────────
+  // JSON for the API's callers; express' own handler would send a page, with
+  // the stack trace in it outside production.
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
+      return;
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Internal server error' });
+  });
 
   return app;
 }

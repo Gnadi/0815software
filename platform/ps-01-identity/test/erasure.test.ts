@@ -4,6 +4,7 @@ import type { Express } from 'express';
 import Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { pruneAuthEvents } from '../server/retention.js';
 import { seed } from '../server/seed.js';
 import type { SessionConfig } from '../server/auth.js';
 
@@ -49,6 +50,24 @@ describe('GDPR erasure', () => {
     // An erasure was recorded on the audit trail.
     const events = db.prepare("SELECT COUNT(*) AS n FROM auth_events WHERE type = 'user_erased'").get() as { n: number };
     expect(events.n).toBe(1);
+  });
+
+  it('leaves no address and no IP of theirs in the sign-in log, and the log itself ends', async () => {
+    const ownerToken = (await login('owner@acme.test', 'demo-owner').expect(200)).body.token as string;
+    await login('member@acme.test', 'mistyped').expect(401);
+    const { id } = db.prepare("SELECT id FROM users WHERE email = 'member@acme.test'").get() as { id: number };
+    const traces = () => (db.prepare("SELECT COUNT(*) AS n FROM auth_events WHERE meta LIKE '%member@acme.test%' OR (user_id = ? AND ip IS NOT NULL AND type != 'user_erased')").get(id) as { n: number }).n;
+    expect(traces()).toBeGreaterThan(0);
+    const before = (db.prepare('SELECT COUNT(*) AS n FROM auth_events').get() as { n: number }).n;
+    await request(app).post(`/api/users/${id}/erase`).set(as(ownerToken)).expect(200);
+    expect(traces()).toBe(0);
+    // What happened stays, and so does everybody else's trace.
+    expect((db.prepare('SELECT COUNT(*) AS n FROM auth_events').get() as { n: number }).n).toBe(before + 1);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM auth_events WHERE type = 'login_ok' AND ip IS NOT NULL").get()).not.toEqual({ n: 0 });
+
+    db.prepare("INSERT INTO auth_events (type, created_at) VALUES ('login_fail', '2020-01-01T00:00:00Z')").run();
+    expect(pruneAuthEvents(db, 180)).toBe(1);
+    expect(pruneAuthEvents(db, 180)).toBe(0);
   });
 
   it('requires user:write — a member cannot erase anyone', async () => {

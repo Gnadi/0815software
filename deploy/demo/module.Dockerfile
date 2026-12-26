@@ -5,7 +5,7 @@
 # It builds the module's web UI (Vite → dist/client) and its compiled server
 # (tsc → dist/server), then runs the compiled server — which serves the built
 # SPA and the API from one origin, exactly as `demo/serve.mjs` does locally.
-FROM node:26-alpine
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 
 # The base image is rebuilt less often than Alpine publishes fixes: without
 # this, a patched CVE in busybox or openssl stays in every image, and the scan
@@ -40,4 +40,9 @@ RUN apk add --no-cache --virtual .gyp python3 make \
 ENV NODE_ENV=production
 ENV DATABASE_PATH=/data/data.db
 
+# Not root: run-as-node.mjs hands /data to `node` and then becomes that user
+# (why it is not simply USER node stands there).
+COPY deploy/run-as-node.mjs /run-as-node.mjs
+RUN mkdir -p /data && chown node:node /data
+ENTRYPOINT ["node", "/run-as-node.mjs"]
 CMD ["node", "dist/server/server/index.js"]

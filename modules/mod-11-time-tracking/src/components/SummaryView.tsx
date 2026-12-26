@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, type SummaryResponse } from '../api';
 import { addDays, fmtEur, fmtHm, weekStartOf, todayIso } from '../format';
 
@@ -12,11 +12,17 @@ export function SummaryView({ onAuthLost }: Props) {
   const [summary, setSummary] = useState<SummaryResponse | null>(null);
   const [error, setError] = useState('');
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
-      setSummary(await api.summary(from, to));
+      const found = await api.summary(from, to);
+      if (asked !== latest.current) return;
+      setSummary(found);
       setError('');
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load');
     }
@@ -40,13 +46,13 @@ export function SummaryView({ onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
         <label className="field__label mono">FROM</label>
-        <input className="field__input toolbar__filter" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+        <input aria-label="From" className="field__input toolbar__filter" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
         <label className="field__label mono">TO</label>
-        <input className="field__input toolbar__filter" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+        <input aria-label="To" className="field__input toolbar__filter" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
       </div>
 
       {summary && (

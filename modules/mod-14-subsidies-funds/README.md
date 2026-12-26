@@ -48,12 +48,13 @@ balance, and every deadline verdict. Nothing that can drift is written down.
 
 - **Client**: Vite + React 19 + TypeScript (strict). Hand-rolled CSS in the
   0815software token system — no UI framework.
-- **Server**: Express 5 + better-sqlite3. Stateless HMAC cookie session
-  (single admin login, the MOD-03/04 pattern).
+- **Server**: Express 5 + better-sqlite3. A signed session cookie naming
+  a row in the database, so signing out ends it.
 - **Tests**: Vitest + Supertest.
 - **Money** is integer cents everywhere (MOD-04 discipline); euros exist only
   at the rendering edge.
-- **Zero runtime services.** SQLite file, created and seeded on first run. No
+- **Zero runtime services.** SQLite file, created on first run (in
+  development with example data; production only with `DEMO_DATA=true`). No
   new dependencies beyond the shared module stack.
 
 Ports: **3014** (API / production server) · **5204** (Vite dev server).
@@ -65,7 +66,7 @@ Session cookie: `mod14_session`.
 
 ```bash
 npm install
-npm run seed          # optional — the server also seeds an empty DB on first boot
+npm run seed          # optional — in development the server also seeds an empty DB on first boot
 npm run dev:api       # API on http://localhost:3014
 npm run dev:web       # Vite UI on http://localhost:5204 (proxies /api → 3014)
 ```
@@ -88,7 +89,7 @@ npm test              # Vitest + Supertest
 
 ## Data model
 
-Four content tables plus a per-year counter. **Rows store only facts;
+Five content tables plus a per-year counter. **Rows store only facts;
 balances and verdicts are derived.**
 
 ```
@@ -99,11 +100,17 @@ programs              id, name, funding_body, category, description,
 applications          id, ref (unique), program_id, title, status,
                       eligible_costs_cents, requested_amount_cents,
                       approved_amount_cents (set on approval),
-                      submission_date, reference, notes, created_at
+                      submission_date, reference, notes, created_at,
+                      submitted_funding_rate, submitted_max_grant_cents
+                      (the program's terms, fixed on leaving draft)
 application_events    id, application_id, type, from_status, to_status,
                       actor, note, approved_amount_cents, created_at
 disbursements         id, application_id, disbursed_on, amount_cents,
                       reference, note, created_at
+award_corrections     id, application_id, kind (reduction | repayment |
+                      tranche_cancelled | cancelled), amount_cents,
+                      disbursement_id, correction_id, effective_on, reason,
+                      actor, created_at            -- append-only
 obligations           id, application_id, title, due_date, done, done_at,
                       created_at
 application_counters  year, last_seq          -- assigns APP-<year>-<seq>
@@ -118,10 +125,12 @@ and a `done` obligation always has a `done_at`.
 
 | Value | Rule |
 | ----- | ---- |
-| `funding_cap_cents` | `floor(eligible_costs × program.funding_rate / 100)` |
-| `disbursed_cents` | `SUM(disbursements.amount_cents)` for the application |
-| `remaining_cents` | `approved_amount − disbursed` (null while not approved) |
-| `fully_disbursed` | approved and `disbursed === approved_amount` |
+| `funding_cap_cents` | `min(floor(eligible_costs × funding_rate / 100), max_grant)` — the program's terms at submission |
+| `granted_cents` | `approved_amount − reductions` (null while not approved) |
+| `disbursed_cents` | tranches received, without cancelled ones, less repayments |
+| `remaining_cents` | `max(0, granted − disbursed)` (null while not approved) |
+| `repayable_cents` | `max(0, disbursed − granted)` — received beyond the grant, owed back |
+| `fully_disbursed` | approved and `disbursed === granted` |
 | obligation `state` | `done` / `overdue` / `at_risk` / `upcoming`, from the clock |
 | portfolio totals | summed across applications and tranches at read time |
 
@@ -154,24 +163,25 @@ withdrawn    → (terminal)
 ### Approval
 
 Approving requires an **`approved_amount_cents`** that is **> 0** and **≤ the
-program's `max_grant_cents`** — otherwise **422**, and nothing changes. The
+program's `max_grant_cents`** as it was at submission — otherwise **422**, and nothing changes. The
 approved amount may differ from what we requested; it is frozen on both the
 application row and the timeline event.
 
 ### The requested-vs-cap sanity rule (enforced, not just warned)
 
-On create/update, the requested amount is checked against the program's
-funding cap:
+On create, update and submission, the requested amount is checked against the
+program's funding cap — its rate, and the most it grants at all:
 
 ```
-requested_amount_cents ≤ floor(eligible_costs_cents × funding_rate / 100)
+requested_amount_cents ≤ min(floor(eligible_costs_cents × funding_rate / 100), max_grant_cents)
 ```
 
 We **reject** an over-cap request with **422** (field
 `requested_amount_cents`) rather than silently capping it. The cap is also
 exposed as `funding_cap_cents` on every application so the UI can show it.
-The rate is read from the program at validation time, so changing a
-program's rate changes the cap for future edits.
+A draft follows the program; leaving draft fixes the rate and the maximum on
+the application, so the next round's terms do not make an old application look
+inadmissible.
 
 ---
 
@@ -183,15 +193,36 @@ disbursed total and the remaining balance are **derived from the
 append-only `disbursements` rows** — never stored as a mutable counter:
 
 ```
-remaining = approved_amount − SUM(tranches)
+granted   = approved_amount − SUM(reductions)
+disbursed = SUM(tranches not cancelled) − SUM(repayments)
+remaining = max(0, granted − disbursed)      owed back = max(0, disbursed − granted)
 ```
 
 - Recording a tranche is only allowed on an **`approved`** application —
   otherwise **409**.
-- A tranche that would take the total **over** the approved amount is
+- A tranche that would take the total **over** the granted amount is
   rejected with **422 inside the transaction**, so nothing is written and
   the balance is unchanged.
-- `fully_disbursed` flips true the moment `disbursed === approved_amount`.
+- `fully_disbursed` flips true the moment `disbursed === granted`.
+
+### Reduction, repayment, wrong entries
+
+`approved` is the end of the workflow, not of the money: a grant is cut after
+the proof of use, or revoked. The approval and the tranches stay as recorded;
+`POST /api/applications/:id/corrections` appends what came after, always with
+a date, a reason and the person:
+
+- **reduction** — the body grants less than it approved; the whole amount if
+  it revoked the grant. What was already received beyond it is *owed back*.
+- **repayment** — money we paid back, up to what is owed back (else **422**:
+  record the reduction it follows from first).
+- **tranche_cancelled** — a tranche entered wrongly. It stays readable and
+  counts for nothing.
+- **cancelled** — takes back a correction that was itself wrong.
+
+Nothing is counted that cannot have happened: a cancellation that would leave
+a repayment nobody owed is a **409** (take the repayment back first), and so
+is cancelling twice (`test/corrections.test.ts`).
 
 ---
 
@@ -263,9 +294,10 @@ Everything below requires the `mod14_session` cookie — else **401**.
 | `DELETE` | `/api/applications/:id` | drafts only → else 409 |
 | `POST` | `/api/applications/:id/transition` | `{ to, note?, approved_amount_cents? }` — illegal → 422 |
 | `POST` | `/api/applications/:id/tranches` | `{ disbursed_on, amount_cents, reference?, note? }` |
+| `POST` | `/api/applications/:id/corrections` | `{ kind, effective_on, reason }` with `amount_cents` (reduction, repayment), `tranche_id` (tranche_cancelled) or `correction_id` (cancelled) |
 | `POST` | `/api/applications/:id/obligations` | `{ title, due_date }` (approved only → 409) |
 | `POST` | `/api/obligations/:id/toggle` | flip done / not-done |
-| `GET`  | `/api/export/applications.csv` | one row per application, incl. approved/disbursed/remaining |
+| `GET`  | `/api/export/applications.csv` | one row per application, incl. approved/disbursed/remaining, granted (after reductions) and owed back |
 
 The two lists page with `limit`/`offset`: 50 rows by default, at most 200
 (**422** beyond, or for a negative or fractional value). `total` counts
@@ -330,7 +362,7 @@ volume at `DATABASE_PATH`. Put it behind TLS and set `COOKIE_SECURE=true`.
 What waits for one person here (`GET /api/inbox`, the shells' badge and
 "Waiting for you") and who is told what through PS-03 — the module's rules in
 [`server/inbox-rules.ts`](./server/inbox-rules.ts), pinned by
-`test/inbox-rules.test.ts`: deadlines within 14 days wait for whoever opened the application (overdue ones also for `manage`); 14 and 3 days ahead in the digest, once passed now. Counted from the rows on every request,
+`test/inbox-rules.test.ts`: deadlines within 14 days wait for whoever opened the application (overdue ones, and those of an application opened before the person was recorded, also for `manage`); 14 and 3 days ahead in the digest, once passed now. Counted from the rows on every request,
 told once per occasion (docs/NOTIFICATIONS-PLAN.md). Without `NOTIFICATION_URL`
 nothing is sent.
 
@@ -397,9 +429,13 @@ Not offered: status changes, approved amounts, tranches and obligations being
 ticked off — each is a fact the funding body holds the company to, entered in
 the screen.
 
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
+
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
+`GET /api/summary`, for the modules `PEER_CALLERS` lists, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

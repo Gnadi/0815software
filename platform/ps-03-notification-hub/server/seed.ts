@@ -8,6 +8,24 @@ import { nowIso } from './auth.js';
  * exists.
  */
 /**
+ * What a production start gets instead of the example data: the one channel the
+ * modules send through (`transactional-email`), with the stack's sender. No
+ * example messages — `queued` ones would really be sent, to an address nobody
+ * asked — and no channels to made-up webhooks.
+ */
+export function ensureMailChannel(db: Database.Database, opts: { from?: string } = {}): void {
+  if ((db.prepare('SELECT COUNT(*) AS n FROM channels').get() as { n: number }).n > 0) return;
+  db.prepare('INSERT INTO channels (type, name, provider, config, enabled, created_at) VALUES (?, ?, ?, ?, 1, ?)').run(
+    'email',
+    'transactional-email',
+    'resend-email',
+    JSON.stringify({ from: opts.from ?? 'notify@example.com' }),
+    nowIso(Date.now()),
+  );
+  console.log('[seed] created the transactional-email channel');
+}
+
+/**
  * `from`: the stack's sender (MAIL_FROM). A seeded channel saying
  * notify@example.com would put a domain nobody owns on every invoice mail —
  * which the company's own server refuses, and other servers file as spam.

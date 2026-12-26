@@ -49,6 +49,31 @@ describe('POST /api/goods-issues', () => {
     expect(movement).toMatchObject({ quantity: -3.5, reference: 'LS-2026-0001', note: 'mod-17-orders-delivery · lager@example' });
   });
 
+  it('takes a cancelled delivery back once, for the reservation of its order too', async () => {
+    const cancel = (reference = 'LS-2026-0001') =>
+      request(app).post('/api/goods-issues/cancel').set('X-Service-Token', TOKEN).send({ source: 'mod-17-orders-delivery', reference, actor: 'chef@example' });
+    const before = level('PK-6002');
+    const lines = [{ sku: 'PK-6002', quantity: 3 }];
+    const reservation = { source: 'mod-17-orders-delivery', reference: 'AB-1', warehouse_code: 'MUC-1', actor: 'a' };
+    await request(app).put('/api/reservations').set('X-Service-Token', TOKEN).send({ ...reservation, lines }).expect(200);
+    const open = async () => (await request(app).put('/api/reservations').set('X-Service-Token', TOKEN).send({ ...reservation, lines }).expect(200)).body.reservations[0].open;
+    await issue({ order_reference: 'AB-1', lines }).expect(201);
+    expect(await open()).toBe(0);
+
+    expect((await cancel().expect(200)).body).toEqual({ booked: true, replayed: false });
+    expect((await cancel().expect(200)).body).toEqual({ booked: true, replayed: true });
+    expect(level('PK-6002')).toBe(before);
+    expect(await open()).toBe(3);
+    expect(db.prepare("SELECT quantity, reference, actor FROM movements WHERE type = 'goods_issue' ORDER BY id").all()).toEqual([
+      { quantity: -3, reference: 'LS-2026-0001', actor: 'lager@example' },
+      { quantity: 3, reference: 'LS-2026-0001', actor: 'chef@example' },
+    ]);
+    await issue({ lines }).expect(409);
+    // Never booked (or never arrived): nothing to take back, and no error.
+    expect((await cancel('LS-2026-0009').expect(200)).body).toEqual({ booked: false, replayed: false });
+    await request(app).post('/api/goods-issues/cancel').send({}).expect(401);
+  });
+
   it('books once per delivery: a retry returns the first booking', async () => {
     const before = level('PK-6002');
     await issue({ lines: [{ sku: 'PK-6002', quantity: 2 }] }).expect(201);
@@ -94,7 +119,8 @@ describe('upgrading a database from before goods issues', () => {
     try {
       const fresh = openDb(path);
       seed(fresh);
-      const rows = fresh.prepare('SELECT * FROM movements ORDER BY id').all();
+      // Nobody was written down back then, so nobody is named afterwards.
+      const rows = (fresh.prepare('SELECT * FROM movements ORDER BY id').all() as object[]).map((r) => ({ ...r, actor: null }));
       // Put the old CHECK back, as a database of the previous release has it.
       fresh.pragma('foreign_keys = OFF');
       fresh.exec(`
@@ -103,7 +129,7 @@ describe('upgrading a database from before goods issues', () => {
           warehouse_id INTEGER NOT NULL REFERENCES warehouses(id),
           type TEXT NOT NULL CHECK (type IN ('receipt', 'transfer_out', 'transfer_in', 'adjustment', 'po_receipt')),
           quantity REAL NOT NULL CHECK (quantity != 0), reference TEXT, note TEXT, created_at TEXT NOT NULL);
-        INSERT INTO movements_old SELECT * FROM movements;
+        INSERT INTO movements_old SELECT id, product_id, warehouse_id, type, quantity, reference, note, created_at FROM movements;
         DROP TABLE movements;
         ALTER TABLE movements_old RENAME TO movements;
         CREATE INDEX idx_movements_product ON movements (product_id, warehouse_id);

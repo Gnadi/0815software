@@ -2,9 +2,12 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { FieldError, Product, Supplier } from '../../shared/types';
 import { api, ApiError, type PoListRow } from '../api';
 import { fmtDate, fmtQty } from '../format';
+import { parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { StatusBadge } from './StatusBadge';
 import { Can } from '../access';
 import { Pager, usePagedList, type PageRequest } from '../paging';
+import { Modal } from './Modal';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -68,7 +71,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
         supplier_id: Number(supplier),
         lines: lines
           .filter((l) => l.product_id !== '' && l.quantity !== '')
-          .map((l) => ({ product_id: Number(l.product_id), quantity: Number(l.quantity) })),
+          .map((l) => ({ product_id: Number(l.product_id), quantity: parseDecimal(l.quantity) ?? NaN })),
       });
       setCreating(false);
       setLines([{ product_id: '', quantity: '' }]);
@@ -95,7 +98,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
         <div>
           <div className="resource__eyebrow mono">§ INV.03 · PURCHASING</div>
           <h1 className="resource__title">Purchase orders</h1>
-          <p className="resource__desc">draft → ordered → partially received → received.</p>
+          <p className="resource__desc">draft → ordered → partially received → received, or closed when the rest will not come.</p>
         </div>
         <div className="resource__actions">
           <Can>
@@ -106,7 +109,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="table-wrap">
         <table className="table">
@@ -152,14 +155,13 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
       <Pager offset={offset} total={total} onChange={setOffset} />
 
       {creating && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setCreating(false)} />
+        <Modal onClose={() => setCreating(false)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
             <div className="modal__eyebrow mono">NEW PURCHASE ORDER</div>
             <h2 className="modal__title">Draft PO</h2>
-            {formError && <div className="modal__error mono">{formError}</div>}
+            {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             {fieldErrors.length > 0 && (
-              <div className="modal__error mono">
+              <div className="modal__error mono" role="alert">
                 {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
               </div>
             )}
@@ -199,15 +201,11 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
                   </label>
                   <label className="field po-line__qty">
                     <span className="field__label mono">QTY</span>
-                    <input
-                      className="field__input"
-                      type="number"
-                      step="any"
-                      min="0"
+                    <DecimalInput
                       value={line.quantity}
-                      onChange={(e) => {
+                      onText={(quantity) => {
                         const next = [...lines];
-                        next[i] = { ...line, quantity: e.target.value };
+                        next[i] = { ...line, quantity };
                         setLines(next);
                       }}
                     />
@@ -240,7 +238,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

@@ -1,3 +1,4 @@
+import { MAX_TOTAL_BYTES } from '../zip.js';
 import {
   constants,
   createCipheriv,
@@ -334,5 +335,7 @@ export function packOrderData(transactionKey: Buffer, orderData: Buffer): string
 
 /** The same pipeline in reverse, for anything the bank sends back. */
 export function unpackOrderData(transactionKey: Buffer, packed: string): Buffer {
-  return inflateSync(decryptOrderData(transactionKey, Buffer.from(packed, 'base64')));
+  // The same ceiling as an archive's (../zip.ts): a few hundred kilobytes can
+  // unpack to gigabytes, and this runs before anyone has looked inside.
+  return inflateSync(decryptOrderData(transactionKey, Buffer.from(packed, 'base64')), { maxOutputLength: MAX_TOTAL_BYTES });
 }

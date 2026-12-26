@@ -47,11 +47,11 @@ can drift is ever stored.
 
 - **Client**: Vite + React 19 + TypeScript (strict). Hand-rolled CSS in
   the 0815software token system — no UI framework.
-- **Server**: Express 5 + better-sqlite3. Stateless HMAC cookie session
-  for agents; stateless HMAC tokens for public ticket lookup.
+- **Server**: Express 5 + better-sqlite3. A signed session cookie
+  for agents, naming a row in the database, so signing out ends it; stateless HMAC tokens for public ticket lookup.
 - **Tests**: Vitest + Supertest.
-- **Zero runtime services.** SQLite file, created on first run and seeded
-  with example data. No new dependencies beyond the shared module stack.
+- **Zero runtime services.** SQLite file, created on first run (in
+  development with example data; production only with `DEMO_DATA=true`). No new dependencies beyond the shared module stack.
 
 Ports: **3012** (API / production server) · **5202** (Vite dev server).
 Agent session cookie: `mod12_session`.
@@ -62,7 +62,7 @@ Agent session cookie: `mod12_session`.
 
 ```bash
 npm install
-npm run seed          # optional — the server also seeds an empty DB on first boot
+npm run seed          # optional — in development the server also seeds an empty DB on first boot
 npm run dev:api       # API on http://localhost:3012
 npm run dev:web       # Vite UI on http://localhost:5202 (proxies /api → 3012)
 ```
@@ -93,12 +93,13 @@ is an event, or a row hung off one.
 ```
 agents             id, name, email (unique), created_at
 tickets            id, ref (unique), requester_name, requester_email,
-                   subject, body, created_at
+                   subject, body, created_at,
+                   erased_at, erased_by   -- once the requester was erased
 ticket_events      id, ticket_id, type, actor, actor_type,
                    visibility, payload (JSON), created_at
 ticket_counters    year, last_seq          -- assigns TKT-<year>-<seq>
 attachments        id, ticket_id, event_id, filename, content_type, size,
-                   sha256, content (BLOB), created_at   -- append-only
+                   sha256, content (BLOB), created_at   -- deleted by an erasure only
 csat_ratings       id, ticket_id, resolution_event_id (unique), score 1–5,
                    comment, created_at                   -- append-only
 sla_policies       id, policy (JSON), created_by, created_at  -- versions
@@ -107,11 +108,15 @@ helpdesk_settings  id = 1, settings (JSON), updated_by, updated_at
 mail_ingests       id, dedupe_key (unique), message_id, connection_id, uid,
                    from_address, subject, action, reason, ticket_ref,
                    received_at                           -- append-only
+files_to_delete    id, object_key (unique), since        -- copies in PS-06 an
+                   erasure still has to delete
 ```
 
 `ticket_events.type` is one of `created`, `status_change`,
 `priority_change`, `assignment`, `comment`. Rows are **append-only** —
-never updated, never deleted. `visibility` (`public` | `internal`) is set
+never updated, never deleted, held by triggers. The one exception is
+[erasing a requester](#erasing-a-requester): it may blank a comment's text
+and the requester's address, and nothing else on the row. `visibility` (`public` | `internal`) is set
 only on `comment` rows. `payload` carries the type-specific fields
 (from/to status, priority change, assignee id/name, comment body, the
 canned response a reply started from, the other sender of a mail kept
@@ -128,7 +133,8 @@ Folding the event stream, oldest first, yields:
 | `priority`          | the `created` event's hint, walked by `priority_change` |
 | `assignee_id`       | the latest `assignment` event |
 | `first_response_at` | the earliest **public** comment authored by an **agent** |
-| `resolved_at`       | the first time the ticket entered `resolved` |
+| `resolved_at`       | when it entered `resolved` — none again once it is reopened |
+| `settled`           | the stretches it lay resolved before a reopen — never counted as time to resolve |
 | `updated_at`        | the timestamp of the most recent event |
 | `pending`           | the stretches spent in `pending` — what a policy with `pause_on_pending` cuts out |
 
@@ -158,7 +164,13 @@ renders this table straight from the config.
 email reply routed to email intake) on a `resolved` or `closed` ticket
 appends the comment **and** a `status_change` back to `open`, tagged
 `reopened: true` in the payload. The reopen is itself an event — the
-timeline records it.
+timeline records it. The resolution target runs on from where it stood when
+the ticket was resolved: a reopened ticket is on the clock again, with what was
+left, and the time it lay resolved is not counted against it.
+
+**The requester answers.** The same follow-up on a `pending` ticket sets it to
+`open`: the wait is over, so the clock a policy paused runs again and the ticket
+is back in its agent's "waiting for you".
 
 ---
 
@@ -228,7 +240,8 @@ still counted from the original `created_at`. Escalating a slow ticket to
 
 ### SLA dashboard
 
-`GET /api/dashboard` derives, over all **non-closed** tickets: counts of
+`GET /api/dashboard` derives, over the tickets still **worked on** (new, open, pending —
+a resolved one waits for nobody and costs no reading): counts of
 `breached` and `at_risk` tickets **by priority** (a ticket is breached if
 either leg is breached), plus totals and per-status counts. Everything is
 computed at read time from the events.
@@ -344,6 +357,37 @@ so does another ticket's file through this ticket's link. Every download is
 served as a **download** (`Content-Disposition: attachment`, `nosniff`, a
 sandboxing CSP) — an uploaded HTML or SVG file never runs in this origin.
 
+## Erasing a requester
+
+**Settings → Erase a requester** (`manage`), for a request under Art. 17 GDPR.
+By email address; the first step shows what is filed under it and changes
+nothing, the second erases it in one transaction (`server/erase.ts`).
+
+- **Goes:** name and address, subject and text, every message on their tickets
+  — the agents' replies and notes too, because they name the person as often as
+  not and no program can tell which — all files, the comments on ratings, and
+  what the mailbox log says about their mail. On somebody else's ticket, only
+  what they wrote themselves.
+- **Stays:** reference, times, status and priority changes, who worked on it and
+  the score of a rating. Response times and satisfaction are folded from these,
+  so no figure changes.
+- **A ticket still being worked on is in the way** (409): an erased ticket takes
+  no reply, so the person's question would be dropped without a word. Resolve
+  or close it first.
+- **Afterwards** the status link answers 404 and the ticket takes nothing more. A
+  later mail from the address, a reply to the old ticket included, opens a new
+  ticket of a new requester. A mail that was erased does not come back when the
+  mailbox hands it out again: its Message-ID stays as a keyed hash, for that only.
+- **PS-06** deletes its copies right after; while it does not answer, the copies
+  stay noted and are tried again every five minutes (Settings shows how many).
+- **Not reached**, and said in the answer: the mails in the mailbox itself, mails
+  already sent (PS-03, until its retention period is over), and tickets of
+  others on which somebody else wrote the address — those are listed.
+
+The ticket keeps who erased it and when; the change log and the audit event name
+references, never the address. There is no retention period here: a ticket that
+is a business letter belongs in the archive (MOD-09) before it is erased.
+
 ## Canned responses
 
 The team's reply templates, kept by a manager (**Canned Responses**) and
@@ -408,7 +452,9 @@ Agent (require `mod12_session` cookie — else **401**):
 | Method | Path | Notes |
 | ------ | ---- | ----- |
 | `GET`  | `/api/config` | workflow + SLA policy (session probe) |
-| `GET`  | `/api/agents` | seeded roster |
+| `GET`  | `/api/agents` | the roster tickets are assigned to |
+| `POST` | `/api/agents` | manage — `{name, email}` adds someone |
+| `PUT`  | `/api/agents/:id` | manage — change name or email |
 | `GET`  | `/api/dashboard` | derived SLA counts |
 | `GET`  | `/api/tickets?status=&priority=&assignee=&search=&limit=&offset=` | queue, one page: `{ tickets, total, limit, offset }` |
 | `GET`  | `/api/tickets/:ref` | detail + full timeline + `allowed_transitions` |
@@ -422,6 +468,7 @@ Agent (require `mod12_session` cookie — else **401**):
 | `POST` · `PUT` · `DELETE` | `/api/canned-responses(/:id)` | `manage` |
 | `GET` · `PUT` | `/api/sla-policy` | current version and history; saving is `manage` |
 | `GET` · `PUT` | `/api/settings` | ratings, replies by email, mailbox; saving is `manage` |
+| `POST` | `/api/erasures/preview` · `/api/erasures` | `manage` — `{ email }`: what erasing this requester would take / do it (409 while a ticket is open) |
 | `GET` | `/api/mailbox` | `manage` — the PS-05 mailboxes, last read, what recent mail became |
 | `POST` | `/api/mailbox/test` · `/api/mailbox/poll` | `manage` — log in / read it now (501 without PS-05) |
 
@@ -537,7 +584,7 @@ nothing is sent.
   versions; no per-contract calendars.
 - **Per-queue permissions.** Agents get their own logins and levels from
   PS-01 (see [Users and access levels](#users-and-access-levels)); the agent
-  roster used for *assignment* is still seeded and read-only in the UI.
+  roster used for *assignment* is separate, kept by a manager under **Agents**.
 - **Customer accounts / passwords.** Requesters are identified by a signed
   per-ticket link, not a login.
 - **Attachments on outgoing mail** (the mail names them; they are on the
@@ -561,6 +608,7 @@ AGPL-3.0-or-later © 2026 0815software. See [LICENSE](./LICENSE).
 | A file on an internal note is never served to the requester; downloads are never rendered | `test/helpdesk.test.ts` |
 | One rating per resolution, never overwritten | `test/helpdesk.test.ts` |
 | A mail is taken over once, even when the mailbox was not told in time; mail from anyone but the requester stays internal and does not reopen | `test/mailbox.test.ts` |
+| Erasing a requester leaves nothing that names them in any table or in PS-06, changes no figure, kills the status link, and is the only thing that may blank a timeline | `test/erase.test.ts` |
 | Standalone, nothing is sent and nothing fails | `test/helpdesk.test.ts`, `test/mailbox.test.ts` |
 
 ## Users and access levels
@@ -583,9 +631,13 @@ policy is one file, [`server/access.ts`](./server/access.ts). A refused request 
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
+
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
+`GET /api/summary`, for the modules `PEER_CALLERS` lists, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

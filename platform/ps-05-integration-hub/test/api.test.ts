@@ -127,12 +127,30 @@ describe('proxy', () => {
     expect(lastCall?.url).toBe('https://api.github.com/user');
     expect(lastCall?.init.headers.authorization).toBe('Bearer tok-123');
 
+    for (const wrong of [{ method: 'A B' }, { method: 5 }, { query: ['a'] }, { query: 'a=b' }, { query: { a: { b: 1 } } }]) {
+      expect((await request(app).post(`/api/connections/${id}/proxy`).set(as(t)).send({ path: '/user', ...wrong })).status).toBe(422);
+    }
+
     // GraphQL shapes the body.
     await request(app).post(`/api/connections/${id}/graphql`).set(as(t)).send({ query: '{ viewer { login } }' });
     expect(JSON.parse(lastCall!.init.body!).query).toBe('{ viewer { login } }');
 
     // Unknown connection → 404.
     expect((await request(app).post('/api/connections/424242/proxy').set(as(t)).send({ method: 'GET', path: '/x' })).status).toBe(404);
+  });
+
+  it('a revoked connection opens nothing any more, and keeps no credentials', async () => {
+    const t = await token();
+    const conn = await request(app).post('/api/connections').set(as(t)).send({ provider: 'github', name: 'gh', credentials: { access_token: 'mock-access-1' } });
+    const id = conn.body.connection.id;
+    await request(app).delete(`/api/connections/${id}`).set(as(t)).expect(200);
+    lastCall = null;
+    for (const [route, send] of [['proxy', { path: '/user' }], ['graphql', { query: '{ viewer { login } }' }], ['refresh', {}], ['sync', { kind: 'repos' }]] as const) {
+      const res = await request(app).post(`/api/connections/${id}/${route}`).set(as(t)).send(send);
+      expect([route, res.status, res.body.error]).toEqual([route, 409, 'Connection is disconnected']);
+    }
+    expect(lastCall).toBeNull();
+    expect(db.prepare('SELECT credentials_encrypted FROM connections WHERE id = ?').get(id)).toEqual({ credentials_encrypted: '' });
   });
 });
 
@@ -243,11 +261,11 @@ describe('identity seam', () => {
   it('accepts a PS-01-verified token when IDENTITY_URL is set', async () => {
     const identityFetch = async (_url: string, init?: { body?: string }) => {
       const tok = init?.body ? (JSON.parse(init.body).token as string) : '';
-      return { ok: true, status: 200, json: async () => ({ valid: tok === 'ps01-good', permissions: ['platform:admin'] }) };
+      return { ok: true, status: 200, json: async () => ({ valid: tok === 'ps01-good', org_slug: 'acme', permissions: ['platform:admin'] }) };
     };
     const seamApp = createApp({
       db,
-      auth: { ...auth, identityUrl: 'http://identity.test' },
+      auth: { ...auth, identityUrl: 'http://identity.test', identityOrg: 'acme' },
       encryptionKey: encKey,
       webhookSecret,
       fetchImpl: mockFetch,
@@ -271,6 +289,8 @@ describe('schema migrations', () => {
         CREATE TABLE sync_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, connection_id INTEGER NOT NULL,
           kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', cursor TEXT,
           created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE connections (id INTEGER PRIMARY KEY, status TEXT NOT NULL, credentials_encrypted TEXT NOT NULL);
+        CREATE TABLE connection_events (id INTEGER PRIMARY KEY, connection_id INTEGER NOT NULL);
         CREATE TABLE schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
         INSERT INTO schema_migrations VALUES (1, 'baseline', '2026-01-01T00:00:00Z');
       `);

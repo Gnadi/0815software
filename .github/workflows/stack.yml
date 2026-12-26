@@ -15,6 +15,7 @@ on:
     paths:
       - 'deploy/Dockerfile'
       - 'deploy/module.Dockerfile'
+      - 'deploy/run-as-node.mjs'
       - 'deploy/setup.Dockerfile'
       - 'deploy/provision.mjs'
       - 'deploy/images.mjs'
@@ -45,8 +46,8 @@ jobs:
       # mistaken for a release.
       VERSION: 0.0.0-pr.${{ github.run_number }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - name: Fresh install, backup and restore
@@ -57,14 +58,15 @@ jobs:
       # this pull request built: a finding is fixed in the PR that brings it.
       - name: Scan the images for known vulnerabilities
         env:
-          TRIVY: aquasec/trivy:0.77.0
+          TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
         run: |
-          mkdir -p "$RUNNER_TEMP/trivy"
-          trivy() { docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$RUNNER_TEMP/trivy:/root/.cache" -v "$PWD:/work" -w /work "$TRIVY" "$@"; }
+          mkdir -p "$RUNNER_TEMP/trivy" "$RUNNER_TEMP/image"
+          trivy() { docker run --rm -v "$RUNNER_TEMP/trivy:/root/.cache" -v "$RUNNER_TEMP/image:/image:ro" -v "$PWD/.trivyignore:/.trivyignore:ro" "$TRIVY" "$@"; }
           failed=0
           for ref in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep ":$VERSION\$"); do
             echo "::group::$ref"
-            trivy image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --ignorefile .trivyignore --exit-code 1 "$ref" || failed=1
+            docker save "$ref" -o "$RUNNER_TEMP/image/scan.tar"
+            trivy image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --ignorefile /.trivyignore --exit-code 1 --input /image/scan.tar || failed=1
             echo "::endgroup::"
           done
           exit "$failed"
@@ -76,8 +78,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - working-directory: deploy

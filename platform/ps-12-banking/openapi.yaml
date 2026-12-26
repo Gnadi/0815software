@@ -541,6 +541,20 @@ paths:
       responses:
         '200': { description: The connection, back at its last completed step }
         '409': { description: This connection has not failed }
+  /api/export:
+    get:
+      summary: Everything held about one person (GDPR Art. 15) — by IBAN, by name, or by the address they act under
+      tags: [ps-12-banking]
+      security: [{serviceToken: []}, {adminSession: []}]
+      parameters:
+        - name: subject
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: "{service, subject, exported_at, records}" }
+        '401': { description: Authentication required }
+        '422': { description: subject missing }
   /api/orders:
     get:
       summary: List orders
@@ -605,7 +619,9 @@ paths:
         return codes. A status of `contested` means the bank has said both
         `settled` and `rejected` about this order: PS-12 refuses to pick, and a
         consumer must release nothing and re-pay nothing on it. Resolve it from
-        the event stream, which holds both answers.
+        the event stream, which holds both answers. A status of `partial` means
+        the bank refused some of the file's transfers: `transfers` names them by
+        `end_to_end_id`, `other_transfers` says whether the rest is settled.
       tags: [ps-12-banking]
       security: [{serviceToken: []}, {adminSession: []}]
       responses:
@@ -908,7 +924,7 @@ paths:
       tags: [ps-12-banking]
       security: [{serviceToken: []}, {adminSession: []}]
       responses:
-        '200': { description: '{downloads_fetched, orders_updated, problems}' }
+        '200': { description: '{downloads_fetched, orders_updated, statements_read, problems}' }
         '401': { description: Authentication required }
 components:
   parameters:

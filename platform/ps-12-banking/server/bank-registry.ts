@@ -98,7 +98,7 @@ export const REGISTRY: readonly BankProfile[] = [
     // makes it CCC — the variant for several files in an XML container, which
     // is NOT what a single pain.001 is. ServiceOption left empty, which the
     // table's footnote says is read as VOO (Verification of Payee opt-out).
-    creditTransfer: { service_name: 'SCT', msg_name: 'pain.001', msg_variant: '001', msg_version: '03' },
+    creditTransfer: { service_name: 'SCT', msg_name: 'pain.001', msg_variant: '001', msg_version: '09' },
     // C53.
     statement: { service_name: 'EOP', scope: 'DE', msg_name: 'camt.053', container: 'ZIP' },
     // CRZ. The ServiceOption is what says WHICH scheme the report is about:
@@ -116,8 +116,8 @@ export const REGISTRY: readonly BankProfile[] = [
     source: DE_SOURCE,
     notes:
       'From 11/2026 the German table permits only pain.001.001.09 for SEPA credit transfers (GBIC 4/5), and only ' +
-      'pain.002.001.10 for status reports. MOD-04 still produces pain.001.001.03, so set msg_version explicitly ' +
-      'once that changes. ServiceOption VOO/VOI selects Verification of Payee opt-out/opt-in; empty reads as VOO.',
+      'pain.002.001.10 for status reports. A file in another version is announced as what it is, and the bank ' +
+      'decides. ServiceOption VOO/VOI selects Verification of Payee opt-out/opt-in; empty reads as VOO.',
   },
   {
     key: 'at-sepa',

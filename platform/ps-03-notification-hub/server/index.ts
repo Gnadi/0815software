@@ -1,9 +1,10 @@
 import { createApp } from './app.js';
-import { assertProductionConfig } from './guard.js';
+import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
-import { seed } from './seed.js';
+import { stopCleanly } from './shutdown.js';
+import { ensureMailChannel, seed } from './seed.js';
 import { tick } from './queue.js';
 import { notifyTick } from './notify.js';
 import { buildResolver } from './providers/registry.js';
@@ -16,11 +17,14 @@ assertProductionConfig([
 ]);
 const db = openDb(config.databasePath);
 
-seed(db, { from: config.mailFrom ?? undefined });
+// Example data: always in development, in production only with DEMO_DATA=true.
+// Otherwise just the channel the modules' mail goes through.
+if (demoDataFromEnv()) seed(db, { from: config.mailFrom ?? undefined });
+else ensureMailChannel(db, { from: config.mailFrom ?? undefined });
 
 const app = createApp({ db, auth: config.auth, resendApiKey: config.resendApiKey, smtp: config.smtp, mailFrom: config.mailFrom, twilio: config.twilio, retentionDays: config.retentionDays, egress: config.egress, hardening: hardeningFromEnv(), logRequests: true, vapid: config.vapid, pushAllowedHosts: config.pushAllowedHosts });
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[ps-03] notification hub API on http://localhost:${config.port}`);
   if (config.auth.secret === 'dev-secret-change-me' || config.auth.password === 'change-me') {
     console.warn('[ps-03] WARNING: using default credentials/secret — set real ones in production');
@@ -39,7 +43,10 @@ app.listen(config.port, () => {
     // external cron is needed. POST /api/tick still works either way.
     const resolve = buildResolver({ resendApiKey: config.resendApiKey, smtp: config.smtp, mailFrom: config.mailFrom, twilio: config.twilio, egress: config.egress });
     const timer = setInterval(() => {
+      // Two jobs, not one: whatever happens to people's notifications, the
+      // queued mail still goes out.
       notifyTick(db, { vapid: config.vapid }, Date.now())
+        .catch((err) => console.error('[ps-03] notification tick error', err))
         .then(() => tick(db, resolve, Date.now(), config.retentionDays, { egress: config.egress }))
         .catch((err) => console.error('[ps-03] tick error', err));
     }, config.tickIntervalMs);
@@ -49,3 +56,4 @@ app.listen(config.port, () => {
     console.log('[ps-03] note: queued messages only send while POST /api/tick is called (or a real cron drives it)');
   }
 });
+stopCleanly(server, db);

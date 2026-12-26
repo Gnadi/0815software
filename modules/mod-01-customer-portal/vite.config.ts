@@ -4,11 +4,12 @@ import react from '@vitejs/plugin-react';
 import { serviceWorker } from './scripts/pwa-plugin.mjs';
 
 export default defineConfig({
-  // Test and server files are in no tsconfig's include; without this, Vite 8 looks
+  // The server's files are not in this tsconfig's include; without it named here, Vite 8 looks
   // further up and finds the site's tsconfig, which needs the site's node_modules.
   tsconfig: './tsconfig.json',
   plugins: [react(), serviceWorker()],
-  build: { outDir: 'dist/client' },
+  // React's and every other bundled package's licence asks that its notice travels with the code.
+  build: { outDir: 'dist/client', license: { fileName: 'THIRD-PARTY-LICENSES.md' } },
   server: {
     port: 5191,
     proxy: {

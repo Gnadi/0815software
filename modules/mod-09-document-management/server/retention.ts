@@ -2,6 +2,7 @@ import { unlinkSync } from 'node:fs';
 import type Database from 'better-sqlite3';
 import type { Disposal, DocumentEvent, DueDocument, RetentionClass, RetentionInfo } from '../shared/types.js';
 import { DomainError, nowIso, requireDocumentAccess, requireMatterAccess, type AuthUser } from './docs.js';
+import type { Mirror } from './mirror.js';
 import type { PlatformHooks } from './platform.js';
 import { blobPath } from './storage.js';
 
@@ -117,6 +118,20 @@ export function retentionInfo(db: Database.Database, documentId: number, now: nu
   return infoOf(docRetentionRow(db, documentId)!, now);
 }
 
+/**
+ * The last day PS-06 is told to keep the copies of a document, or undefined
+ * without a class. Unlike the period here, which follows a corrected class or
+ * date, that day can only move later — so a document date still to come (a
+ * mistyped 2062) counts as today, and cannot lock the copy for a generation.
+ */
+export function copyKeptUntil(db: Database.Database, documentId: number, now: number): string | undefined {
+  const row = docRetentionRow(db, documentId);
+  if (!row || row.years === null) return undefined;
+  const date = row.document_date ?? row.created_at.slice(0, 10);
+  const today = todayFor(now);
+  return retentionEnd(date < today ? date : today, row.years);
+}
+
 /** `retentionInfo` for every live document in one query — for the inbox and the watcher. */
 export function retentionInfoOfLive(db: Database.Database, now: number): Map<number, RetentionInfo> {
   const rows = db
@@ -185,11 +200,15 @@ export function createClass(db: Database.Database, user: AuthUser, raw: Record<s
 }
 
 /** A changed period moves every due date with it — they are derived. */
-export function updateClass(db: Database.Database, user: AuthUser, id: number, raw: Record<string, unknown>): RetentionClass {
-  if (!db.prepare('SELECT 1 FROM retention_classes WHERE id = ?').get(id)) throw new DomainError(404, 'Retention class not found');
+export function updateClass(db: Database.Database, mirror: Mirror, user: AuthUser, id: number, raw: Record<string, unknown>): RetentionClass {
+  const before = db.prepare('SELECT years FROM retention_classes WHERE id = ?').pluck().get(id) as number | undefined;
+  if (before === undefined) throw new DomainError(404, 'Retention class not found');
   const input = classInput(raw);
   nameTaken(db, input.name, id);
-  db.prepare('UPDATE retention_classes SET name = ?, years = ?, basis = ?, updated_by = ?, updated_at = ? WHERE id = ?').run(input.name, input.years, input.basis, user.id, nowIso(), id);
+  db.transaction(() => {
+    db.prepare('UPDATE retention_classes SET name = ?, years = ?, basis = ?, updated_by = ?, updated_at = ? WHERE id = ?').run(input.name, input.years, input.basis, user.id, nowIso(), id);
+    if (input.years > before) for (const doc of db.prepare('SELECT id FROM documents WHERE retention_class_id = ?').pluck().all(id) as number[]) mirror.versions(doc);
+  })();
   return listClasses(db).find((c) => c.id === id)!;
 }
 
@@ -210,13 +229,17 @@ function classOrNull(db: Database.Database, raw: unknown): { id: number; name: s
   return cls;
 }
 
-export function setDocumentRetention(db: Database.Database, user: AuthUser, documentId: number, raw: Record<string, unknown>, now: number): RetentionInfo {
+export function setDocumentRetention(db: Database.Database, mirror: Mirror, user: AuthUser, documentId: number, raw: Record<string, unknown>, now: number): RetentionInfo {
   requireDocumentAccess(db, user, documentId, 'owner');
   const cls = classOrNull(db, raw.retention_class_id);
   const date = raw.document_date === null || raw.document_date === undefined || raw.document_date === '' ? null : String(raw.document_date);
   if (date !== null && !validDate(date)) throw new DomainError(422, 'Validation failed', [{ field: 'document_date', message: 'must be a date (YYYY-MM-DD)' }]);
-  db.prepare('UPDATE documents SET retention_class_id = ?, document_date = ? WHERE id = ?').run(cls?.id ?? null, date, documentId);
-  recordEvent(db, documentId, 'retention_set', cls ? `${cls.name} (${cls.years} years)${date ? `, dated ${date}` : ''}` : `No retention class${date ? `, dated ${date}` : ''}`, user);
+  // What a document may be destroyed by, and who said so: both or neither.
+  db.transaction(() => {
+    db.prepare('UPDATE documents SET retention_class_id = ?, document_date = ? WHERE id = ?').run(cls?.id ?? null, date, documentId);
+    recordEvent(db, documentId, 'retention_set', cls ? `${cls.name} (${cls.years} years)${date ? `, dated ${date}` : ''}` : `No retention class${date ? `, dated ${date}` : ''}`, user);
+    if (cls) mirror.versions(documentId);
+  })();
   return retentionInfo(db, documentId, now);
 }
 
@@ -225,17 +248,21 @@ export function setLegalHold(db: Database.Database, user: AuthUser, documentId: 
   const reason = typeof reasonRaw === 'string' ? reasonRaw.trim() : '';
   if (reason === '' || reason.length > 300) throw new DomainError(422, 'Validation failed', [{ field: 'reason', message: 'a reason is required (max 300 characters)' }]);
   if (docRetentionRow(db, document.id)!.legal_hold_reason !== null) throw new DomainError(409, 'The document is already on legal hold');
-  db.prepare('UPDATE documents SET legal_hold_reason = ?, legal_hold_by = ?, legal_hold_at = ? WHERE id = ?').run(reason, user.id, nowIso(), documentId);
-  recordEvent(db, documentId, 'hold_set', reason, user);
+  db.transaction(() => {
+    db.prepare('UPDATE documents SET legal_hold_reason = ?, legal_hold_by = ?, legal_hold_at = ? WHERE id = ?').run(reason, user.id, nowIso(), documentId);
+    recordEvent(db, documentId, 'hold_set', reason, user);
+  })();
   return retentionInfo(db, documentId, now);
 }
 
 export function releaseLegalHold(db: Database.Database, user: AuthUser, documentId: number, now: number): RetentionInfo {
   requireDocumentAccess(db, user, documentId, 'owner');
-  const row = docRetentionRow(db, documentId)!;
-  if (row.legal_hold_reason === null) throw new DomainError(409, 'The document is not on legal hold');
-  db.prepare('UPDATE documents SET legal_hold_reason = NULL, legal_hold_by = NULL, legal_hold_at = NULL WHERE id = ?').run(documentId);
-  recordEvent(db, documentId, 'hold_released', row.legal_hold_reason, user);
+  const reason = docRetentionRow(db, documentId)!.legal_hold_reason;
+  if (reason === null) throw new DomainError(409, 'The document is not on legal hold');
+  db.transaction(() => {
+    db.prepare('UPDATE documents SET legal_hold_reason = NULL, legal_hold_by = NULL, legal_hold_at = NULL WHERE id = ?').run(documentId);
+    recordEvent(db, documentId, 'hold_released', reason, user);
+  })();
   return retentionInfo(db, documentId, now);
 }
 
@@ -253,6 +280,7 @@ interface DueRow extends DocRetentionRow {
   matter_key: string;
   title: string;
   deleted_at: string | null;
+  deleted_by_name: string | null;
   version_count: number;
   size_bytes: number;
 }
@@ -263,7 +291,7 @@ export function listDue(db: Database.Database, now: number): DueDocument[] {
     .prepare(
       `SELECT d.id, d.created_at, d.document_date, d.retention_class_id, d.legal_hold_reason, d.legal_hold_at,
               NULL AS hold_by_name, rc.name AS class_name, rc.years, rc.basis,
-              d.matter_id, m.key AS matter_key, d.title, d.deleted_at,
+              d.matter_id, m.key AS matter_key, d.title, d.deleted_at, (SELECT name FROM users WHERE id = d.deleted_by) AS deleted_by_name,
               (SELECT COUNT(*) FROM document_versions v WHERE v.document_id = d.id) AS version_count,
               (SELECT COALESCE(SUM(size_bytes), 0) FROM document_versions v WHERE v.document_id = d.id) AS size_bytes
        FROM documents d JOIN retention_classes rc ON rc.id = d.retention_class_id JOIN matters m ON m.id = d.matter_id
@@ -280,6 +308,7 @@ export function listDue(db: Database.Database, now: number): DueDocument[] {
       matter_key: r.matter_key,
       title: r.title,
       deleted: r.deleted_at !== null,
+      deleted_by_name: r.deleted_by_name,
       class_name: r.class_name!,
       years: r.years!,
       basis: r.basis ?? '',
@@ -308,10 +337,10 @@ export function listDisposals(db: Database.Database): Disposal[] {
  * Destroy a document whose period has ended: every version, its bytes (a
  * file only when no other version still uses the same content), its text,
  * its search entry, its tags, links and history — and the copies in PS-06
- * and PS-09. What remains is the disposal record. Administrators only, and
+ * and PS-09, later if one is away. What remains is the disposal record. Administrators only, and
  * only by hand: nothing here runs on a timer.
  */
-export async function disposeDocument(db: Database.Database, storageDir: string, platform: PlatformHooks, user: AuthUser, documentId: number, now: number): Promise<Disposal> {
+export async function disposeDocument(db: Database.Database, storageDir: string, platform: PlatformHooks, mirror: Mirror, user: AuthUser, documentId: number, now: number): Promise<Disposal> {
   const row = db.prepare('SELECT d.*, m.key AS matter_key FROM documents d JOIN matters m ON m.id = d.matter_id WHERE d.id = ?').get(documentId) as
     | { id: number; matter_id: number; matter_key: string }
     | undefined;
@@ -329,9 +358,9 @@ export async function disposeDocument(db: Database.Database, storageDir: string,
     size_bytes: number;
     storage_path: string;
   }[];
-  // The copies outside first: if one cannot be reached, the record says so.
-  const mirrors = await platform.documentRemoved(documentId, versions.map((v) => v.version_no));
-
+  // Checked, destroyed and recorded without letting go in between: while the
+  // copies outside were removed first, somebody could set a legal hold or upload
+  // a version, be told it worked, and lose the document all the same.
   const unused: string[] = [];
   const disposalId = db.transaction(() => {
     db.prepare('DELETE FROM share_events WHERE link_id IN (SELECT id FROM share_links WHERE document_id = ?)').run(documentId);
@@ -345,6 +374,8 @@ export async function disposeDocument(db: Database.Database, storageDir: string,
     for (const path of new Set(versions.map((v) => v.storage_path))) {
       if (!db.prepare('SELECT 1 FROM document_versions WHERE storage_path = ?').get(path)) unused.push(path);
     }
+    for (const v of versions) mirror.version(documentId, v.version_no);
+    mirror.document(documentId);
     return db
       .prepare(
         `INSERT INTO disposals (document_id, matter_id, retention_class, years, basis, document_date, retention_end, versions, bytes, sha256,
@@ -363,7 +394,8 @@ export async function disposeDocument(db: Database.Database, storageDir: string,
         versions.reduce((n, v) => n + v.size_bytes, 0),
         JSON.stringify(versions.map((v) => v.sha256)),
         unused.length,
-        JSON.stringify(mirrors),
+        // 'failed' until the copies are gone: now, or when the service is back.
+        JSON.stringify(mirror.outcome(documentId)),
         user.id,
         nowIso(),
       ).lastInsertRowid as number;
@@ -375,6 +407,7 @@ export async function disposeDocument(db: Database.Database, storageDir: string,
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[mod-09] could not remove a disposed file:', err);
     }
   }
+  await mirror.sync();
   void platform.audit({ actor: `user:${user.id}`, action: 'document.disposed', resource: `document:${documentId}`, metadata: { class: info.class_name, retention_end: info.retention_end, versions: versions.length } });
   return listDisposals(db).find((d) => d.id === disposalId)!;
 }

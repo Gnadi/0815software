@@ -7,10 +7,10 @@ own. It holds no shared backend services; those live in the
 them over APIs. The two catalogs are independent (see the
 [architecture overview](../README.md#architecture)).
 
-The 0815software module catalogue: fifteen standard modules for standard
+The 0815software module catalogue: standard modules for standard
 business problems, each shipped AGPL-licensed with full source code. This
-directory holds the implementations. **All fifteen modules are now
-available**: MOD-01 Customer Portal, MOD-02 Admin Dashboard, MOD-03 Inventory
+directory holds the implementations. **Available
+now**: MOD-01 Customer Portal, MOD-02 Admin Dashboard, MOD-03 Inventory
 Management, MOD-04 Invoice & Billing, MOD-05 Employee Directory, MOD-06
 Procurement Tracker, MOD-07 Storefront, MOD-08 Reporting Suite, MOD-09
 Document Management, MOD-10 CRM Lite, MOD-11 Time Tracking, MOD-12 Support
@@ -50,7 +50,7 @@ catalogue: for every module its id, catalogue number, slug, title, operational
 label, default port, typical scope, the Platform Services it integrates with,
 its module-specific env vars and secrets, and its deployment constraints
 (SSO-capable, needs a public base URL, needs a co-located source database).
-The same file carries the eleven Platform Services with their ports, Caddy route
+The same file carries the Platform Services with their ports, Caddy route
 prefixes, URL env var, tick-driven flag and per-stack secrets.
 
 It is a **source of truth, not documentation**: the marketing catalogue
@@ -71,10 +71,13 @@ three. See [`docs/PROVISIONING.md`](../docs/PROVISIONING.md).
 
 ## Users and access levels
 
-No module keeps a user table. With PS-01 Identity wired, each person signs in
-as themselves and gets `view`, `edit` or `manage` per module from PS-01
+MOD-01, MOD-07 and MOD-09 sign in people of their own — portal customers, shop
+customers, matter users. No other module keeps a user table: with PS-01 Identity
+wired, each person signs in as themselves and gets `view`, `edit` or `manage` per module from PS-01
 permissions (`module:<slug>:<level>`); standalone, the local admin login
-manages. Each module enforces it in one place against one policy file,
+manages. A session is a signed cookie naming a row in the module's database, so
+signing out — or being signed out by an administrator — ends it at once, copies
+of the cookie included. Each module enforces it in one place against one policy file,
 `server/access.ts`. See [`docs/ACCESS-LEVELS.md`](../docs/ACCESS-LEVELS.md).
 
 ## Consuming the Platform Services
@@ -89,7 +92,7 @@ notifications, workflow, AI, integrations, files, audit) to the service;
 unset, the module keeps its standalone behavior with no outbound calls, and a
 downstream outage never fails the local operation.
 
-**All fifteen modules ship this wiring** (each has a `server/platform.ts` and
+**All modules ship this wiring** (each has a `server/platform.ts` and
 a README "Platform integration" section). The richest consumers: MOD-04
 Invoice & Billing → PS-03/06/07/08, MOD-07 Storefront → PS-08 checkout, MOD-12
 Support Tickets → PS-03/04/07, MOD-09 Document Management → PS-06 (+ PS-07),
@@ -115,8 +118,8 @@ There are two consumers, and a stack can run both:
   in a frame, already signed in, on a grid you arrange. Nothing is summarised
   and nothing is reimplemented.
 
-**None of it changes a standalone install.** With `PEER_TOKEN` and
-`SHELL_ORIGIN` unset, the summary endpoint is closed, the handoff routes are
+**None of it changes a standalone install.** With `PEER_CALLERS`,
+`PEER_TOKEN` and `SHELL_ORIGIN` unset, the summary endpoint is closed, the handoff routes are
 not mounted and framing is denied outright — and each module's suite asserts
 that default rather than only the opt-in. See
 [`docs/SHELL-CONTRACT.md`](../docs/SHELL-CONTRACT.md).

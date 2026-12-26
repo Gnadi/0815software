@@ -8,7 +8,7 @@ import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { moduleSummary } from '../server/summary.js';
-import { noopPlatform, OfferFetchError, type AuditInfo } from '../server/platform.js';
+import { buildPlatform, noopPlatform, OfferFetchError, type AuditInfo } from '../server/platform.js';
 import { validateSummary } from '../shared/summary.js';
 import { TRANSFER_VERSION, transferLineNet, transferTotals, validateTransfer, type DocumentTransfer } from '../shared/transfer.js';
 import { addDaysIso } from '../server/dates.js';
@@ -202,6 +202,8 @@ describe('the hand-over in: an accepted offer becomes an order', () => {
     await request(app).post('/api/orders/import-offer').set('Cookie', as('edit')).send({ offer_number: 'BROKEN' }).expect(422);
     await request(app).post('/api/orders/import-offer').set('Cookie', as('edit')).send({ offer_number: 'NOPE' }).expect(404);
     await request(app).post('/api/orders/import-offer').set('Cookie', as('view')).send({ offer_number: 'NOPE' }).expect(403);
+    // A number of `..` would walk to another route of the peer: refused before any call (nothing listens there).
+    await expect(buildPlatform({ offersUrl: 'http://127.0.0.1:1' }).fetchOffer('..')).rejects.toMatchObject({ status: 404 });
   });
 
   it('says plainly when no offer source is configured', async () => {
@@ -242,6 +244,14 @@ describe('the hand-over out: a delivery note is billed on its own', () => {
     expect(again.body.invoice_reference).toBe('mod-04-invoice-billing:draft 12');
     const events = (await request(app).get(`/api/orders/${o.id}`).set('Cookie', as('view'))).body.events;
     expect(events.at(-1)).toMatchObject({ type: 'invoiced', actor: 'bea@example' });
+
+    // That invoice was cancelled: the delivery is open to be billed again —
+    // but not on a late word about an invoice that is not the one recorded.
+    const withdraw = (reference: string) =>
+      request(app).post(`/api/delivery-notes/${note.number}/invoice-withdrawn`).set('X-Service-Token', TOKEN).send({ reference, actor: 'bea@example' }).expect(200);
+    expect((await withdraw('mod-04-invoice-billing:draft 11')).body.invoiced_at).not.toBeNull();
+    expect((await withdraw('mod-04-invoice-billing:draft 12')).body).toMatchObject({ invoiced_at: null, invoice_reference: null });
+    await request(app).post(`/api/delivery-notes/${note.number}/invoice-withdrawn`).send({ reference: 'x' }).expect(401);
     await request(app).get('/api/delivery-notes/LS-1999-0001/transfer').set('X-Service-Token', TOKEN).expect(404);
   });
 });
@@ -287,5 +297,24 @@ describe('the shell summary', () => {
       ['to_deliver', '2'],
       ['not_invoiced', '1'],
     ]);
+  });
+});
+
+describe('VAT rates', () => {
+  const at = (vatId: string) =>
+    createApp({ db, auth, seller: { name: 'S', addressLines: ['A', 'B'], vatId, email: 's@example' } as never });
+  const send = (a: Express, vat_rate: number) =>
+    request(a).post('/api/orders').set('Cookie', as('edit')).send({ ...ORDER, lines: [{ description: 'Mehl', quantity: 1, unit_price_cents: 500, discount_percent: 0, vat_rate }] });
+
+  it('are the seller country’s, with 4.9 % computed to the cent', async () => {
+    const austrian = at('ATU12345678');
+    expect((await request(austrian).get('/api/vat-rates').set('Cookie', as('view'))).body).toEqual({ rates: [0, 4.9, 10, 13, 20], standard: 20 });
+    const food = await send(austrian, 4.9);
+    expect(food.status).toBe(201);
+    expect(food.body.totals).toMatchObject({ net_cents: 500, vat_cents: 25, gross_cents: 525 });
+    expect((await send(austrian, 19)).status).toBe(422);
+    const german = at('DE123456789');
+    expect((await send(german, 19)).status).toBe(201);
+    expect((await send(german, 20)).status).toBe(422);
   });
 });

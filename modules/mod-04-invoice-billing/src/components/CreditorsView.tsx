@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CreditorHistoryEntry, CreditorRow, FieldError } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtEur } from '../format';
 import { Can, useCan } from '../access';
+import { Modal } from './Modal';
+import { fmtDate, fmtDateTime } from '../when';
 
 /**
  * CREDITORS — the people we pay, and the accounts we pay them into.
@@ -50,12 +52,17 @@ export function CreditorsView({ onAuthLost }: Props) {
   const [history, setHistory] = useState<{ creditor: CreditorRow; rows: CreditorHistoryEntry[] } | null>(null);
   const canManage = useCan('manage');
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
       const { creditors } = await api.creditors(search.trim() || undefined);
+      if (asked !== latest.current) return;
       setRows(creditors);
       setError('');
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load creditors');
     }
@@ -152,10 +159,10 @@ export function CreditorsView({ onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search name or IBAN"
           className="field__input toolbar__search"
           placeholder="Search name or IBAN…"
           value={search}
@@ -186,7 +193,7 @@ export function CreditorsView({ onAuthLost }: Props) {
                     <div>
                       <span
                         className="badge mono badge--overdue"
-                        title={`Changed by ${c.bank_hold.changed_by} on ${c.bank_hold.changed_at.slice(0, 10)}`}
+                        title={`Changed by ${c.bank_hold.changed_by} on ${fmtDate(c.bank_hold.changed_at)}`}
                       >
                         NEW ACCOUNT · HELD UNTIL {c.bank_hold.held_until}
                       </span>
@@ -256,14 +263,13 @@ export function CreditorsView({ onAuthLost }: Props) {
       </div>
 
       {form && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setForm(null)} />
+        <Modal onClose={() => setForm(null)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
             <div className="modal__eyebrow mono">{form.id === null ? 'NEW CREDITOR' : 'EDIT CREDITOR'}</div>
             <h2 className="modal__title">{form.id === null ? 'Create creditor' : form.name}</h2>
-            {formError && <div className="modal__error mono">{formError}</div>}
+            {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             {fieldErrors.length > 0 && (
-              <div className="modal__error mono">
+              <div className="modal__error mono" role="alert">
                 {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
               </div>
             )}
@@ -321,12 +327,11 @@ export function CreditorsView({ onAuthLost }: Props) {
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
 
       {history && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setHistory(null)} />
+        <Modal onClose={() => setHistory(null)}>
           <div className="modal__card">
             <div className="modal__eyebrow mono">HISTORY</div>
             <h2 className="modal__title">{history.creditor.name}</h2>
@@ -344,7 +349,7 @@ export function CreditorsView({ onAuthLost }: Props) {
                 <tbody>
                   {history.rows.map((h) => (
                     <tr key={h.id}>
-                      <td className="mono">{h.at.replace('T', ' ').slice(0, 16)}</td>
+                      <td className="mono">{fmtDateTime(h.at)}</td>
                       <td>{h.actor}</td>
                       <td className="mono">
                         {h.event === 'confirmed' ? 'ACCOUNT CONFIRMED' : `${h.event.toUpperCase()} · ${FIELD_LABEL[h.field]}`}
@@ -362,7 +367,7 @@ export function CreditorsView({ onAuthLost }: Props) {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

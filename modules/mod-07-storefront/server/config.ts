@@ -1,3 +1,5 @@
+import { DEFAULT_BUSINESS_TIMEZONE, timeZoneProblem } from './business-date.js';
+import { peerCallersFromEnv, type PeerTokens } from './peer-callers.js';
 import type { AuthConfig } from './auth.js';
 import type { PlatformConfig } from './platform.js';
 
@@ -5,16 +7,22 @@ export interface ServerConfig {
   /** ORDER_NOTIFY_RECIPIENTS: who is told of a new shop order. */
   orderNotifyRecipients: string[];
   port: number;
+  /** BUSINESS_TIMEZONE: the zone days are read in — order number year, "today" of a refund. */
+  businessTimeZone: string;
   databasePath: string;
   auth: AuthConfig;
   platform: PlatformConfig;
+  /** PUBLIC_BASE_URL: where customers reach the shop — the way back from the payment page. */
+  publicBaseUrl: string;
   /**
-   * PEER_TOKEN: the stack-wide credential modules present to EACH OTHER —
+   * PEER_TOKEN: what this module presents to OTHER MODULES, its own —
    * summaries, inboxes, transfers, the shell handoff. Not a Platform Service
    * credential: that is PLATFORM_SERVICE_TOKEN, this module's own, which each
    * service grants only what this module calls.
    */
   peerToken?: string;
+  /** Who may ask THIS module for something, and for what (PEER_CALLERS). */
+  peerCallers?: PeerTokens;
 }
 
 /**
@@ -49,10 +57,28 @@ function numberFromEnv(
   return value;
 }
 
+/** Refuse a zone Intl does not know: a typo would date everything in UTC, wrong only around midnight. */
+function timeZoneFromEnv(raw: string | undefined): string {
+  if (raw === undefined || raw.trim() === '') return DEFAULT_BUSINESS_TIMEZONE;
+  const problem = timeZoneProblem(raw.trim());
+  if (problem !== null) throw new Error(`BUSINESS_TIMEZONE: ${problem}`);
+  return raw.trim();
+}
+
+/** An origin without a trailing slash; a typo here would strand every paying customer, so it stops the boot. */
+function originFromEnv(name: string, raw: string | undefined, fallback: string): string {
+  const value = raw?.trim() || fallback;
+  if (!URL.canParse(value) || !/^https?:$/.test(new URL(value).protocol)) throw new Error(`${name} must be an http(s) address — got ${JSON.stringify(raw)}`);
+  return value.replace(/\/+$/, '');
+}
+
 /** Read configuration from the environment, with local-dev defaults. */
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
+  const port = numberFromEnv('PORT', env.PORT, 3007, 1, 65535);
   return {
-    port: numberFromEnv('PORT', env.PORT, 3007, 1, 65535),
+    port,
+    businessTimeZone: timeZoneFromEnv(env.BUSINESS_TIMEZONE),
+    publicBaseUrl: originFromEnv('PUBLIC_BASE_URL', env.PUBLIC_BASE_URL, `http://localhost:${port}`),
     databasePath: env.DATABASE_PATH ?? './data.db',
     auth: {
       username: env.ADMIN_USERNAME ?? 'admin',
@@ -69,6 +95,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       .map((r) => r.trim().toLowerCase())
       .filter((r) => r.includes('@')),
     peerToken: env.PEER_TOKEN || undefined,
+    peerCallers: peerCallersFromEnv(env),
     platform: {
       paymentsUrl: env.PAYMENTS_URL || undefined,
       // PS-07 — staff writes go on the audit trail; unset means none recorded.

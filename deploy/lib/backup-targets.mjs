@@ -101,7 +101,7 @@ function folderTarget(dir, { stackDir, allowSameDisk }) {
  * comes from BACKUP_SFTP_IDENTITY (or the user's ~/.ssh), and the host key
  * must be in known_hosts already — `check` says so when it is not.
  */
-function sftpTarget(url, { identity }) {
+function sftpTarget(url, { identity, knownHosts }) {
   const u = new URL(url);
   if (!u.username) throw new TargetError(`${url}: name the account, e.g. sftp://backup@${u.hostname}${u.pathname}`);
   const dir = decodeURIComponent(u.pathname).replace(/\/+$/, '') || '.';
@@ -109,6 +109,8 @@ function sftpTarget(url, { identity }) {
   const args = ['-b', '-', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20'];
   if (u.port) args.push('-P', u.port);
   if (identity) args.push('-i', identity);
+  // ssh reads the option like its config file: a space would start a second name.
+  if (knownHosts) args.push('-o', `UserKnownHostsFile="${knownHosts}"`);
   // sftp batch syntax: quote paths so spaces survive; a leading '-' ignores that command's failure.
   const q = (p) => `"${p.replace(/(["\\])/g, '\\$1')}"`;
   const batch = (lines) => run('sftp', [...args, dest], { input: `${lines.join('\n')}\n` });
@@ -123,7 +125,7 @@ function sftpTarget(url, { identity }) {
         await batch([`put ${q(local)} ${q(probe)}`, `rm ${q(probe)}`]);
       } catch (err) {
         const hint = /Host key verification failed|REMOTE HOST IDENTIFICATION/i.test(err.message)
-          ? ` — add the host key first: ssh-keyscan ${u.port ? `-p ${u.port} ` : ''}${u.hostname} >> ~/.ssh/known_hosts (then compare its fingerprint with the NAS)`
+          ? ` — add the host key first, on this host: ssh-keyscan ${u.port ? `-p ${u.port} ` : ''}${u.hostname} >> ${knownHosts || '~/.ssh/known_hosts'} (then compare its fingerprint with the NAS)`
           : /Permission denied/i.test(err.message)
             ? ' — the key is not accepted; install the public key for this account on the NAS, or point BACKUP_SFTP_IDENTITY at the right one'
             : '';
@@ -200,7 +202,7 @@ function s3Target(url, env) {
  * @param {{ env: Record<string,string>, stackDir: string }} ctx
  */
 export function openTarget(spec, { env, stackDir }) {
-  if (spec.startsWith('sftp://')) return sftpTarget(spec, { identity: env.BACKUP_SFTP_IDENTITY || undefined });
+  if (spec.startsWith('sftp://')) return sftpTarget(spec, { identity: env.BACKUP_SFTP_IDENTITY || undefined, knownHosts: env.BACKUP_SFTP_KNOWN_HOSTS || undefined });
   if (spec.startsWith('s3://')) return s3Target(spec, env);
   if (spec.startsWith('file://')) spec = decodeURIComponent(new URL(spec).pathname);
   if (isAbsolute(spec)) {

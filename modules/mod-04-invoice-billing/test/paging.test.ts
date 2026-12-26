@@ -4,7 +4,8 @@ import type { Express } from 'express';
 import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { cancelInvoice, createDraft, finalizeInvoice, invoiceDetail, listInvoices, recordPayment } from '../server/invoices.js';
+import { cancelInvoice, createDraft, finalizeInvoice, invoiceDetail, listInvoices, listInvoicesPage, recordPayment } from '../server/invoices.js';
+import { openInvoices } from '../server/receivables.js';
 import { issueCreditNote } from '../server/credit-notes.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { BillRow, InvoiceRow } from '../shared/types.js';
@@ -18,6 +19,7 @@ import type { BillRow, InvoiceRow } from '../shared/types.js';
  */
 
 const auth: AuthConfig = { username: 'admin', password: 'test-password', secret: 'test-secret', ttlHours: 1, secureCookie: false };
+const seller = { name: 'Beispiel GmbH', addressLines: ['Ring 1', '1010 Wien'], vatId: 'ATU00000000', iban: 'AT611904300234573201', bic: 'BKAUATWW', email: 'office@example.at' };
 const TODAY = '2026-06-30';
 
 let db: Database.Database;
@@ -26,7 +28,7 @@ let cookie: string;
 
 beforeEach(async () => {
   db = openDb(':memory:');
-  app = createApp({ db, auth });
+  app = createApp({ db, auth, seller });
   const res = await request(app).post('/api/login').send({ username: 'admin', password: 'test-password' });
   cookie = res.headers['set-cookie']![0]!.split(';')[0]!;
 });
@@ -40,6 +42,7 @@ function invoice(customerId: number, lines: { q: number; p: number; r: number }[
     customerId,
     paymentTermsDays: 14,
     note: null,
+    taxExemptionCategory: lines.some((l) => l.r === 0) ? 'AE' : null,
     lines: lines.map((l) => ({ description: 'Work', quantity: l.q, unitPriceCents: l.p, vatRate: l.r })),
   });
   if (issue) finalizeInvoice(db, id, issue);
@@ -97,6 +100,43 @@ describe('GET /api/invoices paging', () => {
       expect(res.status, q).toBe(422);
     }
     expect((await get('/api/invoices?limit=200')).status).toBe(200);
+  });
+
+  it('derives amounts only for the invoices it needs, and pages every filter as filtering the whole list would', () => {
+    const states = ['draft', 'open', 'paid', 'part', 'overdue', 'cancelled', 'credited'] as const;
+    for (let i = 0; i < 35; i++) {
+      const state = states[i % states.length]!;
+      const c = customer(`${i % 2 ? 'Holz' : 'Stahl'} ${i}`);
+      const id = invoice(c, [{ q: 1, p: 1000 + i, r: 20 }], state === 'draft' ? undefined : state === 'overdue' ? '2026-05-01' : '2026-06-20');
+      const gross = invoiceDetail(db, id, TODAY).gross_cents;
+      if (state === 'paid') recordPayment(db, id, { date: '2026-06-21', amountCents: gross, note: null });
+      if (state === 'part') recordPayment(db, id, { date: '2026-06-21', amountCents: 100, note: null });
+      if (state === 'cancelled') cancelInvoice(db, id, 'x', undefined, 'admin');
+      if (state === 'credited') issueCreditNote(db, id, { issueDate: '2026-06-22', reason: 'x', lines: [{ description: 'x', quantity: 1, unitPriceCents: 1000 + i, vatRate: 20 }] }, 'admin');
+    }
+    const all = listInvoices(db, {}, TODAY);
+    expect(all).toHaveLength(35);
+    for (const status of [undefined, 'draft', 'sent', 'paid', 'cancelled'] as const) {
+      for (const search of [undefined, 'holz', 'INV-2026-000']) {
+        for (const overdueOnly of [false, true]) {
+          const expected = all.filter(
+            (r) =>
+              (!status || r.status === status) &&
+              (!overdueOnly || r.overdue) &&
+              (!search || r.customer_name.toLowerCase().includes(search.toLowerCase()) || (r.number ?? '').toLowerCase().includes(search.toLowerCase())),
+          );
+          const opts = { status, search, overdueOnly };
+          expect(listInvoices(db, opts, TODAY), JSON.stringify(opts)).toEqual(expected);
+          for (const offset of [0, 3, 100]) {
+            expect(listInvoicesPage(db, opts, { limit: 4, offset }, TODAY), JSON.stringify({ ...opts, offset })).toEqual({ rows: expected.slice(offset, offset + 4), total: expected.length });
+          }
+        }
+      }
+    }
+    // What the bank reconciliation matches against, held to the detail screen.
+    const open = all.map((r) => invoiceDetail(db, r.id, TODAY)).filter((d) => d.open_cents > 0);
+    expect(openInvoices(db).map((o) => [o.id, o.open_cents]).sort()).toEqual(open.map((d) => [d.id, d.open_cents]).sort());
+    expect(open).toHaveLength(15);
   });
 
   it('derives the same money and status in SQL as invoiceDetail does in JS', () => {

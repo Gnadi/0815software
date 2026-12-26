@@ -57,7 +57,7 @@ export function dummyPasswordHash(): Promise<string> {
   return dummyHash;
 }
 
-// ── Stateless HMAC-signed session token ────────────────────────────────
+// ── HMAC-signed session token, revocable ────────────────────────────────
 // Token: "<customerId>.<tokenVersion>.<expiryMillis>.<session id>.<hmac('session.' + payload)>".
 // The token version is stored per customer and bumped on password change,
 // which invalidates every previously issued token for that account — that is

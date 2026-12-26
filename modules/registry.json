@@ -397,6 +397,7 @@
         "optional": [
           "ps-01-identity",
           "ps-03-notification-hub",
+          "ps-05-integration-hub",
           "ps-06-file-storage",
           "ps-07-audit-log",
           "ps-08-payments",
@@ -414,6 +415,9 @@
         "ps-03-notification-hub": [
           "events",
           "send"
+        ],
+        "ps-05-integration-hub": [
+          "mail"
         ],
         "ps-06-file-storage": [
           "objects:invoices"
@@ -530,6 +534,15 @@
           "events"
         ]
       },
+      "peers": {
+        "scopes": ["employment"],
+        "optional": [
+          {
+            "id": "mod-11-time-tracking",
+            "urlEnv": "TIME_TRACKING_URL"
+          }
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
@@ -636,18 +649,22 @@
       },
       "grants": {
         "ps-03-notification-hub": [
-          "events"
+          "events",
+          "send"
         ],
         "ps-07-audit-log": [
           "events"
         ],
         "ps-08-payments": [
-          "intents"
+          "intents",
+          "intents:confirm",
+          "refunds"
         ]
       },
       "env": {
         "required": [],
         "optional": [
+          "BUSINESS_TIMEZONE",
           "ORDER_NOTIFY_RECIPIENTS"
         ],
         "secrets": [
@@ -658,7 +675,7 @@
       "constraints": {
         "supportsSso": false,
         "embeddable": false,
-        "needsPublicBaseUrl": false,
+        "needsPublicBaseUrl": true,
         "acceptsSourceDb": false,
         "publishesReportViews": false,
         "installable": true
@@ -696,6 +713,7 @@
         "required": [],
         "optional": [
           "EXPORTS_DIR",
+          "EXPORT_RETENTION_DAYS",
           "SCHEDULER_TICK_SECONDS",
           "SHELL_ORIGIN",
           "SOURCE_VIEWS_ONLY",
@@ -755,6 +773,7 @@
           "MAX_UPLOAD_BYTES"
         ],
         "secrets": [
+          "ADMIN_PASSWORD",
           "SESSION_SECRET"
         ]
       },
@@ -1108,6 +1127,7 @@
         ]
       },
       "peers": {
+        "scopes": ["read", "session"],
         "optional": [
           {
             "id": "mod-01-customer-portal",
@@ -1241,6 +1261,7 @@
         ]
       },
       "peers": {
+        "scopes": ["read", "session"],
         "optional": [
           {
             "id": "mod-01-customer-portal",
@@ -1443,6 +1464,7 @@
         ]
       },
       "peers": {
+        "scopes": ["read"],
         "optional": [
           {
             "id": "mod-03-inventory-management",
@@ -1521,6 +1543,8 @@
         "required": [],
         "optional": [
           "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS",
           "MCP_ALLOWED",
           "AI_TIMEOUT_SECONDS",
           "AGENT_TICK_SECONDS",

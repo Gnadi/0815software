@@ -44,7 +44,7 @@ export function reqText(body: Record<string, unknown>, field: string, max = 200)
   return trimmed;
 }
 
-const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@.]+\.[^\s@]+$/;
 
 export function reqEmail(body: Record<string, unknown>, field = 'email'): string {
   const value = reqText(body, field, 320).toLowerCase();
@@ -88,6 +88,26 @@ export function optionalInt(
     ]);
   }
   return value;
+}
+
+/**
+ * Read an optional day (YYYY-MM-DD). One more than a century ahead is refused:
+ * a retention date cannot be taken back, so 9999-12-31 or 20350-12-31 typed by
+ * mistake would keep somebody's document for good.
+ */
+export function optionalDay(source: Record<string, unknown>, field: string, now: number): string | undefined {
+  const raw = source[field];
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const day = typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? new Date(`${raw}T00:00:00Z`) : null;
+  // 2026-02-30 parses as 2 March: what comes back has to be what went in.
+  if (!day || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== raw) {
+    throw new DomainError(422, 'Validation failed', [{ field, message: 'must be a day (YYYY-MM-DD)' }]);
+  }
+  // Whole years from the end of a calendar year reach into the 101st.
+  if (day.getUTCFullYear() > new Date(now).getUTCFullYear() + 101) {
+    throw new DomainError(422, 'Validation failed', [{ field, message: 'must be at most a hundred years ahead' }]);
+  }
+  return raw as string;
 }
 
 /**

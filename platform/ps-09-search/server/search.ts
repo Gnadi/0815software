@@ -24,32 +24,29 @@ export function indexDoc(db: Database.Database, input: IndexDocInput): void {
   }
 
   db.transaction(() => {
-    const existing = db
-      .prepare('SELECT rowid FROM search WHERE collection = ? AND doc_id = ? AND tenant = ?')
-      .all(collection, docId, tenant) as { rowid: number }[];
-    for (const row of existing) {
-      db.prepare('DELETE FROM search WHERE rowid = ?').run(row.rowid);
-      db.prepare('DELETE FROM facets WHERE rowid_ref = ?').run(row.rowid);
-    }
+    remove(db, collection, docId, tenant);
     const info = db
       .prepare('INSERT INTO search (collection, doc_id, tenant, title, body) VALUES (?, ?, ?, ?, ?)')
       .run(collection, docId, tenant, norm(input.title), input.body ?? '');
     const rowid = Number(info.lastInsertRowid);
+    db.prepare('INSERT INTO documents (rowid_ref, collection, doc_id, tenant) VALUES (?, ?, ?, ?)').run(rowid, collection, docId, tenant);
     for (const [key, value] of Object.entries(input.facets ?? {})) {
       db.prepare('INSERT INTO facets (rowid_ref, key, value) VALUES (?, ?, ?)').run(rowid, key, String(value));
     }
   })();
 }
 
+/** A document's row, found through `documents`: `search` itself could only be read from end to end. */
+function remove(db: Database.Database, collection: string, docId: string, tenant: string): boolean {
+  const row = db.prepare('DELETE FROM documents WHERE collection = ? AND doc_id = ? AND tenant = ? RETURNING rowid_ref').get(collection, docId, tenant) as { rowid_ref: number } | undefined;
+  if (!row) return false;
+  db.prepare('DELETE FROM search WHERE rowid = ?').run(row.rowid_ref);
+  db.prepare('DELETE FROM facets WHERE rowid_ref = ?').run(row.rowid_ref);
+  return true;
+}
+
 export function deleteDoc(db: Database.Database, collection: string, id: string, tenant?: string | null): boolean {
-  const rows = db
-    .prepare('SELECT rowid FROM search WHERE collection = ? AND doc_id = ? AND tenant = ?')
-    .all(norm(collection), norm(id), norm(tenant)) as { rowid: number }[];
-  for (const row of rows) {
-    db.prepare('DELETE FROM search WHERE rowid = ?').run(row.rowid);
-    db.prepare('DELETE FROM facets WHERE rowid_ref = ?').run(row.rowid);
-  }
-  return rows.length > 0;
+  return db.transaction(() => remove(db, norm(collection), norm(id), norm(tenant)))();
 }
 
 export interface SearchOptions {

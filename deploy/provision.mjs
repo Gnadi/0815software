@@ -19,9 +19,11 @@
  * test/provision.test.ts can exercise resolution, secret generation and the
  * rendered artifacts offline, with no Docker.
  */
-import { createPrivateKey, randomBytes, X509Certificate } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, createPrivateKey, randomBytes, X509Certificate } from 'node:crypto';
+import { PROCEDURE_DOC, renderProcedureDoc } from './lib/procedure-doc.mjs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import {
   composeNameOf,
@@ -35,9 +37,9 @@ import {
   subdomainFor,
 } from '../modules/registry.mjs';
 import { toYaml } from './lib/yaml.mjs';
-import { DEFAULT_IMAGE_REGISTRY, imageRef, REGISTRY as IMAGE_REGISTRY, releaseDigests, SETUP_IMAGE, VERSION as IMAGE_VERSION } from './images.mjs';
+import { DEFAULT_IMAGE_REGISTRY, imageRef, REGISTRY as IMAGE_REGISTRY, releaseDigests, SETUP_IMAGE, thirdPartyRef, VERSION as IMAGE_VERSION } from './images.mjs';
 import { CONFIG_FILE as BACKUP_CONFIG, renderConfig as renderBackupConfig } from './lib/backup-config.mjs';
-import { ENGINE_IMAGE, engineMemoryMb, LOCAL_MODELS } from './local-models.mjs';
+import { ENGINE_DIGEST, ENGINE_IMAGE, engineMemoryMb, LOCAL_MODELS } from './local-models.mjs';
 
 export const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -63,17 +65,46 @@ const VOLUME_DIRS = {
  */
 const STACK_SCOPED_ENV = (name) => name.startsWith('SELLER_');
 
+/** Services that answer `GET /api/export?subject=` (docs/PII-MAP.md, "Subject access"). */
+export const SUBJECT_EXPORTERS = [
+  'ps-01-identity',
+  'ps-02-workflow-engine',
+  'ps-03-notification-hub',
+  'ps-04-ai-platform',
+  'ps-05-integration-hub',
+  'ps-07-audit-log',
+  'ps-11-customers',
+  'ps-12-banking',
+  'ps-13-browser',
+];
+
+/**
+ * How long a service keeps what names people, in days. On its own a service
+ * keeps it for ever (or as its README says); a stack for a customer starts
+ * with a period, written into .env where the operator sees it and changes it.
+ * The audit trail gets ten years, its longest: it is one chain and cannot be
+ * cut by subject, and among its events are those an auditor asks for
+ * (§ 147 AO: up to ten years; § 132 BAO: seven).
+ */
+export const RETENTION_SETTINGS = [
+  { service: 'ps-01-identity', name: 'AUTH_EVENT_RETENTION_DAYS', env: 'AUTH_EVENT_RETENTION_DAYS', days: 180, what: 'the sign-in log with its IP addresses' },
+  { service: 'ps-02-workflow-engine', name: 'WORKFLOW_RETENTION_DAYS', env: 'RETENTION_DAYS', days: 365, what: 'ended workflows and delivered events' },
+  { service: 'ps-03-notification-hub', name: 'MESSAGE_RETENTION_DAYS', env: 'RETENTION_DAYS', days: 365, what: 'sent messages with their text (the documents themselves stay in their module)' },
+  { service: 'ps-07-audit-log', name: 'AUDIT_RETENTION_DAYS', env: 'RETENTION_DAYS', days: 3650, what: 'the audit trail; at most 3650, 0 keeps it for ever' },
+];
+
 /**
  * Stack plumbing that calls services with a machine token of its own, and the
  * one scope each needs: the ticker drives /api/tick on every tick-driven
  * service; `ops` is Alertmanager and the backup's ops-event script reporting
- * to PS-03; `operator` is deploy/export-subject.mjs asking PS-11 for a data
- * subject's record. None of them is a module, so none is in the registry.
+ * to PS-03; `operator` is deploy/export-subject.mjs asking every service that
+ * knows people, and every module (planPeers), for a data subject's record. None
+ * of them is a module, so none is in the registry.
  */
 export const STACK_CALLERS = [
   { id: 'ticker', tokenVar: 'STACK_TICKER_TOKEN', grants: (service) => (service.tickDriven ? ['tick'] : null) },
   { id: 'ops', tokenVar: 'STACK_OPS_TOKEN', grants: (service) => (service.id === 'ps-03-notification-hub' ? ['ops'] : null) },
-  { id: 'operator', tokenVar: 'STACK_OPERATOR_TOKEN', grants: (service) => (service.id === 'ps-11-customers' ? ['export'] : null) },
+  { id: 'operator', tokenVar: 'STACK_OPERATOR_TOKEN', grants: (service) => (SUBJECT_EXPORTERS.includes(service.id) ? ['export'] : null) },
 ];
 
 /** What to tell the operator about a value they have to fill in themselves. */
@@ -115,11 +146,21 @@ export const KEY_FILE = `${CERT_DIR}/site.key`;
 /** The company's root, so the assistant's health check can trust a `files` certificate. */
 export const COMPANY_CA_FILE = `${CERT_DIR}/ca.crt`;
 /**
+ * The root PS-03 checks the company's mail server against, in a folder of its
+ * own: certs/ holds private keys — of the certificate, of Caddy's authority —
+ * and the service that talks to foreign mail servers must not be able to read
+ * them. PS-03 sees this folder, and nothing else of certs/, as /certs.
+ */
+export const MAIL_CA_DIR = `${CERT_DIR}/mail`;
+export const MAIL_CA_FILE = `${MAIL_CA_DIR}/ca.crt`;
+/**
  * Caddy's own certificate authority (`--tls internal`), kept in the stack
  * folder rather than a volume: the root every device trusts must come back
  * with a restore, or every browser of the company warns at once.
  */
 export const CADDY_CA_DIR = `${CERT_DIR}/caddy-ca`;
+/** Where backup.mjs leaves the time of the last good backup for node-exporter. */
+const TEXTFILE_DIR = 'monitoring/textfile';
 export const CADDY_ROOT_FILE = `${CADDY_CA_DIR}/root.crt`;
 
 /**
@@ -196,6 +237,12 @@ export const MAIL_SETTINGS = {
   none: [],
 };
 
+/**
+ * Online payments (PS-08), the operator's like the mail settings: blank until
+ * they have a Stripe account, and kept through a re-provision once filled in.
+ */
+export const PAYMENT_SETTINGS = ['STRIPE_SECRET_KEY', 'WEBHOOK_SECRET_STRIPE'];
+
 export class ProvisionError extends Error {}
 
 /** Fail with a message aimed at the operator, not a stack trace. */
@@ -255,8 +302,8 @@ Optional:
                         ${DEFAULT_IMAGE_REGISTRY}).
   --image-digests <f>   Pin every image to its digest from the release's
                         images-<v>.json (a CI artifact): compose then runs
-                        exactly the bytes CI tested, even if the tag is pushed
-                        again. Kept on --force while the version stays.
+                        exactly the bytes that release published, even if the
+                        tag is pushed again. Kept on --force while the version stays.
   --all-services        Include every Platform Service, not just the ones the
                         selection references — PS-14 excepted, which only
                         --local-model brings.
@@ -273,18 +320,29 @@ Optional:
                         and compose never pulls (pull_policy: never). Needs
                         --image-version, and a certificate that needs no
                         internet (--tls files or internal).
+  --admin-from <list>   Open the Platform Services' own addresses only to these
+                        networks (203.0.113.7,10.0.0.0/24). People, modules,
+                        payment and connector callbacks are not affected; whoever
+                        administers a service by its API is. Without it every
+                        service asks for its own sign-in, from anywhere.
   --force               Overwrite a non-empty --out.
   --keep-secrets        With --force: carry every secret and every filled-in
                         value of the .env already in --out into the new one,
                         so re-provisioning a running stack (a module added)
                         rotates nothing — above all not PS-12's EBICS_KEY_SECRET.
+                        Without it every secret is new; the old .env stays
+                        beside it as .env.<time> either way.
+  --reset-options       With --force: do not take the options you left out
+                        from the manifest.json already in --out. Otherwise a
+                        re-run keeps the stack's --mail, --tls, --org and so
+                        on, and says which.
   --help                Show this message.
 
 Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
-const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--local-model-gpu', '--offline', '--help']);
-const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests', '--local-model', '--network', '--tls', '--bind', '--mail']);
+const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--reset-options', '--local-model-gpu', '--offline', '--help']);
+const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests', '--local-model', '--network', '--tls', '--bind', '--mail', '--admin-from']);
 
 /** The opt-in service that runs models on this server, its engine container and that one's volume. */
 const LOCAL_AI = 'ps-14-local-models';
@@ -303,6 +361,65 @@ const DEFAULT_BROWSERS = 2;
  */
 export function browserMemoryMb(browsers) {
   return Math.max(2048, 512 + 400 * browsers);
+}
+
+/**
+ * What a stack was provisioned with, as the flags that say it again. Every
+ * release update runs this generator over a running stack; an option left out
+ * then must not mean "back to the default" — a forgotten `--mail smtp` would
+ * end the company's mail, a forgotten `--org` its sign-in.
+ */
+export function flagsOf(manifest) {
+  /** @type {[string, string | true][]} */
+  const flags = [];
+  const add = (flag, value) => {
+    if (value !== undefined && value !== null && value !== '' && value !== false) flags.push([flag, value === true ? true : String(value)]);
+  };
+  add('--org', manifest.identityOrg);
+  add('--network', manifest.network);
+  add('--tls', manifest.tls);
+  add('--bind', manifest.bind);
+  add('--mail', manifest.mail);
+  add('--admin-from', manifest.adminFrom?.join(','));
+  add('--browsers', manifest.browsers);
+  add('--source-db', manifest.modules?.find((m) => m.sourceDb)?.sourceDb);
+  add('--local-model', manifest.localModel?.id);
+  add('--local-model-gpu', manifest.localModel?.gpu === true);
+  add('--image-version', manifest.images?.version);
+  add('--image-registry', manifest.images?.registry);
+  add('--all-services', manifest.allServices === true);
+  add('--offline', manifest.offline === true);
+  return flags;
+}
+
+/**
+ * argv completed from the manifest.json of the stack it re-provisions, and
+ * what was taken from there that is not the default anyway. Said on the
+ * command line always wins.
+ */
+export function withKnownOptions(argv, manifest) {
+  const given = new Set(argv.filter((a) => a.startsWith('--')));
+  const added = [];
+  for (const [flag, value] of flagsOf(manifest)) {
+    if (given.has(flag)) continue;
+    // Which card runs which model is one decision: another model decides it anew.
+    if (flag === '--local-model-gpu' && given.has('--local-model')) continue;
+    // A source database belongs to a module that may no longer be chosen.
+    if (flag === '--source-db' && !(argv[argv.indexOf('--modules') + 1] ?? '').split(',').includes(value)) continue;
+    added.push([flag, value]);
+  }
+  const defaults = { '--network': 'public', '--tls': 'acme', '--mail': 'none', '--browsers': String(DEFAULT_BROWSERS), '--org': manifest.customer, '--image-registry': DEFAULT_IMAGE_REGISTRY };
+  return {
+    argv: [...argv, ...added.flatMap(([flag, value]) => (value === true ? [flag] : [flag, value]))],
+    taken: added.filter(([flag, value]) => defaults[flag] !== value).map(([flag, value]) => (value === true ? flag : `${flag} ${value}`)),
+  };
+}
+
+/** What a re-provision adds to and takes out of the stack. */
+export function selectionChange(plan, manifest) {
+  const before = new Set([...(manifest.modules ?? []), ...(manifest.services ?? [])].map((x) => x.id));
+  const after = new Set([...plan.modules.map((m) => m.mod.id), ...plan.services.map((s) => s.service.id)]);
+  return { added: [...after].filter((id) => !before.has(id)), removed: [...before].filter((id) => !after.has(id)) };
 }
 
 /** Parse argv into options. Throws a usage error on anything unrecognised. */
@@ -349,7 +466,7 @@ export function parseArgs(argv) {
   }
 
   const ownerEmail = raw['--owner-email']?.trim().toLowerCase();
-  if (ownerEmail !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) fail(`--owner-email "${ownerEmail}" is not an email address`);
+  if (ownerEmail !== undefined && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(ownerEmail)) fail(`--owner-email "${ownerEmail}" is not an email address`);
 
   const imageVersion = raw['--image-version']?.replace(/^v/, '');
   if (imageVersion !== undefined && !IMAGE_VERSION.test(imageVersion)) {
@@ -411,6 +528,15 @@ export function parseArgs(argv) {
     if (octets.length !== 4 || !octets.every((o) => /^\d{1,3}$/.test(o) && Number(o) <= 255)) fail(`--bind "${bind}" is not an IPv4 address of this host`);
   }
 
+  const adminFrom = raw['--admin-from']?.split(',').map((s) => s.trim()) ?? null;
+  for (const range of adminFrom ?? []) {
+    const [address, prefix, more] = range.split('/');
+    const bits = isIP(address) === 4 ? 32 : isIP(address) === 6 ? 128 : 0;
+    if (!bits || more !== undefined || (prefix !== undefined && !(/^\d{1,3}$/.test(prefix) && Number(prefix) >= 1 && Number(prefix) <= bits))) {
+      fail(`--admin-from "${range}" is not an address or range like 203.0.113.7 or 10.0.0.0/24`);
+    }
+  }
+
   return {
     help: false,
     customer,
@@ -427,6 +553,7 @@ export function parseArgs(argv) {
     localModelGpu: raw['--local-model-gpu'] === true,
     force: raw['--force'] === true,
     keepSecrets: raw['--keep-secrets'] === true,
+    resetOptions: raw['--reset-options'] === true,
     imageVersion,
     imageRegistry,
     imageDigests,
@@ -434,6 +561,7 @@ export function parseArgs(argv) {
     tls,
     bind,
     mail,
+    adminFrom,
     offline,
   };
 }
@@ -491,22 +619,38 @@ export function renderServiceCallers(entries) {
   return entries.map(({ caller, tokenVar, scopes }) => `${caller}:\${${tokenVar}}:${scopes.join(',')}`).join(' ');
 }
 
+/** The .env variable holding the token one module presents to its peers. */
+const peerTokenVar = (id) => `${envPrefix(id)}PEER_TOKEN`;
+
 /**
- * Modules that talk to each other in this stack — a declared peer, in either
- * direction. Only they get the stack's PEER_TOKEN; a module nothing calls and
- * that calls nothing holds no module-to-module credential at all.
+ * Which module of THIS stack may ask which other for what — receiving module
+ * id -> entries, the same shape as planCallers().
+ *
+ * A token opens no more than its holder needs: the shells (registry
+ * `peers.scopes`) read summaries and sign people in, every other caller hands
+ * records over. The shop calls nobody, so it holds no token at all. The
+ * operator asks every module what it holds about a person (`export`,
+ * server/subject-export.ts), and no module may ask another that.
  */
-export function peerParticipants(modules) {
-  const ids = new Set(modules.map((m) => m.id));
-  const out = new Set();
+export function planPeers(modules) {
+  const operator = STACK_CALLERS.find((c) => c.id === 'operator');
+  const byModule = new Map(modules.map((m) => [m.id, []]));
   for (const mod of modules) {
     for (const peer of peersOf(mod)) {
-      if (!ids.has(peer.id)) continue;
-      out.add(mod.id);
-      out.add(peer.id);
+      const target = modules.find((m) => m.id === peer.id);
+      if (!target) continue;
+      // Nobody signs in from a shell where the module keeps users of its own (MOD-01, 07, 09).
+      const scopes = (mod.peers.scopes ?? ['transfer']).filter((s) => s !== 'session' || target.constraints.embeddable);
+      byModule.get(peer.id).push({ caller: mod.id, tokenVar: peerTokenVar(mod.id), scopes });
     }
   }
-  return out;
+  for (const entries of byModule.values()) entries.push({ caller: operator.id, tokenVar: operator.tokenVar, scopes: ['export'] });
+  return byModule;
+}
+
+/** PEER_CALLERS for one module: hashes only, so what it holds opens nothing elsewhere. */
+export function renderPeerCallers(entries) {
+  return entries.map(({ caller, tokenVar, scopes }) => `${caller}:\${${tokenVar}_SHA256}:${scopes.join(',')}`).join(' ');
 }
 
 /**
@@ -526,7 +670,9 @@ export function generateSecrets(stack, secret = newSecret) {
   for (const entries of planCallers(stack).values()) {
     for (const { tokenVar } of entries) env[tokenVar] ??= secret();
   }
-  if (peerParticipants(stack.modules).size > 0) env.PEER_TOKEN = secret();
+  for (const entries of planPeers(stack.modules).values()) {
+    for (const { tokenVar } of entries) env[tokenVar] ??= secret();
+  }
   return env;
 }
 
@@ -613,7 +759,7 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
 
   const secrets = generateSecrets(stack, secret);
   const callers = planCallers(stack);
-  const peering = peerParticipants(stack.modules);
+  const peers = planPeers(stack.modules);
 
   const placeholders = [];
   const settings = {};
@@ -644,6 +790,10 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
   }
   if (mail === 'resend') addSetting('RESEND_API_KEY', PLACEHOLDER);
   if (mail !== 'none') addSetting('MAIL_FROM', PLACEHOLDER);
+  // Blank, not a placeholder: a stack without online payments is a whole one.
+  if (serviceById.has('ps-08-payments')) for (const name of PAYMENT_SETTINGS) addSetting(name, '');
+
+  for (const r of RETENTION_SETTINGS) if (serviceById.has(r.service)) addSetting(r.name, String(r.days));
 
   const plannedModules = stack.modules.map((mod) => {
     const subdomain = subdomainFor(mod);
@@ -661,7 +811,8 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     // This module's OWN token — only when some service of the stack accepts it.
     const ownToken = `${prefix}PLATFORM_SERVICE_TOKEN`;
     if (secrets[ownToken] !== undefined) env.PLATFORM_SERVICE_TOKEN = `\${${ownToken}}`;
-    if (peering.has(mod.id)) env.PEER_TOKEN = '${PEER_TOKEN}';
+    if (secrets[peerTokenVar(mod.id)] !== undefined) env.PEER_TOKEN = `\${${peerTokenVar(mod.id)}}`;
+    env.PEER_CALLERS = renderPeerCallers(peers.get(mod.id));
     for (const name of mod.env.secrets) env[name] = `\${${prefix}${name}}`;
 
     for (const service of servicesOf(mod)) {
@@ -751,6 +902,12 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
       // Push services reject a VAPID token without a contact (RFC 8292 §2.1).
       env.VAPID_SUBJECT = `mailto:${options.acmeEmail ?? `ops@${options.domain}`}`;
     }
+    for (const r of RETENTION_SETTINGS) if (r.service === service.id) env[r.env] = `\${${r.name}}`;
+    if (service.id === 'ps-08-payments') {
+      for (const name of PAYMENT_SETTINGS) env[name] = `\${${name}}`;
+      // Where a customer lands after paying when the module named no page.
+      env.CHECKOUT_RETURN_URL = `https://${options.domain}`;
+    }
     if (service.id === 'ps-05-integration-hub') {
       // The connector gateway's sign-in comes back here (/oauth/callback), and
       // remote servers read its client document (/oauth/client.json) here.
@@ -773,6 +930,7 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     } else if (serviceById.has('ps-01-identity')) {
       // Identity seam on: PS-01-issued sessions are accepted by this service.
       env.IDENTITY_URL = internalUrlOf(serviceById.get('ps-01-identity'));
+      env.IDENTITY_ORG = '${IDENTITY_ORG}';
     }
     if (service.id === 'ps-07-audit-log' && serviceById.has('ps-02-workflow-engine')) {
       // Modules' activity as events for PS-02 (PS-07 server/forward.ts).
@@ -781,6 +939,9 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     if (service.id === 'ps-13-browser') {
       env.CHROMIUM_PATH = '/usr/bin/chromium-browser';
       env.BROWSER_MAX_SESSIONS = String(options.browsers ?? DEFAULT_BROWSERS);
+      // Chromium's own sandbox needs kernel rights a container does not have
+      // (it starts with "No usable sandbox"). Here the container is the fence.
+      env.BROWSER_SANDBOX = 'container';
     }
     if (service.id === 'ps-05-integration-hub' && serviceById.has('ps-13-browser')) {
       // The browser connector opens its sessions there (PS-05 server/browser.ts).
@@ -871,6 +1032,7 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     network,
     tls,
     bind: options.bind ?? null,
+    adminFrom: options.adminFrom ?? null,
     mail,
     // Pull the release CI built, or build from this checkout (null).
     images: options.imageVersion ? imagesOf(options.imageVersion, options.imageRegistry ?? DEFAULT_IMAGE_REGISTRY, options.imageDigests, stack) : null,
@@ -936,7 +1098,7 @@ export function fillSettings(plan, values = {}) {
     formatEnvValue(name, value);
     // PS-03 refuses these at start-up too; said here, the operator hears it before the stack is written.
     if (name === 'SMTP_SECURE' && !['starttls', 'tls', 'none'].includes(value)) fail(`SMTP_SECURE "${value}" must be starttls, tls or none`);
-    if ((name === 'ACME_EMAIL' || name === 'OWNER_EMAIL' || name === 'MAIL_FROM') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) fail(`${name} "${value}" is not an email address`);
+    if ((name === 'ACME_EMAIL' || name === 'OWNER_EMAIL' || name === 'MAIL_FROM') && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(value)) fail(`${name} "${value}" is not an email address`);
     settings[name] = value;
   }
   const placeholders = plan.placeholders.filter((name) => settings[name] === PLACEHOLDER);
@@ -950,6 +1112,11 @@ export function fillSettings(plan, values = {}) {
  * undecryptable (docs/PROVISIONING.md, section 5). A setting still blank in
  * the new plan takes the value the operator filled in last time. Secrets the
  * old stack did not have (a module was added) stay freshly generated.
+ *
+ * What the new plan has no use for is kept too, in a section of its own: the
+ * volume of a service left out this time still holds data under its key (the
+ * bank keys under EBICS_KEY_SECRET, a connector's tokens), and a line the
+ * operator added is theirs. `leftOver` names those lines.
  */
 export function carryOver(plan, existingEnvText) {
   const old = parseDotEnv(existingEnvText);
@@ -964,9 +1131,9 @@ export function carryOver(plan, existingEnvText) {
   const settings = { ...plan.settings };
   for (const name of Object.keys(settings)) {
     if (settings[name] === PLACEHOLDER && old[name] && old[name] !== PLACEHOLDER) settings[name] = old[name];
-    // The mail settings are the operator's, blank defaults and all: what they
+    // The mail and payment settings are the operator's, blank defaults and all: what they
     // set (SMTP_SECURE=tls, a user) survives a module being added.
-    if (MAIL_SETTINGS.smtp.includes(name) || MAIL_SETTINGS.resend.includes(name)) {
+    if (MAIL_SETTINGS.smtp.includes(name) || MAIL_SETTINGS.resend.includes(name) || PAYMENT_SETTINGS.includes(name)) {
       if (name in old && old[name] !== PLACEHOLDER) settings[name] = old[name];
     }
     // PS-01 read it once, on the first start; a different value now would
@@ -974,7 +1141,16 @@ export function carryOver(plan, existingEnvText) {
     if (name === 'OWNER_EMAIL' && old[name]) settings[name] = old[name];
   }
   const placeholders = plan.placeholders.filter((name) => settings[name] === PLACEHOLDER);
-  return { plan: { ...plan, secrets, settings, placeholders }, kept };
+  /** Line by line as it stands: these values are not ours to read or quote anew. */
+  const extras = {};
+  for (const line of existingEnvText.split(/\r?\n/)) {
+    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
+    if (!match || match[1] in secrets || match[1] in settings || match[2] === PLACEHOLDER) continue;
+    // Written anew from the token it belongs to: a second line further down would win, with the old one's hash.
+    if (match[1].endsWith('_SHA256') && match[1].slice(0, -'_SHA256'.length) in secrets) continue;
+    extras[match[1]] = match[2];
+  }
+  return { plan: { ...plan, secrets, settings, placeholders, extras }, kept, leftOver: Object.keys(extras) };
 }
 
 // ── Renderers ────────────────────────────────────────────────────────────────
@@ -993,6 +1169,36 @@ export function buildContextFor(outDir) {
   if (!inside) return REPO_ROOT.replace(/[\\/]$/, '').split('\\').join('/');
   return rel === '' ? '.' : rel.split('\\').join('/');
 }
+
+/**
+ * Docker keeps a container's output for ever unless told otherwise, and the
+ * services log every request: on a small server the log would fill the disk the
+ * databases are on. 50 MB each, the oldest dropped first.
+ */
+const LOGGING = { driver: 'json-file', options: { 'max-size': '10m', 'max-file': '5' } };
+
+/**
+ * A leak in one container must not take the memory of the others. A service
+ * idles at ~70 MB (docs/SERVER-SIZING.md); this leaves room for a large import
+ * or report, and V8 sizes its heap to half of it.
+ */
+const MEMORY = '1g';
+
+/**
+ * What a container of ours may do: nothing but write its volume. The three
+ * capabilities are what deploy/run-as-node.mjs needs to hand that volume to the
+ * `node` user and become it; the service itself runs with none. Its own disk is
+ * read-only, so whoever gets code to run in one cannot change the program that
+ * starts again tomorrow. /tmp is memory and empty after a restart.
+ */
+const FENCE = {
+  read_only: true,
+  tmpfs: ['/tmp'],
+  mem_limit: MEMORY,
+  cap_drop: ['ALL'],
+  cap_add: ['CHOWN', 'SETUID', 'SETGID'],
+  security_opt: ['no-new-privileges:true'],
+};
 
 const HEALTHCHECK = (port, path) => ({
   test: ['CMD', 'wget', '-qO-', `http://localhost:${port}${path}`],
@@ -1029,20 +1235,23 @@ export function renderCompose(plan, buildContext) {
     services[name] = {
       ...imageOrBuild(plan, service.id, buildContext, 'deploy/Dockerfile', { SERVICE: service.id }),
       restart: 'unless-stopped',
+      // server/shutdown.ts lets running work finish for 25 seconds; Docker's 10 would cut it off.
+      stop_grace_period: '30s',
       environment: env,
-      // With the company's mail server, its root (certs/ca.crt, SMTP_CA_FILE=/certs/ca.crt)
-      // may be what signed that server's certificate.
-      volumes: service.id === 'ps-03-notification-hub' && plan.mail === 'smtp' ? [`${volume}:/data`, `./${CERT_DIR}:/certs:ro`] : [`${volume}:/data`],
+      // With the company's mail server, the company's own root (SMTP_CA_FILE=/certs/ca.crt)
+      // may be what signed that server's certificate. That folder only: MAIL_CA_DIR.
+      volumes: service.id === 'ps-03-notification-hub' && plan.mail === 'smtp' ? [`${volume}:/data`, `./${MAIL_CA_DIR}:/certs:ro`] : [`${volume}:/data`],
+      ...FENCE,
       healthcheck: HEALTHCHECK(service.defaultPort, '/api/ready'),
       networks: ['platform'],
       ...(env.IDENTITY_URL ? { depends_on: ['ps01'] } : {}),
       // Browsers must never slow 0815 down (AI-AGENTS-BROWSER § 6): PS-13 gets
       // a hard ceiling of its own, and Chromium the shared memory it needs —
       // Docker's 64 MB default makes pages crash rather than slow.
-      // Chromium runs as root without its own sandbox there, so the container
-      // is the fence: no capabilities, no privilege gained by any child.
+      // Its /tmp stays on the container's disk rather than in memory: every
+      // browser keeps its profile and downloads there until its session ends.
       ...(service.id === 'ps-13-browser'
-        ? { mem_limit: `${browserMemoryMb(Number(env.BROWSER_MAX_SESSIONS ?? DEFAULT_BROWSERS))}m`, cpus: 1.5, shm_size: '1gb', cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] }
+        ? { mem_limit: `${browserMemoryMb(Number(env.BROWSER_MAX_SESSIONS ?? DEFAULT_BROWSERS))}m`, cpus: 1.5, shm_size: '1gb', read_only: false, tmpfs: [] }
         : {}),
       // PS-14 is the engine's only client, over a network of their own.
       ...(service.id === LOCAL_AI ? { networks: ['platform', 'local-ai'], depends_on: [...(env.IDENTITY_URL ? ['ps01'] : []), ENGINE_NAME] } : {}),
@@ -1058,7 +1267,7 @@ export function renderCompose(plan, buildContext) {
     // has no authentication at all. Not internal — PS-14 has it download the
     // model from the engine's registry — and no port is published.
     services[ENGINE_NAME] = {
-      image: ENGINE_IMAGE,
+      image: plan.offline ? ENGINE_IMAGE : `${ENGINE_IMAGE}@${ENGINE_DIGEST}`,
       restart: 'unless-stopped',
       environment: {
         // One model in memory and one answer at a time: PS-14's queue orders
@@ -1100,8 +1309,11 @@ export function renderCompose(plan, buildContext) {
     services[subdomain] = {
       ...imageOrBuild(plan, mod.id, buildContext, 'deploy/module.Dockerfile', { MODULE: mod.id }),
       restart: 'unless-stopped',
+      // server/shutdown.ts lets running work finish for 25 seconds; Docker's 10 would cut it off.
+      stop_grace_period: '30s',
       environment: env,
       volumes,
+      ...FENCE,
       healthcheck: HEALTHCHECK(mod.defaultPort, '/api/ready'),
       networks: ['platform'],
       ...(dependsOn.length > 0 || sourceSubdomain ? { depends_on: depends } : {}),
@@ -1117,7 +1329,7 @@ export function renderCompose(plan, buildContext) {
   if (tls === 'internal') caddyVolumes.push(`./${CADDY_CA_DIR}:/data/caddy/pki/authorities/local`);
   const publish = (port) => (plan.bind ? `${plan.bind}:${port}:${port}` : `${port}:${port}`);
   services.caddy = {
-    image: 'caddy:2-alpine',
+    image: thirdPartyRef('caddy', { byTag: plan.offline }),
     restart: 'unless-stopped',
     ports: [publish(80), publish(443)],
     environment: {
@@ -1125,6 +1337,14 @@ export function renderCompose(plan, buildContext) {
       ...(tls === 'acme' ? { ACME_EMAIL: '${ACME_EMAIL}' } : {}),
     },
     volumes: caddyVolumes,
+    // Root, but only for the two ports below 1024 and to read what the
+    // operator made private in the stack folder (certs/, mode 700).
+    read_only: true,
+    tmpfs: ['/tmp'],
+    mem_limit: '512m',
+    cap_drop: ['ALL'],
+    cap_add: ['NET_BIND_SERVICE', 'DAC_OVERRIDE'],
+    security_opt: ['no-new-privileges:true'],
     networks: ['platform'],
     depends_on: [...plan.services.map((s) => s.name), ...plan.modules.map((m) => m.subdomain)],
   };
@@ -1132,21 +1352,26 @@ export function renderCompose(plan, buildContext) {
   if (plan.needsTicker) {
     const urls = plan.tickTargets.map((s) => `${internalUrlOf(s)}/api/tick`).join(' ');
     services.ticker = {
-      // A version, not :latest: an offline bundle and the release's image scan
-      // must mean the same bytes on every host.
-      image: 'curlimages/curl:8.24.0',
+      image: thirdPartyRef('curlimages/curl', { byTag: plan.offline }),
       restart: 'unless-stopped',
       environment: { SERVICE_TOKEN: '${STACK_TICKER_TOKEN}' },
       networks: ['platform'],
       depends_on: plan.tickTargets.map(composeNameOf),
+      mem_limit: '64m',
+      cap_drop: ['ALL'],
       entrypoint: ['/bin/sh', '-c'],
+      // One loop per service, and an end to each call: in one loop, a service
+      // that took the connection and never answered stopped everybody's clock,
+      // and mail lay still because a workflow hung. The trap, because a shell
+      // that is a container's first process ignores SIGTERM otherwise.
       command: [
-        `while true; do\n` +
-          `  for url in ${urls}; do\n` +
-          `    curl -fsS -X POST "$$url" -H "X-Service-Token: $$SERVICE_TOKEN" >/dev/null || echo "tick failed: $$url"\n` +
-          `  done\n` +
+        `trap 'exit 0' TERM INT\n` +
+          `beat() { while true; do\n` +
+          `  curl -fsS -m 300 -X POST "$$1" -H "X-Service-Token: $$SERVICE_TOKEN" >/dev/null || echo "tick failed: $$1"\n` +
           `  sleep 60\n` +
-          `done\n`,
+          `done; }\n` +
+          `for url in ${urls}; do beat "$$url" & done\n` +
+          `wait\n`,
       ],
     };
   }
@@ -1159,7 +1384,7 @@ export function renderCompose(plan, buildContext) {
   // their liveness is probed through blackbox-exporter against /api/ready —
   // the same endpoint the healthchecks use.
   services.prometheus = {
-    image: 'prom/prometheus:v2.53.0',
+    image: thirdPartyRef('prom/prometheus', { byTag: plan.offline }),
     profiles: ['monitoring'],
     restart: 'unless-stopped',
     volumes: ['./monitoring:/etc/prometheus:ro', 'prometheus-data:/prometheus'],
@@ -1168,13 +1393,16 @@ export function renderCompose(plan, buildContext) {
       '--storage.tsdb.path=/prometheus',
       '--storage.tsdb.retention.time=30d',
     ],
+    // For the SSH tunnel of the README, on this host alone. Not 9090: Cockpit has it on many servers.
+    ports: ['127.0.0.1:19090:9090'],
     networks: ['platform'],
   };
   services.alertmanager = {
-    image: 'prom/alertmanager:v0.27.0',
+    image: thirdPartyRef('prom/alertmanager', { byTag: plan.offline }),
     profiles: ['monitoring'],
     restart: 'unless-stopped',
     volumes: ['./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro', 'alertmanager-data:/alertmanager'],
+    ports: ['127.0.0.1:19093:9093'],
     networks: ['platform'],
     // The `ops` token PS-03 accepts alerts with, written to a file at start —
     // never into alertmanager.yml, which is meant to be edited and shared.
@@ -1186,12 +1414,48 @@ export function renderCompose(plan, buildContext) {
     ],
   };
   services.blackbox = {
-    image: 'prom/blackbox-exporter:v0.25.0',
+    image: thirdPartyRef('prom/blackbox-exporter', { byTag: plan.offline }),
     profiles: ['monitoring'],
     restart: 'unless-stopped',
     volumes: ['./monitoring/blackbox.yml:/etc/blackbox_exporter/config.yml:ro'],
     networks: ['platform'],
   };
+
+  // The host's disks, and the age of the last backup (backup.mjs leaves it in
+  // monitoring/textfile). Nothing else of the host: no processes, no network,
+  // and the file system read-only as the image's unprivileged user.
+  services['node-exporter'] = {
+    image: thirdPartyRef('prom/node-exporter', { byTag: plan.offline }),
+    profiles: ['monitoring'],
+    restart: 'unless-stopped',
+    volumes: ['/:/host:ro,rslave', `./${TEXTFILE_DIR}:/textfile:ro`],
+    command: [
+      '--path.rootfs=/host',
+      '--collector.disable-defaults',
+      '--collector.filesystem',
+      '--collector.textfile',
+      '--collector.textfile.directory=/textfile',
+    ],
+    networks: ['platform'],
+  };
+  for (const [name, limit] of Object.entries({ prometheus: '1g', alertmanager: '256m', blackbox: '256m', 'node-exporter': '128m' })) {
+    services[name].mem_limit = limit;
+    services[name].cap_drop = ['ALL'];
+  }
+
+  // PS-13 shows whatever website an agent is sent to, so it gets a network of
+  // its own: should a page ever break out of Chromium and past the service's
+  // proxy, it finds those who drive the browser there, and not the services
+  // that hold the company's data. On it: whoever is told BROWSER_URL, what
+  // PS-13 itself is told to call, and what fronts or measures it.
+  const browser = plan.services.find(({ service }) => service.id === 'ps-13-browser');
+  if (browser) {
+    const url = internalUrlOf(browser.service);
+    const told = [...plan.services, ...plan.modules.map((m) => ({ name: m.subdomain, env: m.env }))].filter(({ env }) => env.BROWSER_URL === url).map(({ name }) => name);
+    const calls = plan.services.filter(({ service, name }) => name !== browser.name && Object.values(browser.env).includes(internalUrlOf(service))).map(({ name }) => name);
+    services[browser.name].networks = ['browser'];
+    for (const name of new Set([...told, ...calls, 'caddy', 'prometheus'])) services[name].networks = [...services[name].networks, 'browser'];
+  }
 
   const volumes = {};
   for (const { volume } of plan.services) volumes[volume] = {};
@@ -1204,6 +1468,15 @@ export function renderCompose(plan, buildContext) {
   volumes['prometheus-data'] = {};
   volumes['alertmanager-data'] = {};
 
+  // Every container, ours or not: a bounded log, and no program that gains
+  // rights its container did not start with.
+  for (const service of Object.values(services)) {
+    service.logging = LOGGING;
+    service.security_opt ??= ['no-new-privileges:true'];
+    if (service.tmpfs?.length === 0) delete service.tmpfs;
+    if (service.read_only === false) delete service.read_only;
+  }
+
   // Offline, a missing image is an error at once rather than a pull that
   // hangs on a network that is not there.
   if (plan.offline) for (const service of Object.values(services)) if (service.image) service.pull_policy = 'never';
@@ -1212,7 +1485,7 @@ export function renderCompose(plan, buildContext) {
     {
       name: `0815-${plan.customer}`,
       services,
-      networks: plan.localModel ? { platform: {}, 'local-ai': {} } : { platform: {} },
+      networks: { platform: {}, ...(plan.localModel ? { 'local-ai': {} } : {}), ...(browser ? { browser: {} } : {}) },
       volumes,
     },
     {
@@ -1313,7 +1586,7 @@ const ALERT_RULES = [
     for: '30m',
     severity: 'warning',
     summary: 'PS-08 has payments stuck in processing',
-    description: 'Intents have been processing for half an hour: the PSP webhook may not be arriving.',
+    description: 'PS-08 has not been able to ask the payment provider about open payments: check `docker compose logs ps08`, the Stripe key and the way out to api.stripe.com. On the mock provider it means the ticker is gone.',
   },
   {
     service: 'ps-12-banking',
@@ -1382,8 +1655,21 @@ const ALERT_RULES = [
   },
 ];
 
+/**
+ * How long before its end a certificate is worth a message: when whoever or
+ * whatever renews it is late, and early enough to do something about it.
+ * `files` is renewed by a person. Let's Encrypt certificates are renewed by
+ * Caddy with a third of their life left, so ten days means it has been failing
+ * for a while. Caddy's own live twelve hours and are renewed with four left.
+ */
+const CERT_WARNING = {
+  acme: { seconds: 10 * 86_400, text: 'Caddy should have renewed it long ago: check `docker compose logs caddy`, that port 80 and 443 are reachable from the internet, and the DNS records.' },
+  files: { seconds: 21 * 86_400, text: 'Nobody renews it but the company: put the new certificate and key into certs/, re-run the check (README.md), then `docker compose restart caddy`.' },
+  internal: { seconds: 3_600, text: 'Caddy signs these itself every few hours and has stopped: check `docker compose logs caddy` and that certs/caddy-ca/ is writable.' },
+};
+
 /** Rules every stack gets, whatever it contains. */
-const BASE_RULES = `      - alert: ContainerDown
+const baseRules = (plan) => `      - alert: ContainerDown
         expr: up{job="platform-services"} == 0
         for: 3m
         labels: { severity: critical }
@@ -1392,7 +1678,7 @@ const BASE_RULES = `      - alert: ContainerDown
           description: "The container is down, or its port is unreachable from the monitoring network."
 
       - alert: NotReady
-        expr: probe_success == 0
+        expr: probe_success{job="readiness"} == 0
         for: 3m
         labels: { severity: critical }
         annotations:
@@ -1405,7 +1691,55 @@ const BASE_RULES = `      - alert: ContainerDown
         labels: { severity: warning }
         annotations:
           summary: "{{ $labels.service }} is returning 5xx"
-          description: "Requests have been failing for ten minutes. Check the container's logs — every request is logged as one JSON line with a request id."`;
+          description: "Requests have been failing for ten minutes. Check the container's logs — every request is logged as one JSON line with a request id."
+
+      - alert: NotServedOverHttps
+        expr: probe_success{job="certificates"} == 0
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} is not reachable through Caddy"
+          description: "The containers may well be healthy: Caddy is down, or it has no certificate for this name. Check the caddy container's logs."
+
+      - alert: CertificateExpiring
+        expr: probe_ssl_earliest_cert_expiry{job="certificates"} - time() < ${CERT_WARNING[plan.tls ?? 'acme'].seconds}
+        for: 15m
+        labels: { severity: critical }
+        annotations:
+          summary: "The certificate of {{ $labels.instance }} is about to expire"
+          description: "Every browser refuses the stack once it has. ${CERT_WARNING[plan.tls ?? 'acme'].text}"
+
+      - alert: DiskFillingUp
+        expr: node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|iso9660"} / node_filesystem_size_bytes < 0.15
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          summary: "Less than 15 % free on {{ $labels.mountpoint }}"
+          description: "When it is full, no database of the stack can write any more and the backup fails with it. Look at old images (docker image prune) and restore-* folders first."
+
+      - alert: DiskAlmostFull
+        expr: node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|iso9660"} / node_filesystem_size_bytes < 0.05
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Less than 5 % free on {{ $labels.mountpoint }}"
+          description: "The databases stop writing when it is full. Make room now."
+
+      - alert: BackupOverdue
+        expr: time() - stack_backup_last_success_timestamp_seconds > 129600
+        for: 15m
+        labels: { severity: critical }
+        annotations:
+          summary: "No successful backup for more than 36 hours"
+          description: "The nightly run failed or did not run at all. Check backup-status.json and backup.log in the stack folder, and the cron line."
+
+      - alert: BackupNeverRan
+        expr: absent(stack_backup_last_success_timestamp_seconds)
+        for: 2160m
+        labels: { severity: critical }
+        annotations:
+          summary: "This stack has never been backed up"
+          description: "Set a target (README.md, Backups) and the nightly cron line. Until then a broken disk takes everything with it."`;
 
 export function renderPrometheus(plan) {
   const scrape = plan.services.map(({ name, service }) => `${name}:${service.defaultPort}`);
@@ -1413,15 +1747,25 @@ export function renderPrometheus(plan) {
     ...plan.services.map(({ name, service }) => `http://${name}:${service.defaultPort}/api/ready`),
     ...plan.modules.map(({ subdomain, mod }) => `http://${subdomain}:${mod.defaultPort}/api/ready`),
   ];
+  // Every name a browser asks for, each with a certificate of its own.
+  const names = [
+    ...plan.modules.map(({ url }) => `${url}/api/ready`),
+    ...plan.services.slice(0, 1).map(({ service }) => `https://${plan.domain}${service.routePrefix}/api/ready`),
+  ];
   return `# GENERATED by deploy/provision.mjs on ${plan.generatedAt} — do not hand-edit.
 #
-# Two jobs, because the two halves of the stack expose different things:
+# What is asked, and by which way:
 #   platform-services — the services publish Prometheus metrics themselves
 #                       (request counters plus domain gauges: queue depths,
 #                       dead letters, the audit chain verdict).
 #   readiness         — the modules publish no Prometheus metrics, so their
 #                       health is probed through blackbox-exporter against the
 #                       same /api/ready the container healthcheck uses.
+#   certificates      — the same question the way a browser asks it: through
+#                       Caddy, under the public name, for the certificate's
+#                       end. Asked of the caddy container itself, because the
+#                       public address may not be reachable from inside.
+#   host              — the server's disks and the age of the last backup.
 global:
   scrape_interval: 30s
   evaluation_interval: 30s
@@ -1455,6 +1799,32 @@ ${probes.map((t) => `          - '${t}'`).join('\n')}
         target_label: instance
       - target_label: __address__
         replacement: blackbox:9115
+
+  - job_name: certificates
+    metrics_path: /probe
+    scrape_interval: 5m
+    params:
+      module: [https_name]
+    static_configs:
+      - targets:
+${names.map((t) => `          - '${t}'`).join('\n')}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+      - source_labels: [__address__]
+        regex: 'https://([^/]+)/.*'
+        target_label: __param_hostname
+      - source_labels: [__address__]
+        regex: 'https://[^/]+(/.*)'
+        target_label: __param_target
+        replacement: 'https://caddy$1'
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  - job_name: host
+    static_configs:
+      - targets:
+          - 'node-exporter:9100'
 `;
 }
 
@@ -1482,7 +1852,7 @@ export function renderAlerts(plan) {
 groups:
   - name: platform
     rules:
-${BASE_RULES}${rendered}
+${baseRules(plan)}${rendered}
 `;
 }
 
@@ -1537,8 +1907,11 @@ ${plan.services.some((s) => s.service.id === 'ps-03-notification-hub') ? `  - na
 export function renderBlackbox(plan) {
   return `# GENERATED by deploy/provision.mjs on ${plan.generatedAt} — do not hand-edit.
 #
-# One probe: does /api/ready answer 200? That is what "this module is usable"
+# http_2xx: does /api/ready answer 200? That is what "this module is usable"
 # means here — the endpoint reports 503 while schema migrations are pending.
+# https_name: the same through Caddy. The certificate is not checked against a
+# trust store (the company's own authority is in none here): what matters is
+# when it ends, and that must still be reported once it has.
 modules:
   http_2xx:
     prober: http
@@ -1546,6 +1919,15 @@ modules:
     http:
       valid_status_codes: [200]
       preferred_ip_protocol: ip4
+  https_name:
+    prober: http
+    timeout: 10s
+    http:
+      valid_status_codes: [200]
+      preferred_ip_protocol: ip4
+      fail_if_not_ssl: true
+      tls_config:
+        insecure_skip_verify: true
 `;
 }
 
@@ -1554,15 +1936,19 @@ export function renderEnv(plan) {
     `# GENERATED by deploy/provision.mjs on ${plan.generatedAt}.`,
     `# Secrets for the "${plan.customer}" stack — freshly generated, unique to it.`,
     '#',
-    "# This file is the stack's key material. Keep it out of version control and",
-    '# back it up separately from the volumes: losing it costs you the sessions',
-    '# and the machine tokens, not the data.',
+    "# This file is the stack's key material. Keep it out of version control. The",
+    '# archives of backup.mjs hold a copy; without one, losing it ends every session',
+    '# and machine token — and for good what was encrypted with the keys in here:',
+    '# the bank keys of PS-12 (a new subscriber with the bank), the credentials of',
+    '# the connectors in PS-05 and of the model providers in PS-04.',
     '',
     '# ── Customer settings ────────────────────────────────────────────────',
   ];
   for (const [name, value] of Object.entries(plan.settings)) {
     const hint = value === PLACEHOLDER ? PLACEHOLDER_HINTS[name] : undefined;
     if (hint) lines.push(`# ${hint}`);
+    const kept = RETENTION_SETTINGS.find((r) => r.name === name);
+    if (kept) lines.push(`# days to keep ${kept.what}`);
     lines.push(`${name}=${formatEnvValue(name, value)}`);
   }
 
@@ -1576,12 +1962,19 @@ export function renderEnv(plan) {
     '# stack; nothing else holds it.',
     ...machine.map((name) => `${name}=${plan.secrets[name]}`),
   );
-  if (plan.secrets.PEER_TOKEN !== undefined) {
+  // Every token a module is asked with, by its hash: the modules' own, and the
+  // operator's, whose token stands with the machine tokens above.
+  const asking = [...new Set([...planPeers(plan.modules.map(({ mod }) => mod)).values()].flat().map(({ tokenVar }) => tokenVar))];
+  const hashOf = (name) => `${name}_SHA256=${createHash('sha256').update(plan.secrets[name]).digest('hex')}`;
+  if (asking.length > 0) {
     lines.push(
       '',
-      '# ── Module-to-module token (summaries, transfers, shell handoff) ─────',
-      '# Held only by modules that call or are called by another module here.',
-      `PEER_TOKEN=${plan.secrets.PEER_TOKEN}`,
+      '# ── Who may ask a module (summaries, transfers, sign-in, a person\u2019s data) ─',
+      '# One token per calling module, and the operator\u2019s from above. Whom it asks',
+      '# holds only the SHA-256 and what the caller may ask for (PEER_CALLERS in',
+      '# docker-compose.yml). To rotate one, replace the token and its _SHA256 line',
+      '# and restart: printf %s "$TOKEN" | sha256sum',
+      ...asking.flatMap((name) => (name.startsWith('STACK_') ? [hashOf(name)] : [`${name}=${plan.secrets[name]}`, hashOf(name)])),
     );
   }
 
@@ -1596,6 +1989,18 @@ export function renderEnv(plan) {
     for (const name of mod.env.secrets) lines.push(`${prefix}${name}=${plan.secrets[`${prefix}${name}`]}`);
   }
 
+  const extras = Object.entries(plan.extras ?? {});
+  if (extras.length > 0) {
+    lines.push(
+      '',
+      '# ── Not used by this selection, kept ─────────────────────────────────',
+      '# Keys of services and modules that are not in the stack now — their volumes',
+      '# still hold data only these keys open — and lines you added yourself.',
+      '# Remove one only together with the data it belongs to.',
+      ...extras.map(([name, value]) => `${name}=${value}`),
+    );
+  }
+
   if (plan.placeholders.length > 0) {
     lines.push(
       '',
@@ -1605,6 +2010,18 @@ export function renderEnv(plan) {
   }
   return `${lines.join('\n')}\n`;
 }
+
+/**
+ * What of a service the outside has to reach, whoever may administer it
+ * (--admin-from): people sign in at PS-01; PS-05 and PS-08 are called back by
+ * other companies' servers and by a browser returning from them. Nobody out
+ * there needs the rest — modules talk to services inside.
+ */
+export const PUBLIC_PATHS = {
+  'ps-01-identity': '*',
+  'ps-05-integration-hub': '/oauth/* /api/webhooks/*',
+  'ps-08-payments': '/api/webhooks/*',
+};
 
 export function renderCaddyfile(plan) {
   const tls = plan.tls ?? 'acme';
@@ -1645,6 +2062,11 @@ export function renderCaddyfile(plan) {
       `# ${mod.n} ${mod.title}`,
       `${subdomain}.{$PLATFORM_DOMAIN} {`,
       ...siteTls,
+      // A list of a few hundred projects is half a megabyte of JSON, and 25 KB
+      // of it in transit. Modules only: there a page of another site cannot ask
+      // with the person's cookie (SameSite=Lax), so the length of an answer
+      // tells it nothing (BREACH); the sign-in pages below go out as they are.
+      '\tencode zstd gzip',
       `\treverse_proxy ${subdomain}:${mod.defaultPort}`,
       '}',
       '',
@@ -1653,7 +2075,24 @@ export function renderCaddyfile(plan) {
 
   lines.push('# Platform Services, on subpaths of the bare domain.', '{$PLATFORM_DOMAIN} {', ...siteTls);
   for (const { service, name } of plan.services) {
-    lines.push(`\thandle_path ${service.routePrefix}/* {`, `\t\treverse_proxy ${name}:${service.defaultPort}`, '\t}');
+    lines.push(
+      `\thandle_path ${service.routePrefix}/* {`,
+      // Prometheus and the ticker ask inside; from outside, how many payments
+      // failed is nobody's business. With /*, as the service reads a trailing slash too.
+      '\t\t@inside path /api/metrics /api/metrics/* /api/tick /api/tick/*',
+      '\t\trespond @inside 404',
+      ...(plan.adminFrom?.length && PUBLIC_PATHS[service.id] !== '*'
+        ? [
+            '\t\t@elsewhere {',
+            ...(PUBLIC_PATHS[service.id] ? [`\t\t\tnot path ${PUBLIC_PATHS[service.id]}`] : []),
+            `\t\t\tnot remote_ip ${plan.adminFrom.join(' ')}`,
+            '\t\t}',
+            '\t\trespond @elsewhere "This address is open to the company\u2019s administration only." 403',
+          ]
+        : []),
+      `\t\treverse_proxy ${name}:${service.defaultPort}`,
+      '\t}',
+    );
   }
   lines.push(`\trespond "0815software platform — ${plan.customer}" 200`, '}', '');
   return lines.join('\n');
@@ -1674,7 +2113,9 @@ export function renderManifest(plan) {
       offline: plan.offline === true,
       tls: plan.tls ?? 'acme',
       bind: plan.bind ?? null,
+      adminFrom: plan.adminFrom ?? null,
       mail: plan.mail ?? 'none',
+      browsers: Number(plan.services.find(({ service }) => service.id === 'ps-13-browser')?.env.BROWSER_MAX_SESSIONS ?? 0) || null,
       images: plan.images,
       ticker: plan.needsTicker,
       modules: plan.modules.map(({ mod, subdomain, url, sourceOf, sourceViewsOnly, peers }) => ({
@@ -1812,12 +2253,39 @@ Mail goes out through the company's own mail server (PS-03, \`SMTP_*\` in \`.env
 - \`MAIL_FROM\` — the sender, e.g. \`Firma GmbH <rechnung@firma.de>\`: an address
   the server lets this account send as;
 - \`SMTP_CA_FILE=/certs/ca.crt\` — when the company's own authority signed the
-  mail server's certificate: put its root into \`${COMPANY_CA_FILE}\`.
+  mail server's certificate: put its root into \`${MAIL_CA_FILE}\`, readable for
+  everyone (\`chmod 644\`). PS-03 sees that one folder, none of the private keys
+  beside it.
 
 PS-03 refuses to start on a half configuration, so a mistake shows in
 \`docker compose logs ps03\` at once rather than as invoices that never arrive.
 A mail the server rejects for good (an unknown recipient) is marked dead with
 the server's reason; one it defers is tried again.
+
+`;
+}
+
+function renderPayments(plan) {
+  const ps08 = plan.services.find(({ service }) => service.id === 'ps-08-payments');
+  if (!ps08) return '';
+  return `## Online payments
+
+Until \`STRIPE_SECRET_KEY\` is set in \`.env\`, PS-08 runs on its **mock provider**:
+payments settle by themselves and no money moves. For real ones:
+
+1. In the Stripe dashboard switch on the payment methods customers may use, and
+   copy the secret key (\`sk_live_…\`, or \`sk_test_…\` to try it) to \`STRIPE_SECRET_KEY\`.
+2. Add a webhook endpoint \`https://${plan.domain}${ps08.service.routePrefix}/api/webhooks/stripe\` for
+   \`checkout.session.completed\`, \`checkout.session.async_payment_succeeded\`,
+   \`checkout.session.async_payment_failed\`, \`checkout.session.expired\`,
+   \`payment_intent.succeeded\`, \`refund.created\`, \`refund.updated\`, \`refund.failed\`, and
+   copy its signing secret (\`whsec_…\`) to \`WEBHOOK_SECRET_STRIPE\`.
+3. \`docker compose up -d\`. PS-08 needs the way out to \`api.stripe.com\`.
+
+Without the webhook — in a company network Stripe cannot reach this host — leave
+\`WEBHOOK_SECRET_STRIPE\` blank: the ticker asks Stripe about open payments every
+minute. Only refunds made by hand in the Stripe dashboard then go unnoticed;
+make them here instead.
 
 `;
 }
@@ -1915,6 +2383,13 @@ to phones and anything else that leaves the network are listed in
   return lines.join('\n');
 }
 
+/** The setup image as this stack names it: pinned where the release said how, by tag in a bundle. */
+function setupImageOf(plan) {
+  return plan.images.digests?.[SETUP_IMAGE] && !plan.offline
+    ? imageRef(SETUP_IMAGE, plan.images)
+    : imageRef(SETUP_IMAGE, { version: plan.images.version, registry: plan.images.registry });
+}
+
 export function renderReadme(plan) {
   const table = (rows) => rows.map((cells) => `| ${cells.join(' | ')} |`).join('\n');
   const credRows = plan.modules
@@ -1934,6 +2409,8 @@ GENERATED by \`deploy/provision.mjs\` on ${plan.generatedAt}. The selection live
 in [\`manifest.json\`](./manifest.json); re-run the generator to change it and
 edit \`.env\` to change values. \`docker-compose.yml\` and \`Caddyfile\` are
 generated artifacts — hand edits are lost on the next run.
+\`VERFAHRENSDOKUMENTATION.md\` is the technical half of the procedure documentation
+a tax audit asks for (GoBD): keep every dated version of it.
 
 One stack for one customer — see
 [\`docs/DEPLOYMENT-MODEL.md\`](../../docs/DEPLOYMENT-MODEL.md).
@@ -2061,9 +2538,12 @@ ${
     : ''
 }${
     localModules.length > 0
-      ? `\n\n${localModules.map(({ mod }) => mod.n).join(', ')} keep their own identity model and do not use PS-01 (docs/PLATFORM-READINESS.md, item C1).`
+      ? `\n\n${localModules.map(({ mod }) => mod.n).join(', ')} keep their own identity model and do not use PS-01 (docs/PLATFORM-READINESS.md, item C1). Where one of them keeps accounts of its own, its password above creates the first administrator on the first start and is read only then: change it after signing in, and add everyone else in the module.`
       : ''
   }
+
+Every module starts empty: a production stack loads no example data and no demo
+accounts.
 
 Platform Service operator consoles use \`admin\` with the per-service
 \`PS**_ADMIN_PASSWORD\` from \`.env\`.
@@ -2072,48 +2552,58 @@ Platform Service operator consoles use \`admin\` with the per-service
 
 Every service and module ships security headers, a default-deny CORS policy and
 per-IP rate limits (\`server/hardening.ts\`). HSTS is on automatically because
-these containers run \`NODE_ENV=production\`. To tune them, add to \`.env\` and
-reference from \`docker-compose.yml\`:
+these containers run \`NODE_ENV=production\`. To tune them, set them in a
+\`docker-compose.override.yml\` beside this file, which Compose reads by itself
+and the generator never writes (\`docker-compose.yml\` it does):
 \`RATE_LIMIT_RPM\` (default 600), \`LOGIN_RATE_LIMIT_RPM\` (20),
 \`CORS_ORIGINS\` (empty = same-origin only), \`REQUEST_TIMEOUT_MS\` (30000).
+A value you do not want in that file goes into \`.env\` and is named there as
+\`\${NAME}\`: lines you add to \`.env\` are kept by \`--keep-secrets\`.
 
 Optional per-module settings with working defaults are listed in each module's
 \`.env.example\`; a value absent from this stack's \`.env\` simply keeps its
 default.
 
-${renderMail(plan)}${renderEgress(plan)}## Monitoring
+${renderMail(plan)}${renderPayments(plan)}${renderEgress(plan)}## Monitoring
 
 \`\`\`sh
 $EDITOR monitoring/alertmanager.yml     # put a real receiver in first
 docker compose --profile monitoring up -d
 \`\`\`
 
-Prometheus, Alertmanager and blackbox-exporter are generated into
+Prometheus, Alertmanager, blackbox-exporter and node-exporter are generated into
 \`monitoring/\` and start only with that profile, so they cost nothing until you
 want them. What they watch:
 
 - **every service's own metrics** (\`/api/metrics\`): request counters plus the
   domain gauges — queue depths, dead letters, and PS-07's chain verdict;
 - **every service AND module's readiness** (\`/api/ready\`, probed through
-  blackbox-exporter, since the modules publish no Prometheus metrics).
+  blackbox-exporter, since the modules publish no Prometheus metrics);
+- **every public name through Caddy**: is it served, and when does its
+  certificate end;
+- **the host's disks**, read-only and without privileges, and the **age of the
+  last successful backup**.
 
 The rules in \`monitoring/alerts.yml\` are generated for THIS selection — a rule
 watching a metric no service here publishes would never fire, and silence that
 looks like health is worse than no rule. They cover a container being down or
-unready, sustained 5xx, and the failures that are otherwise invisible: a queue
+unready, sustained 5xx, and the failures that are otherwise invisible: a disk
+filling up, a certificate nobody renewed, a backup that has not run, a queue
 that stops draining (the ticker died and mail is quietly not going out), dead
 letters, payments stuck in processing, and an audit chain that no longer
 verifies.
 
 \`monitoring/alertmanager.yml\` is the one file here you are meant to edit: it
-ships with a placeholder receiver. Point it at your mail provider or a webhook
+ships with a placeholder receiver, and once that is replaced a re-provision
+leaves the file alone. Point it at your mail provider or a webhook
 you actually carry a pager on — deliberately **not** at PS-03 in this stack,
 because an alerting path that runs through the system it watches goes quiet
 exactly when you need it.
 
-Neither Prometheus nor Alertmanager is exposed through Caddy. Reach them over
-an SSH tunnel (\`ssh -L 9090:localhost:9090\`) — they have no authentication of
-their own.
+Neither Prometheus nor Alertmanager is exposed through Caddy: they have no
+authentication of their own, and listen on this host alone. Reach them through
+an SSH tunnel — \`ssh -L 19090:localhost:19090 -L 19093:localhost:19093 <host>\`,
+then http://localhost:19090 (Prometheus) and http://localhost:19093 (Alertmanager).
 
 ## Backups
 
@@ -2186,7 +2676,13 @@ node <repo>/deploy/backup.mjs restore "$(pwd)" --apply --yes    # …and write i
 \`\`\``
 }
 
-Full runbook: \`docs/BACKUP-RESTORE.md\` in the repository.
+It is all or nothing: if one service cannot be written, every one goes back to
+the data it had. **Before anybody works in a restored stack**, do what the
+archive cannot know: move the number ranges past the last invoice, credit note,
+offer and order sent since, and compare open payment runs with the bank
+statement — otherwise numbers go out twice and suppliers are paid twice.
+
+Full runbook, with the commands: \`docs/BACKUP-RESTORE.md\` in the repository.
 ${
   plan.services.some(({ service }) => service.secrets.includes('EBICS_KEY_SECRET'))
     ? `
@@ -2224,13 +2720,18 @@ keep them until the new one has run for a while.`
     : plan.images
     ? `Back up first: migrations apply on boot and only go forward, so going back
 to the previous images means restoring the backup taken before the upgrade
-(\`deploy/backup.mjs restore\`), not just the older tag. Then re-provision
+(\`deploy/backup.mjs restore\`), not just the older tag — an older build
+refuses to start on a database a newer one has upgraded. Then re-provision
 with the new \`--image-version\` (and \`--force --keep-secrets\`${plan.images.digests ? ', and \`--image-digests images-<new version>.json\` from that release — the pins of this one do not carry over to another version' : ''}), and:
 
 \`\`\`sh
 docker compose pull && docker compose up -d
 \`\`\``
-    : `\`\`\`sh
+    : `Back up first (\`node <repo>/deploy/backup.mjs run\`): migrations apply on boot and
+only go forward. Going back to the older checkout means restoring that backup —
+an older build refuses to start on a database a newer one has upgraded.
+
+\`\`\`sh
 cd <repo> && git pull
 cd ${'`'}dirname this file${'`'} && docker compose up -d --build
 \`\`\`
@@ -2240,7 +2741,9 @@ customer forward is pull + rebuild + restart.`
 } If the module selection changed,
 re-run \`deploy/provision.mjs\` with \`--force --keep-secrets\` — it regenerates
 \`docker-compose.yml\` and \`Caddyfile\` and keeps every secret of the
-existing \`.env\`.${
+existing \`.env\`, also of a service you leave out. Options you do not repeat
+(\`--mail\`, \`--tls\`, \`--org\` …) stay as they are, and the \`.env\` it replaces
+remains as \`.env.<time>\`.${
   plan.services.some(({ service }) => service.secrets.includes('EBICS_KEY_SECRET'))
     ? ` **\`--force\` without \`--keep-secrets\` generates a fresh
 value for every secret, \`PS12_EBICS_KEY_SECRET\` included — copy the running
@@ -2249,13 +2752,58 @@ are gone.**`
     : ''
 }
 
-## Decommissioning
+## When somebody asks for their data
+
+"Send me everything you hold about me" (Art. 15 GDPR) has to be answered within a
+month. One command asks every service and every module of this stack:
 
 \`\`\`sh
-docker compose down -v
+${
+  plan.images
+    ? `docker run --rm${plan.offline ? ' --pull never' : ''} --user "$(id -u):$(id -g)" -v "$PWD:/stack"${plan.tls === 'internal' ? ` -e NODE_EXTRA_CA_CERTS=/stack/${CADDY_ROOT_FILE}` : ''} \\
+  ${setupImageOf(plan)} export-subject \\
+  --manifest /stack/manifest.json --subject ada@example.com \\
+  --also DE89370400440532013000 --also "Ada Example" --out /stack/subject-ada`
+    : `${plan.tls === 'internal' ? `NODE_EXTRA_CA_CERTS=${CADDY_ROOT_FILE} ` : ''}node <repo>/deploy/export-subject.mjs --manifest manifest.json --subject ada@example.com \\
+  --also DE89370400440532013000 --also "Ada Example" --out subject-ada`
+}
 \`\`\`
 
-All of this customer's data is on those volumes, so that is the whole erasure.
+The folder then holds \`report.json\` and the files, readable by you alone. Before
+it goes out:
+
+1. **Nothing missing.** The command fails while a source could not be asked, and
+   names it (\`gaps\` in the report). Run it again into a new folder.
+2. **Read \`check_by_hand\`** in each module's answer: records that carry only the
+   same name, internal notes, free text that may name somebody else. Whether they
+   belong into the answer is for a person to decide.
+3. **Make sure who is asking**, send it safely, and delete the folder.
+
+The modules' change logs and PS-07 say that somebody was asked about, never who.${plan.tls === 'files' ? `
+
+If this machine does not know the company's certificate authority, name its file:
+\`NODE_EXTRA_CA_CERTS\`${plan.images ? ' (with `-e` and a path under `/stack`)' : ''}.` : ''}
+
+## Decommissioning
+
+\`docker compose down -v\` alone is not the erasure of this customer: the backups
+are still there. In this order:
+
+1. **Hand over or keep what the law keeps.** Invoices, bank statements and
+   payroll records have to be kept for years (§ 147 AO, § 132 BAO) — by the
+   customer, whoever ran the server. Agree in writing who holds them, and give
+   the customer a last archive with its passphrase before anything is deleted.
+2. **The running data:** \`docker compose down -v\` deletes every volume of this
+   stack.
+3. **The backups:** every target in \`backup.env\` holds up to twelve monthly
+   archives. Delete this stack's archives there (\`backup.mjs list\` names them),
+   and look for versions or snapshots the storage keeps on its own.
+4. **The stack folder:** \`.env\` with its secrets, \`backup.env\`, \`certs/\`,
+   \`restore-*/\`, \`.backup-work/\` — and the passphrase in the password manager.
+5. **Outside this server:** what was sent to others stays with them — the AI
+   vendor, Stripe, the mail provider, the bank.
+
+Only then can the erasure be confirmed (Art. 28(3)(g) GDPR).
 `;
 }
 
@@ -2329,15 +2877,13 @@ export function checkStackCertificate(plan, dir, now = Date.now()) {
  * container gets the socket (it must `docker compose exec` into every
  * service, as the host script did) and the stack folder at the SAME path —
  * compose resolves ./Caddyfile and the restore's bind mounts on the host,
- * where the daemon runs. Folder targets, the SFTP key and a passphrase file
- * from backup.env are mounted the same way, with --mount, which refuses a
+ * where the daemon runs. Folder targets, the SFTP key and host keys, a passphrase
+ * file and the scratch folder from backup.env are mounted the same way, with --mount, which refuses a
  * missing source: `-v` would create an empty /mnt/nas on the system disk and
  * hide an unmounted NAS behind a backup that "worked".
  */
 export function renderBackupScript(plan) {
-  const ref = plan.images.digests?.[SETUP_IMAGE] && !plan.offline
-    ? imageRef(SETUP_IMAGE, plan.images)
-    : imageRef(SETUP_IMAGE, { version: plan.images.version, registry: plan.images.registry });
+  const ref = setupImageOf(plan);
   return `#!/bin/sh
 # GENERATED by deploy/provision.mjs on ${plan.generatedAt} — backups of this stack.
 #
@@ -2357,7 +2903,7 @@ COMMAND="\${1:-run}"
 
 MOUNTS="--mount type=bind,src=$STACK,dst=$STACK"
 if [ -f "$STACK/backup.env" ]; then
-  for value in $(grep -E '^BACKUP_(TARGETS|SFTP_IDENTITY|PASSPHRASE_FILE)=' "$STACK/backup.env" | cut -d= -f2- | tr -d "'\\\""); do
+  for value in $(grep -E '^BACKUP_(TARGETS|SFTP_IDENTITY|SFTP_KNOWN_HOSTS|PASSPHRASE_FILE|WORK_DIR)=' "$STACK/backup.env" | cut -d= -f2- | tr -d "'\\\""); do
     case "$value" in
       file://*) value="\${value#file://}" ;;
       /*) ;;
@@ -2371,15 +2917,26 @@ fi
 if [ -f "\${HOME:-/root}/.docker/config.json" ]; then
   MOUNTS="$MOUNTS --mount type=bind,src=\${HOME:-/root}/.docker/config.json,dst=/root/.docker/config.json,readonly"
 fi
+# The host keys this host already trusts: sftp asks nobody at 2 a.m., so an
+# unknown server is refused, and the job container would know none.
+if [ -f "\${HOME:-/root}/.ssh/known_hosts" ]; then
+  MOUNTS="$MOUNTS --mount type=bind,src=\${HOME:-/root}/.ssh/known_hosts,dst=/root/.ssh/known_hosts,readonly"
+fi
+# setup only learns now which folders and keys the job needs, and this
+# container was started without them: write backup.env here, test it in another.
+if [ "$COMMAND" = setup ]; then set -- --no-check "$@"; fi
 TTY=-i
 [ -t 0 ] && [ -t 1 ] && TTY=-it
 
 # shellcheck disable=SC2086 # MOUNTS is a list of options
-exec docker run --rm $TTY${plan.offline ? ' --pull never' : ''} --user root --hostname "$(hostname)" \
+docker run --rm $TTY${plan.offline ? ' --pull never' : ''} --user root --hostname "$(hostname)" \
   -v /var/run/docker.sock:/var/run/docker.sock $MOUNTS \
   "$IMAGE" backup "$COMMAND" "$STACK" "$@"
+if [ "$COMMAND" = setup ]; then exec sh "$0" check; fi
 `;
 }
+
+const ALERTMANAGER_FILE = 'monitoring/alertmanager.yml';
 
 export function renderAll(plan, buildContext) {
   return {
@@ -2388,10 +2945,11 @@ export function renderAll(plan, buildContext) {
     '.env': renderEnv(plan),
     Caddyfile: renderCaddyfile(plan),
     'README.md': renderReadme(plan),
+    [PROCEDURE_DOC]: renderProcedureDoc(plan, RETENTION_SETTINGS),
     'manifest.json': renderManifest(plan),
     'monitoring/prometheus.yml': renderPrometheus(plan),
     'monitoring/alerts.yml': renderAlerts(plan),
-    'monitoring/alertmanager.yml': renderAlertmanager(plan),
+    [ALERTMANAGER_FILE]: renderAlertmanager(plan),
     'monitoring/blackbox.yml': renderBlackbox(plan),
   };
 }
@@ -2413,19 +2971,57 @@ export function writeStack(plan, outDir, { force = false } = {}) {
   if (cert.state === 'invalid') fail(`the certificate in ${join(abs, CERT_DIR)} cannot serve this stack:\n  - ${cert.problems.join('\n  - ')}`);
   mkdirSync(abs, { recursive: true, mode: 0o700 });
   const files = renderAll(plan, buildContextFor(abs));
+  const envFile = join(abs, '.env');
+  // Whatever happens to the new one: the keys the stack runs with now stay
+  // beside it until the operator removes them. Not `cp` afterwards — a write
+  // that breaks off must find the old file still there.
+  let previousEnv = null;
+  if (existsSync(envFile)) {
+    const old = readFileSync(envFile);
+    const withoutDate = (text) => text.replace(/^# GENERATED .*$/m, '');
+    if (withoutDate(old.toString('utf8')) !== withoutDate(files['.env'])) {
+      previousEnv = `.env.${new Date().toISOString().replace(/[-:]|\.\d+/g, '')}`;
+      for (let n = 2; existsSync(join(abs, previousEnv)); n += 1) previousEnv = previousEnv.replace(/(-\d+)?$/, `-${n}`);
+      writeFileSync(join(abs, previousEnv), old, { mode: 0o600, flag: 'wx' });
+    }
+  }
+  // Before Docker does: a mount whose folder is missing is created as root's.
+  mkdirSync(join(abs, TEXTFILE_DIR), { recursive: true });
+  const alertmanager = join(abs, ALERTMANAGER_FILE);
+  // The one generated file the operator is asked to edit: once a receiver is
+  // in it, it is theirs, and overwriting it would silence every alert.
+  const keptAlertmanager = existsSync(alertmanager) && !readFileSync(alertmanager, 'utf8').includes(`http://${PLACEHOLDER}`);
+  if (keptAlertmanager) delete files[ALERTMANAGER_FILE];
   for (const [name, contents] of Object.entries(files)) {
     const target = join(abs, name);
     if (name.includes('/')) mkdirSync(dirname(target), { recursive: true });
+    if (name !== '.env') {
+      writeFileSync(target, contents);
+      continue;
+    }
     // .env is created 0600 rather than narrowed after the fact: a umask-022
-    // write leaves it world-readable until the chmod below runs.
-    writeFileSync(target, contents, name === '.env' ? { mode: 0o600 } : undefined);
+    // write leaves it world-readable until the chmod below runs. Written
+    // aside and renamed, so there is no moment with half a file of keys.
+    rmSync(`${target}.new`, { force: true });
+    writeFileSync(`${target}.new`, contents, { mode: 0o600, flag: 'wx' });
+    renameSync(`${target}.new`, target);
   }
   // The certificate folder: the company's key goes in here (`files`), or
   // Caddy's authority with its root key (`internal`). Private like .env, and
   // never emptied by a re-provision — it is not a generated file.
   const tls = plan.tls ?? 'acme';
-  // PS-03 mounts certs/ too when it sends through the company's mail server.
   if (tls !== 'acme' || plan.mail === 'smtp') mkdirSync(join(abs, CERT_DIR), { recursive: true, mode: 0o700 });
+  if (plan.mail === 'smtp') {
+    // PS-03 is not root and mounts this folder: certs/ around it stays private.
+    mkdirSync(join(abs, MAIL_CA_DIR), { recursive: true });
+    chmodSync(join(abs, MAIL_CA_DIR), 0o755);
+    // A stack from before this folder had the root in certs/ itself. Left there
+    // alone, PS-03 would refuse to start: SMTP_CA_FILE names a file it cannot see.
+    if (existsSync(join(abs, COMPANY_CA_FILE)) && !existsSync(join(abs, MAIL_CA_FILE))) {
+      copyFileSync(join(abs, COMPANY_CA_FILE), join(abs, MAIL_CA_FILE));
+      chmodSync(join(abs, MAIL_CA_FILE), 0o644);
+    }
+  }
   if (tls !== 'acme') {
     if (tls === 'internal') mkdirSync(join(abs, CADDY_CA_DIR), { recursive: true, mode: 0o700 });
   }
@@ -2446,7 +3042,7 @@ export function writeStack(plan, outDir, { force = false } = {}) {
     chmodSync(backupConfig, 0o600);
     written.push(BACKUP_CONFIG);
   }
-  return { dir: abs, files: written };
+  return { dir: abs, files: written, previousEnv, keptAlertmanager };
 }
 
 // ── CLI entry point ──────────────────────────────────────────────────────────
@@ -2484,6 +3080,14 @@ function summarize(plan, written) {
   );
   if (wired.length > 0) out.push(`  Bridges   ${wired.join(', ')}`);
   out.push(`  Files     ${written.files.join(', ')}`);
+  if (written.previousEnv) out.push(`  Before    ${written.previousEnv} — the .env this one replaces; delete it once the stack runs`);
+  if (written.keptAlertmanager) {
+    out.push(`  Kept      ${ALERTMANAGER_FILE} — it has your receiver in it`);
+    const phones = plan.services.some(({ service }) => service.id === 'ps-03-notification-hub');
+    if (phones && !/api\/alerts\/alertmanager/.test(readFileSync(join(written.dir, ALERTMANAGER_FILE), 'utf8'))) {
+      out.push('            It sends nothing to the administrators\u2019 phones; the receiver "phones" of a fresh stack does.');
+    }
+  }
   out.push('');
   if (plan.placeholders.length > 0) {
     out.push(`  ${plan.placeholders.length} value(s) still need filling in .env:`);
@@ -2499,11 +3103,11 @@ function summarize(plan, written) {
   out.push(`    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/smoke-stack.mjs'))} --manifest ${join(rel, 'manifest.json')}`);
   if (plan.offline) {
     out.push(`    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/bundle.mjs'))} create --stack ${rel} --out ${join(rel, 'bundle')}    # here, with internet`);
-    out.push(`    ${join(rel, 'bundle', 'load.sh')} ${rel} && docker compose -f ${join(rel, 'docker-compose.yml')} up -d    # on the offline host`);
+    out.push(`    ${join(rel, 'bundle', 'load.sh')} ${rel} && cd ${rel} && docker compose up -d    # on the offline host`);
   } else out.push(
     plan.images
-      ? `    docker compose -f ${join(rel, 'docker-compose.yml')} pull && docker compose -f ${join(rel, 'docker-compose.yml')} up -d    # images ${plan.images.version}`
-      : `    docker compose -f ${join(rel, 'docker-compose.yml')} up -d --build`,
+      ? `    (cd ${rel} && docker compose pull && docker compose up -d)    # images ${plan.images.version}`
+      : `    (cd ${rel} && docker compose up -d --build)`,
   );
   out.push(
     plan.images
@@ -2515,13 +3119,36 @@ function summarize(plan, written) {
   return out.join('\n');
 }
 
+/** The manifest.json of the stack `--force` is about to write over, or null. */
+function knownManifest(argv) {
+  const out = argv[argv.indexOf('--out') + 1];
+  if (!argv.includes('--force') || !argv.includes('--out') || !out) return null;
+  const file = join(resolve(out), 'manifest.json');
+  if (!existsSync(file)) return null;
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    if (argv.includes('--reset-options')) return null;
+    return fail(`${file} is not readable JSON — what this stack was provisioned with is unknown. Repair it, or pass every option and --reset-options`);
+  }
+}
+
 function main(argv) {
-  const options = parseArgs(argv);
+  const manifest = knownManifest(argv);
+  const known = manifest && !argv.includes('--reset-options') ? withKnownOptions(argv, manifest) : { argv, taken: [] };
+  const options = parseArgs(known.argv);
   if (options.help) {
     console.log(USAGE);
     return;
   }
+  if (manifest && manifest.customer !== options.customer) fail(`${options.out} is the stack of "${manifest.customer}", not of "${options.customer}"`);
+  if (known.taken.length > 0) console.log(`  As before (manifest.json): ${known.taken.join(', ')}`);
   let plan = planStack(options);
+  if (manifest) {
+    const change = selectionChange(plan, manifest);
+    if (change.added.length > 0) console.log(`  New in the stack: ${change.added.join(', ')}`);
+    if (change.removed.length > 0) console.log(`  No longer in the stack: ${change.removed.join(', ')} — volumes${options.keepSecrets ? ' and keys' : ''} stay`);
+  }
   const existingEnv = join(resolve(options.out), '.env');
   if (options.keepSecrets) {
     if (!options.force) fail('--keep-secrets only makes sense with --force (re-provisioning an existing stack)');
@@ -2529,6 +3156,7 @@ function main(argv) {
     const carried = carryOver(plan, readFileSync(existingEnv, 'utf8'));
     plan = carried.plan;
     console.log(`  Kept ${carried.kept.length} secret(s) from the existing .env; ${Object.keys(plan.secrets).length - carried.kept.length} new.`);
+    if (carried.leftOver.length > 0) console.log(`  Kept, though nothing in this selection uses them: ${carried.leftOver.join(', ')}`);
   }
   const existingManifest = join(resolve(options.out), 'manifest.json');
   if (options.force && existsSync(existingManifest)) {

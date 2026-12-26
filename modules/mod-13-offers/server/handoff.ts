@@ -112,14 +112,6 @@ function safeCompare(a: string, b: string): boolean {
   return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
 
-/**
- * Constant-time compare for the machine token, so every module gets one from
- * this file whether or not its own `auth.ts` exports one.
- */
-export function safeServiceTokenEqual(a: string, b: string): boolean {
-  return safeCompare(a, b);
-}
-
 function sign(payload: string, secret: string): string {
   return createHmac('sha256', secret).update(`handoff.${payload}`).digest('hex');
 }

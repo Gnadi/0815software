@@ -100,7 +100,7 @@ access / portability across the four services that hold personal data (D1).
 
 Deferred by explicit decision (documented, not blocking a first rollout):
 mod-01/07/09 domain-user SSO, deeper per-module integrations (C2/C3),
-module-side subject export and cross-service erasure orchestration, per-user
+cross-service erasure orchestration, per-user
 authorization inside modules, and e-invoicing archival (D2).
 
 The per-item punch-list below is retained as the audit trail, each entry
@@ -212,9 +212,11 @@ as SHA-256 digests with `timingSafeEqual`, and the caller is the audit
 principal (`module:<id>`). `deploy/provision.mjs` generates one token per
 module and composes each service's list from the registry's `grants`, so a
 module holds no credential at all for a service it does not list (the shop,
-MOD-07, gets `intents` on PS-08 and nothing on PS-12). The ticker, alerting
+MOD-07, gets `intents`, `intents:confirm` and `refunds` on PS-08 and nothing
+on PS-12). The ticker, alerting
 and the operator's subject export are callers of their own; module-to-module
-calls use a separate `PEER_TOKEN`. Production refuses the dev token, a token
+calls use a separate `PEER_TOKEN` per caller, which the called module knows by
+its hash (`PEER_CALLERS`). Production refuses the dev token, a token
 under 32 characters and the `*` scope. Rotation is "replace one value in
 `.env`, restart"; PS-01-issued keys through the identity seam remain the
 revocable alternative.
@@ -296,7 +298,9 @@ job more often (it is online-consistent) or add WAL streaming.
 ### A7. Multi-tenancy is inconsistent across services
 PS-01 is strictly multi-tenant; PS-09 has a `tenant` column. **PS-02, 03, 04,
 05, 06, 07, 08, 10 are effectively single-tenant** — audit events, payments,
-files, workflow instances, etc. are not isolated per tenant. For a SaaS
+files, workflow instances, etc. are not isolated per tenant. (They take
+administrators of one organization only, `IDENTITY_ORG`; that keeps other
+tenants out, it does not give each its own data.) For a SaaS
 rollout that is a data-isolation defect.
 **Do:** thread a tenant/org scope (from the PS-01 principal) through every
 service's data model and queries, with tests that prove cross-tenant reads 404.
@@ -319,8 +323,8 @@ tracing, and alert *rules* live in the customer's Prometheus, not in-repo.
 
 ### B2. Tick-driven work needs a reliable driver — ✅ CLOSED
 All four tick-driven services (PS-02/03/05/08) now support the optional
-in-process `TICK_INTERVAL_MS` timer, and the reference deployment
-(`deploy/docker-compose.yml`) additionally runs a ticker sidecar POSTing
+in-process `TICK_INTERVAL_MS` timer, and a generated stack
+(`deploy/provision.mjs`) additionally runs a ticker sidecar POSTing
 `/api/tick` each minute — belt and suspenders. Queue-depth gauges on
 `/api/metrics` (B1) make a stopped ticker visible.
 
@@ -430,13 +434,12 @@ See `docs/PLATFORM-SERVICE-OPPORTUNITIES.md` for the ranked list.
   lives per service/module and the retention/erasure lever for each.
 - Encryption-at-rest still covers PS-05 credentials specifically; full
   disk/volume encryption is a deployment concern (per-customer stack).
-- **Subject access / portability.** PS-01, PS-03, PS-07 and PS-11 — the four
-  services that hold subject-addressable personal data — answer
-  `GET /api/export?subject=<email>`, and `deploy/export-subject.mjs` assembles
-  one report across a customer's stack. It reports its own gaps: the modules
-  have no export endpoint, so each is listed with what to inspect instead, and
-  a service that could not be reached is a gap rather than an empty source.
-**Remaining:** module-side subject export, and automated cross-service erasure
+- **Subject access / portability.** Every service that knows people answers
+  `GET /api/export?subject=<email>`, every module `GET /api/subject-export`
+  ([`SUBJECT-EXPORT.md`](./SUBJECT-EXPORT.md)), and `deploy/export-subject.mjs`
+  assembles one report with the files across a customer's stack. A source that
+  could not be reached is a gap and fails the command, never an empty source.
+**Remaining:** automated cross-service erasure
 orchestration — erasure stays operator/module-driven, guided by the PII map,
 because an erasure that half-succeeds across four services is worse than one
 performed deliberately.
@@ -447,12 +450,16 @@ PS-10 delivers gapless numbering (a real DACH requirement — good).
 (PDF/A-3, EN 16931) from parties frozen at issue, plus DATEV / BMD booking
 exports ([`E-RECHNUNG.md`](./E-RECHNUNG.md)). MOD-04 also keeps every
 e-invoice it delivered as the bytes that went out, with their SHA-256,
-append-only (`issued_documents`). **Still open:** revision-proof long-term
-archival beyond the module's database (signatures or trusted timestamps, an
-archive of its own; PS-07 covers events, not documents; PS-06, when wired,
-archives the document each customer receives, but its objects can be
-overwritten and deleted), and keeping incoming e-invoices: with PS-04 the
-bills side reads them, but keeps only their SHA-256, not the file.
+append-only (`issued_documents`), the plain PDF included, and every supplier
+invoice added to a bill as the file that arrived (`bill_documents`). Each stack
+gets the technical half of its procedure documentation (GoBD) written from its
+own selection; the company's half has a template
+([`VERFAHRENSDOKUMENTATION.md`](./VERFAHRENSDOKUMENTATION.md)). **Still open:**
+revision-proof long-term archival beyond the module's database (signatures or
+trusted timestamps, an archive of its own; PS-07 covers events, not documents;
+PS-06, when wired, holds a checked second copy of each issued document, which
+nobody can replace or delete over the API before the statutory period is over,
+but whoever has the server's disk can).
 
 ---
 

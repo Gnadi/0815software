@@ -104,8 +104,8 @@ export function Account({ customer, onAuthLost }: Props) {
                 required
               />
             </label>
-            {error && <div className="page__error mono">{error}</div>}
-            {saved && <div className="pwform__ok mono">PASSWORD CHANGED ✓</div>}
+            {error && <div className="page__error mono" role="alert">{error}</div>}
+            {saved && <div className="pwform__ok mono" role="status">PASSWORD CHANGED ✓</div>}
             <button className="btn btn--primary" type="submit" disabled={busy}>
               {busy ? 'SAVING…' : 'CHANGE PASSWORD →'}
             </button>

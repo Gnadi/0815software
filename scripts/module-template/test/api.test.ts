@@ -64,6 +64,12 @@ describe('items', () => {
     ]);
   });
 
+  it('keeps the history even from code that would rewrite it', () => {
+    expect(() => db.prepare("UPDATE item_events SET actor = 'somebody else'").run()).toThrow(/append-only/);
+    expect(() => db.prepare('DELETE FROM item_events').run()).toThrow(/append-only/);
+    expect(() => db.prepare('DELETE FROM items').run()).toThrow();
+  });
+
   it('refuses an invalid item with field errors', async () => {
     const res = await request(app).post('/api/items').set('Cookie', as('edit')).send({ title: '  ' }).expect(422);
     expect(res.body.details).toEqual([{ field: 'title', message: expect.any(String) }]);
@@ -81,7 +87,7 @@ describe('who may do what, on the real routes', () => {
   it('view reads and changes nothing', async () => {
     await request(app).get('/api/items').set('Cookie', as('view')).expect(200);
     await request(app).post('/api/items').set('Cookie', as('view')).send({ title: 'x' }).expect(403);
-    await request(app).delete('/api/items/1').set('Cookie', as('view')).expect(403);
+    await request(app).put('/api/items/1').set('Cookie', as('view')).send({ title: 'x' }).expect(403);
   });
 
   it('edit does the daily work but cannot archive', async () => {

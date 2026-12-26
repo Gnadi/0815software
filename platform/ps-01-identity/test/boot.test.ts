@@ -20,16 +20,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 const ENTRY = fileURLToPath(new URL('../server/index.ts', import.meta.url));
 const CWD = fileURLToPath(new URL('..', import.meta.url));
-/**
- * `tsx` directly, not through `npx`.
- *
- * `npx` runs the real binary as a GRANDCHILD, so `child.kill()` reaps the
- * wrapper and leaves the server holding the port. The next case then failed to
- * bind, exited, and its assertions hit the leaked process from the run before —
- * a test that passes or fails depending on what the previous one left behind.
- */
-const TSX = fileURLToPath(new URL('../node_modules/.bin/tsx', import.meta.url));
-
 /** An ephemeral port the OS has just confirmed is free. */
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -44,9 +34,13 @@ function freePort(): Promise<number> {
 
 let child: ChildProcessWithoutNullStreams | null = null;
 
-afterEach(() => {
-  child?.kill('SIGKILL');
+afterEach(async () => {
+  const proc = child;
   child = null;
+  if (!proc || proc.exitCode !== null) return;
+  const gone = new Promise((done) => proc.once('exit', done));
+  proc.kill('SIGKILL');
+  await gone;
 });
 
 interface BootResult {
@@ -56,12 +50,14 @@ interface BootResult {
 }
 
 /**
- * Boot the entry point and resolve once it either exits or prints its listening
+ * Boot the entry point — in the process we hold: `npx` and `tsx` both start the
+ * server as a child of their own, so killing them left it running, with its port
+ * and 95 MB, and a later case talked to the one before — and resolve once it either exits or prints its listening
  * line. `DATABASE_PATH=:memory:` keeps every case off the filesystem.
  */
 function boot(env: Record<string, string>, waitForListen: boolean): Promise<BootResult> {
   return new Promise((resolve, reject) => {
-    const proc = spawn(TSX, [ENTRY], {
+    const proc = spawn(process.execPath, ['--import', 'tsx', ENTRY], {
       cwd: CWD,
       env: { ...process.env, DATABASE_PATH: ':memory:', ...env },
     });
@@ -237,7 +233,7 @@ describe('the seed CLI', () => {
 
     const run = (): Promise<BootResult> =>
       new Promise((resolve, reject) => {
-        const proc = spawn(TSX, [SEED], { cwd: CWD, env: { ...process.env, DATABASE_PATH: dbPath } });
+        const proc = spawn(process.execPath, ['--import', 'tsx', SEED], { cwd: CWD, env: { ...process.env, DATABASE_PATH: dbPath } });
         let stdout = '';
         let stderr = '';
         proc.stdout.on('data', (c: Buffer) => (stdout += c.toString()));

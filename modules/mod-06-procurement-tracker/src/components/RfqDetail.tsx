@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { RfqDetail, SupplierRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { centsToInput, fmtDate, fmtEur, fmtQty, parseEurToCents } from '../format';
+import { DecimalInput } from './DecimalInput';
 import { RfqBadge } from './StatusBadge';
 import { Can } from '../access';
+import { Modal } from './Modal';
 
 interface Props {
   id: number;
@@ -104,7 +106,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
     );
   }
 
-  if (error) return <div className="resource__error mono">{error}</div>;
+  if (error) return <div className="resource__error mono" role="alert">{error}</div>;
   if (!rfq) return <div className="boot mono">LOADING…</div>;
 
   const isOpen = rfq.status === 'open' || rfq.status === 'quoted';
@@ -167,7 +169,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
         </div>
       </div>
 
-      {actionError && <div className="resource__error mono">{actionError}</div>}
+      {actionError && <div className="resource__error mono" role="alert">{actionError}</div>}
 
       {rfq.status === 'awarded' && (
         <div className="resource__desc" style={{ marginBottom: 20 }}>
@@ -358,8 +360,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
       )}
 
       {quoteForm && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setQuoteForm(null)} />
+        <Modal onClose={() => setQuoteForm(null)}>
           <form className="modal__card" onSubmit={submitQuote}>
             <div className="modal__eyebrow mono">QUOTE · {quoteForm.supplierName}</div>
             <h2 className="modal__title">Enter quote</h2>
@@ -373,16 +374,12 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
                     {line.position} · {line.description} — {fmtQty(line.quantity)} {line.unit} · UNIT PRICE €{' '}
                     <span className="field__req">*</span>
                   </span>
-                  <input
-                    className="field__input"
+                  <DecimalInput
+                    money
+                    required
                     placeholder="0,00"
                     value={quoteForm.prices[line.id] ?? ''}
-                    onChange={(e) =>
-                      setQuoteForm({
-                        ...quoteForm,
-                        prices: { ...quoteForm.prices, [line.id]: e.target.value },
-                      })
-                    }
+                    onText={(price) => setQuoteForm({ ...quoteForm, prices: { ...quoteForm.prices, [line.id]: price } })}
                   />
                 </label>
               ))}
@@ -413,7 +410,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

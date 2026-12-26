@@ -29,6 +29,24 @@ export function employeeOf(db: Database.Database, actor: string): number | null 
   return row?.id ?? null;
 }
 
+/**
+ * Is this record the signed-in person's own? Asked of the record rather than
+ * through `employeeOf`: of two records with one address, that names only one.
+ */
+export function isSelf(db: Database.Database, actor: string, employeeId: number): boolean {
+  return db.prepare('SELECT 1 FROM employees WHERE id = ? AND lower(email) = lower(?)').get(employeeId, actor) !== undefined;
+}
+
+/**
+ * Refuse when `actor` would decide about, or book for, themselves: a week, an
+ * absence, a claim, days on their leave account, hours on their flexitime one,
+ * their contract hours. `manage` is trust in how one treats others; what it
+ * gives oneself is somebody else's to give.
+ */
+export function assertNotSelf(db: Database.Database, actor: string, employeeId: number, what: string): void {
+  if (isSelf(db, actor, employeeId)) throw new DomainError(403, `Nobody ${what} — somebody else with manage access has to`);
+}
+
 /** Refuse unless `actor` at `access` may record time for `employeeId`. */
 export function assertMayRecordFor(
   db: Database.Database,
@@ -42,6 +60,17 @@ export function assertMayRecordFor(
     throw new DomainError(403, `No employee record carries ${actor} — ask a manager to add your email to it`);
   }
   if (own !== employeeId) throw new DomainError(403, 'You can only record your own time');
+}
+
+/**
+ * Refuse unless `actor` at `access` may read `employeeId`'s hours — day and
+ * week sheets, the flexitime account, the leave balance, the contract hours.
+ * `view` is the level every employee needs to see their own; it says nothing
+ * about a colleague's. The projects' own totals name nobody and stay open.
+ */
+export function assertMaySee(db: Database.Database, actor: string, access: AccessLevel, employeeId: number): void {
+  if (access === 'manage' || employeeOf(db, actor) === employeeId) return;
+  throw new DomainError(403, 'You can only see your own hours');
 }
 
 /**

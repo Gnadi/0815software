@@ -1,5 +1,7 @@
 import type { AccessLevel } from './access';
 import type {
+  BillMailboxPoll,
+  BillMailboxStatus,
   BillProposal,
   BillReadingSettings,
   BillRow,
@@ -8,11 +10,15 @@ import type {
   CreditorRow,
   Customer,
   FieldError,
+  IncomingBillDocument,
+  IncomingMail,
+  IncomingState,
   InvoiceDetail,
   InvoiceRow,
   Ledger,
   PaymentConfig,
   PaymentRunDetail,
+  PaymentReversalKind,
   PaymentRunRow,
   ReceivableOutcome,
   ReceivableSuggestions,
@@ -20,7 +26,7 @@ import type {
 import type { EInvoiceProblem, SellerParty } from '../shared/einvoice';
 import type { EInvoiceFormat } from '../shared/ebinterface';
 import type { UnitCode } from '../shared/units';
-import type { DunningNotice, DunningRow, DunningSettings } from '../shared/types';
+import type { DunningNotice, DunningRow, DunningRunSkip, DunningSettings, OnlinePaymentRow } from '../shared/types';
 import type { CreditNote, EInvoiceFormatChoice, RecurringInterval, RecurringTemplate, TaxExemptionCategory } from '../shared/types';
 
 /** What the recurring-template form sends: the schedule plus a draft's fields. */
@@ -90,7 +96,8 @@ export interface CustomerRow extends Customer {
  * What the server says about signing in: with single sign-on the credentials
  * belong to PS-01 Identity, without it to this module's own admin account.
  */
-export type AuthMode = { sso: false } | { sso: true; org: string };
+/** `defaultCredentials`: the shipped admin login still works here — a development install. */
+export type AuthMode = ({ sso: false } | { sso: true; org: string }) & { defaultCredentials: boolean };
 
 export const api = {
   /**
@@ -109,7 +116,7 @@ export const api = {
   },
   /** Record what a human confirmed. Each application is independent. */
   applyReceivables: (
-    applications: { booking_key: string; invoice_id: number; amount_cents: number; date?: string; note?: string }[],
+    applications: { booking_key: string; booking_amount_cents: number; invoice_id: number; amount_cents: number; date?: string; note?: string }[],
   ) => request<{ outcomes: ReceivableOutcome[] }>('/api/receivables/apply', post({ applications })),
   login: (username: string, password: string, otp?: string) =>
     request<{ ok: true; recovery_codes?: string[] }>('/api/login', post({ username, password, ...(otp ? { otp } : {}) })),
@@ -161,8 +168,14 @@ export const api = {
   ) => request<CreditNote>(`/api/invoices/${id}/credit-notes`, { method: 'POST', body: JSON.stringify(payload) }),
   cancel: (id: number, reason: string) =>
     request<InvoiceDetail>(`/api/invoices/${id}/cancel`, post({ reason })),
+  reversePayment: (id: number, paymentId: number, values: { kind: PaymentReversalKind; amount_cents: number; date: string; reason: string }) =>
+    request<InvoiceDetail>(`/api/invoices/${id}/payments/${paymentId}/reversals`, post(values)),
   recordPayment: (id: number, values: Record<string, unknown>) =>
     request<InvoiceDetail>(`/api/invoices/${id}/payments`, post(values)),
+
+  onlinePayments: (id: number) => request<{ configured: boolean; online_payments: OnlinePaymentRow[] }>(`/api/invoices/${id}/online-payments`),
+  /** Start collecting the open amount, or be handed the page that is still open. */
+  payOnline: (id: number) => request<{ payment: { status: string; checkout_url?: string | null } }>(`/api/invoices/${id}/pay`, post({})),
 
   // ── E-invoices and bookkeeping exports ───────────────────────────────
   /** The seller as e-invoices see it, and what each profile still misses. */
@@ -179,7 +192,7 @@ export const api = {
   issueDunningNotice: (invoiceId: number) =>
     request<DunningNotice>(`/api/invoices/${invoiceId}/dunning-notices`, { method: 'POST' }),
   /** Every invoice whose next notice is due — `manage`. */
-  dunningRun: () => request<{ issued: DunningNotice[] }>('/api/dunning/run', { method: 'POST' }),
+  dunningRun: () => request<{ issued: DunningNotice[]; skipped: DunningRunSkip[] }>('/api/dunning/run', { method: 'POST' }),
   saveDunningSettings: (settings: DunningSettings) =>
     request<{ settings: DunningSettings; updated_at: string | null; updated_by: string | null }>('/api/dunning-settings', {
       method: 'PUT',
@@ -249,9 +262,13 @@ export const api = {
 
   bills: (params: URLSearchParams, signal?: AbortSignal) =>
     request<{ bills: BillRow[]; total: number; limit: number; offset: number; totals: PayablesTotals; today: string }>(`/api/bills?${params}`, { signal }),
+  bill: (id: number) => request<BillRow>(`/api/bills/${id}`),
   createBill: (values: Record<string, unknown>) => request<BillRow>('/api/bills', post(values)),
   updateBill: (id: number, values: Record<string, unknown>) =>
     request<BillRow>(`/api/bills/${id}`, { method: 'PUT', body: JSON.stringify(values) }),
+  /** The supplier's own file, added to a bill that has none. */
+  addBillDocument: (id: number, document: { content_base64: string; filename: string }) => request<BillRow>(`/api/bills/${id}/documents`, post(document)),
+  archive: () => request<ArchiveStatus>('/api/archive'),
   deleteBill: (id: number) => request<{ ok: true }>(`/api/bills/${id}`, { method: 'DELETE' }),
   cancelBill: (id: number) => request<BillRow>(`/api/bills/${id}/cancel`, post()),
   markBillPaid: (id: number) => request<BillRow>(`/api/bills/${id}/mark-paid`, post()),
@@ -264,6 +281,17 @@ export const api = {
   importExpenseClaim: (claimNumber: string) => request<BillRow>('/api/bills/import-expense-claim', post({ claim_number: claimNumber })),
   readBill: (document: { content_base64: string; content_type: string; filename: string }) =>
     request<{ extraction: { source: string; syntax: string | null; embedded: boolean; provider: string }; proposal: BillProposal }>('/api/bills/read', post(document)),
+  /** Supplier invoices that came in by mail, and how many stand where. */
+  incoming: (params: URLSearchParams) => request<IncomingList>(`/api/bills/incoming?${params}`),
+  incomingMails: (params: URLSearchParams) => request<{ mails: IncomingMail[]; total: number }>(`/api/bills/incoming-mails?${params}`),
+  /** Have PS-15 read one into a proposal for the form, like `readBill`. */
+  readIncoming: (id: number) => request<{ proposal: BillProposal }>(`/api/bills/incoming/${id}/read`, post()),
+  setIncomingAside: (id: number, reason: string) => request<IncomingBillDocument>(`/api/bills/incoming/${id}/set-aside`, post({ reason })),
+  reopenIncoming: (id: number) => request<IncomingBillDocument>(`/api/bills/incoming/${id}/reopen`, post()),
+  billMailbox: () => request<BillMailboxStatus>('/api/settings/bill-mailbox'),
+  saveBillMailbox: (values: Record<string, unknown>) => request<BillMailboxStatus>('/api/settings/bill-mailbox', { method: 'PUT', body: JSON.stringify(values) }),
+  testBillMailbox: () => request<{ mailbox: string; exists: number; unseen: number }>('/api/settings/bill-mailbox/test', post()),
+  pollBillMailbox: () => request<BillMailboxPoll>('/api/settings/bill-mailbox/poll', post()),
   billReading: () => request<BillReadingState>('/api/settings/bill-reading'),
   saveBillReading: (model: BillReadingSettings['model']) =>
     request<BillReadingState>('/api/settings/bill-reading', { method: 'PUT', body: JSON.stringify({ model }) }),
@@ -277,13 +305,14 @@ export const api = {
   submitRun: (id: number) => request<PaymentRunDetail>(`/api/payment-runs/${id}/submit`, post()),
   refreshRun: (id: number) => request<PaymentRunDetail>(`/api/payment-runs/${id}/refresh`, post()),
   markRunExecuted: (id: number) => request<PaymentRunDetail>(`/api/payment-runs/${id}/mark-executed`, post()),
+  releaseRun: (id: number) => request<PaymentRunDetail>(`/api/payment-runs/${id}/release`, post()),
   discardRun: (id: number) => request<PaymentRunDetail>(`/api/payment-runs/${id}/discard`, post()),
 };
 
 /** A file that went out: stored at its first download and served unchanged since. */
 export interface IssuedDocumentInfo {
   document: string;
-  format: EInvoiceFormat;
+  format: EInvoiceFormat | 'pdf';
   number: string;
   filename: string;
   sha256: string;
@@ -409,9 +438,40 @@ export interface PayablesTotals {
   scheduled_cents: number;
 }
 
-/** URL of the PDF for an invoice (opens in a new tab / downloads). */
-export function invoicePdfUrl(id: number): string {
-  return `/api/invoices/${id}/pdf`;
+/** The PDF of an invoice as it went out; its cancellation's; a draft's preview. */
+export function invoicePdfUrl(id: number, document: 'invoice' | 'cancellation' = 'invoice'): string {
+  return `/api/invoices/${id}/pdf${documentQuery(document)}`;
+}
+
+/** The invoice with what happened since — paid, open, cancelled. Drawn now, not kept. */
+export function invoiceAccountPdfUrl(id: number): string {
+  return `/api/invoices/${id}/pdf?view=account`;
+}
+
+/** The supplier's invoice as it arrived. */
+export function billDocumentUrl(billId: number, documentId: number): string {
+  return `/api/bills/${billId}/documents/${documentId}`;
+}
+
+/** A supplier invoice that came in by mail, as it arrived. */
+export function incomingFileUrl(id: number): string {
+  return `/api/bills/incoming/${id}/file`;
+}
+
+export interface IncomingList {
+  documents: IncomingBillDocument[];
+  total: number;
+  counts: Record<IncomingState | 'nothing_usable', number>;
+  mailbox: { enabled: boolean; last_poll: BillMailboxStatus['last_poll'] };
+}
+
+/** Whether every issued document has its copy in PS-06 (server/document-archive.ts). */
+export interface ArchiveStatus {
+  configured: boolean;
+  archived: number;
+  waiting: number;
+  failing: number;
+  last_error: string | null;
 }
 
 /**

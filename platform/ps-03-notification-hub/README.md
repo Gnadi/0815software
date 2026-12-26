@@ -74,7 +74,7 @@ subscription), `VAPID_SUBJECT` (`mailto:` or `https:`), `PUSH_ALLOWED_HOSTS`.
 
 | Layer   | Choice                                      |
 | ------- | ------------------------------------------- |
-| API     | Node 20+ · Express 5 · TypeScript (strict)  |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict)  |
 | Storage | better-sqlite3 (single file, zero services) |
 | Tests   | Vitest + Supertest (injected clock + fetch) |
 
@@ -83,12 +83,13 @@ providers use the built-in `fetch`.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd platform/ps-03-notification-hub
 npm install
-npm run seed        # optional — the server also seeds an empty DB on boot
+npm run seed        # optional — in development the server also seeds an empty DB on boot;
+                    # production loads example data only with DEMO_DATA=true
 npm run dev:api     # API on http://localhost:4003
 ```
 
@@ -119,7 +120,7 @@ Every email channel goes out through the stack's one mail transport:
 
 The vendor name a channel was created with (`resend-email`, `smtp-email`)
 does not pick the transport. Every database has a seeded `resend-email`
-channel, and switching a running stack to its own server should be a
+channel (`transactional-email` — the only one production creates), and switching a running stack to its own server should be a
 setting, not a database edit.
 
 | Variable | Default | |
@@ -130,7 +131,7 @@ setting, not a database edit.
 | `SMTP_USER`, `SMTP_PASSWORD` | — | both or neither; never sent over an unencrypted connection |
 | `MAIL_FROM` | — | required with SMTP, e.g. `Firma GmbH <rechnung@firma.de>`; a channel's own `config.from` wins unless it is a reserved example domain such as the seeded `notify@example.com` |
 | `SMTP_CA_FILE` | — | PEM of the company's root, for a server whose certificate it signed |
-| `SMTP_TIMEOUT_SECONDS` | 30 | 5–300 |
+| `SMTP_TIMEOUT_SECONDS` | 30 | 5–300: how long the server may stay silent, from the first connection attempt on. A whole delivery gets four times that |
 
 Every half-configuration stops the start instead of failing mail by mail:
 a password without a user, a plaintext relay nobody agreed to, an unreadable
@@ -153,7 +154,7 @@ own token from `SERVICE_CALLERS`, scoped `send`, `events`, `people`,
 | ------------- | ---- | ------- |
 | `GET /api/health` | none | Liveness. |
 | `POST /api/login` · `POST /api/logout` | none | Admin session. |
-| `POST /api/send` | `X-Service-Token` | Enqueue a message (raw or from a template). |
+| `POST /api/send` | `X-Service-Token` | Enqueue a message (raw or from a template). A raw `body` is plain text and is mailed as such; markup comes from a mail template, whose variables are escaped. |
 
 ### Admin
 
@@ -173,6 +174,7 @@ Business Modules, over this API. The Notification Hub depends on no
 Business Module. Set `IDENTITY_URL` (see [`.env.example`](./.env.example)) to
 verify end-user callers against PS-01's `POST /api/tokens/verify`; unset, the
 service runs standalone on its own admin/service-token.
+Only administrators of the organization named in `IDENTITY_ORG` are admitted, and the service refuses to start with `IDENTITY_URL` alone: every organization's owner holds `platform:admin` — of their own.
 
 ## Tests
 

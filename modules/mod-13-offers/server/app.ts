@@ -1,11 +1,13 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { isCalendarDay, requestError, rowsOf } from './request-errors.js';
 import type Database from 'better-sqlite3';
-import { VAT_RATES } from '../shared/money.js';
+import { countryOfVatId, standardVatRate, vatRatesFor } from '../shared/vat.js';
 import {
   STATUSES,
   type DashboardStats,
   type FieldError,
+  type OfferFollowup,
   type OfferStatus,
   type PublicOffer,
 } from '../shared/types.js';
@@ -22,10 +24,15 @@ import {
   revokeCookie,
   sessionRoutes,
   type SessionCheck,
+  usesDefaultCredentials,
 } from './auth.js';
+import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
+import { mountChangeLog } from './change-log.js';
 import type { SellerConfig } from './config.js';
 import { offersCsv } from './csv.js';
-import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
+import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { DealFetchError, noopPlatform, type PlatformHooks } from './platform.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { readPage } from './paging.js';
@@ -38,13 +45,16 @@ import {
   createDraft,
   decideOffer,
   deleteDraft,
+  senderOf,
   DomainError,
   finalizeOffer,
+  FOLLOWUP_KINDS,
   getCustomer,
   listOffers,
   listOffersPage,
   nowIso,
   offerDetail,
+  recordFollowup,
   reviseOffer,
   todayIso,
   updateDraft,
@@ -91,11 +101,9 @@ function optText(raw: unknown, field: string, errors: FieldError[], maxLength = 
   return raw;
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 function optDate(raw: unknown, field: string, errors: FieldError[]): string | null {
   if (raw === undefined || raw === null || raw === '') return null;
-  if (typeof raw !== 'string' || !DATE_RE.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) {
+  if (!isCalendarDay(raw)) {
     errors.push({ field, message: `${field} must be a date in YYYY-MM-DD format` });
     return null;
   }
@@ -116,7 +124,7 @@ function validateCustomer(input: Record<string, unknown>): CustomerInput {
   if (name === '' || name.length > 160) errors.push({ field: 'name', message: 'Name is required (max 160 characters)' });
   const contact_person = optText(input.contact_person, 'contact_person', errors, 120);
   const email = optText(input.email, 'email', errors, 160);
-  if (email !== null && !/^\S+@\S+\.\S+$/.test(email)) {
+  if (email !== null && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(email)) {
     errors.push({ field: 'email', message: 'Email must look like an email address' });
   }
   const vat_id = optText(input.vat_id, 'vat_id', errors, 32);
@@ -125,7 +133,7 @@ function validateCustomer(input: Record<string, unknown>): CustomerInput {
   return { name, contact_person, email, vat_id, address };
 }
 
-function validateOffer(input: Record<string, unknown>): OfferInput {
+function validateOffer(input: Record<string, unknown>, rates: readonly number[]): OfferInput {
   const errors: FieldError[] = [];
   const customerId = id(input.customer_id, 'customer_id', errors);
   const title = typeof input.title === 'string' ? input.title.trim() : '';
@@ -134,7 +142,7 @@ function validateOffer(input: Record<string, unknown>): OfferInput {
   const intro = optText(input.intro, 'intro', errors, 1000);
   const terms = optText(input.terms, 'terms', errors, 1000);
 
-  const rawLines = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+  const rawLines = rowsOf(input.lines);
   if (rawLines.length === 0) errors.push({ field: 'lines', message: 'At least one line item is required' });
   const lines: LineInput[] = rawLines.map((line, i) => {
     const description = typeof line.description === 'string' ? line.description.trim() : '';
@@ -151,8 +159,8 @@ function validateOffer(input: Record<string, unknown>): OfferInput {
       errors.push({ field: `lines[${i}].unit_price_cents`, message: 'Unit price must be a non-negative integer amount in cents' });
     }
     const vatRate = Number(line.vat_rate);
-    if (!(VAT_RATES as readonly number[]).includes(vatRate)) {
-      errors.push({ field: `lines[${i}].vat_rate`, message: `VAT rate must be one of: ${VAT_RATES.join(', ')}` });
+    if (!rates.includes(vatRate)) {
+      errors.push({ field: `lines[${i}].vat_rate`, message: `VAT rate must be one of: ${rates.join(', ')}` });
     }
     let discountPercent = 0;
     if (line.discount_percent !== undefined && line.discount_percent !== null && line.discount_percent !== '') {
@@ -193,13 +201,13 @@ export interface AppOptions {
    */
   loginMode?: LoginMode;
   /**
-   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
+   * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens GET /api/offers/:number/transfer — the
    * machine-to-machine hand-off to whatever bills an accepted offer, the
    * shell summary, and the two handoff routes. Unset means all of them are
    * closed, which is the standalone default.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /**
    * The shell origins allowed to embed this module and to sign users into it
    * (SHELL_ORIGIN). Empty — the default — leaves the handoff routes unmounted
@@ -288,7 +296,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   // advertising them would send people at a password that cannot work. The org
   // slug is deployment configuration, not a secret.
   app.get('/api/auth-mode', (_req, res) => {
-    res.json(loginMode);
+    res.json({ ...loginMode, defaultCredentials: usesDefaultCredentials(auth) });
   });
 
   app.post('/api/login', async (req, res) => {
@@ -389,9 +397,8 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   // Authenticated with the platform machine token, NOT a staff session: the
   // caller is another service in the same stack. With no token configured
   // every route below is closed, which is the standalone default.
-  function requireServiceToken(req: Request): void {
-    const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !safeServiceTokenEqual(provided, serviceToken)) {
+  function requireServiceToken(req: Request, scope: PeerScope): void {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], scope)) {
       throw new DomainError(401, 'Service token required');
     }
   }
@@ -400,9 +407,32 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   // shape in shared/transfer.ts — no MOD-13 ids, statuses or internals — so the
   // transport can be re-pointed without changing what crosses the wire.
   app.get('/api/offers/:number/transfer', (req, res) => {
-    requireServiceToken(req);
+    requireServiceToken(req, 'transfer');
     res.json(offerTransfer(db, req.params.number, { today: today(), partyId: partyIdForOffer(req.params.number) }));
   });
+
+  // What became of it: MOD-17 confirmed it as an order, MOD-04 billed it — or
+  // that invoice is gone again. For the offer's history and the "ready to
+  // bill" list; nothing here decides on it. Idempotent.
+  app.post('/api/offers/:number/followups', (req, res) => {
+    requireServiceToken(req, 'transfer');
+    const { kind, reference, actor } = body(req);
+    const errors: FieldError[] = [];
+    if (!FOLLOWUP_KINDS.some((k) => k === kind)) errors.push({ field: 'kind', message: `must be one of: ${FOLLOWUP_KINDS.join(', ')}` });
+    if (typeof reference !== 'string' || reference.trim() === '' || reference.length > 200) errors.push({ field: 'reference', message: 'reference is required — what became of the offer' });
+    if (typeof actor !== 'string' || actor.trim() === '') errors.push({ field: 'actor', message: 'actor is required — the person who did it' });
+    if (errors.length > 0) fail(errors);
+    const followups = recordFollowup(db, req.params.number, {
+      kind: kind as OfferFollowup['kind'],
+      reference: (reference as string).trim(),
+      actor: (actor as string).trim(),
+      at: stamp(),
+    });
+    res.json({ followups });
+  });
+
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
 
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
@@ -422,7 +452,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
       next();
       return;
     }
-        requireServiceToken(req);
+        requireServiceToken(req, 'read');
     res.json(moduleSummary(db, parseSummaryContext(req.query as Record<string, unknown>), { today: today() }));
   });
 
@@ -432,7 +462,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   // destination is signed into the ticket rather than passed alongside it.
   if (handoff) {
     app.post('/api/session/handoff', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, path, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -443,7 +473,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     });
 
     app.post('/api/session/issue', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -481,6 +511,8 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth) });
   // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
@@ -647,8 +679,16 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     res.send(offersCsv(rows));
   });
 
+  // The rates the seller's own country charges. Read per request: PS-11 may
+  // replace the letterhead while the process runs (server/seller.ts).
+  const sellerCountry = () => countryOfVatId(seller.vatId);
+  const sellerRates = () => vatRatesFor(sellerCountry());
+  app.get('/api/vat-rates', (_req, res) => {
+    res.json({ rates: sellerRates(), standard: standardVatRate(sellerCountry()) });
+  });
+
   app.post('/api/offers', (req, res) => {
-    const offerId = createDraft(db, { ...validateOffer(body(req)), createdAt: stamp() }, actorOf(res, auth));
+    const offerId = createDraft(db, { ...validateOffer(body(req), sellerRates()), createdAt: stamp() }, actorOf(res, auth));
     res.status(201).json(offerDetail(db, offerId, detailCtx()));
   });
 
@@ -686,7 +726,12 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     // way twice. Resolving here as well would need a local row that does not
     // exist yet — so the link is completed below, off the request path, exactly
     // as POST /api/customers does it.
-    const result = importTransfer(db, transfer, { today: today(), createdAt: stamp(), actor: actorOf(res, auth) });
+    const result = importTransfer(db, transfer, {
+      today: today(),
+      createdAt: stamp(),
+      actor: actorOf(res, auth),
+      defaultVatRate: standardVatRate(sellerCountry()),
+    });
     const customer = getCustomer(db, result.customerId);
     if (customer.party_id === null) {
       void platform
@@ -726,22 +771,21 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   });
 
   app.put('/api/offers/:id', (req, res) => {
-    updateDraft(db, Number(req.params.id), validateOffer(body(req)));
+    updateDraft(db, Number(req.params.id), validateOffer(body(req), sellerRates()));
     res.json(offerDetail(db, Number(req.params.id), detailCtx()));
   });
 
   app.delete('/api/offers/:id', (req, res) => {
-    deleteDraft(db, Number(req.params.id));
+    deleteDraft(db, Number(req.params.id), { at: stamp(), actor: actorOf(res, auth) });
     res.json({ ok: true });
   });
 
   app.post('/api/offers/:id/send', (req, res) => {
-    finalizeOffer(db, Number(req.params.id), { sentDate: today(), at: stamp(), actor: actorOf(res, auth) });
+    finalizeOffer(db, Number(req.params.id), { sentDate: today(), at: stamp(), actor: actorOf(res, auth), sender: seller });
     const sent = offerDetail(db, Number(req.params.id), detailCtx());
-    const cust = db.prepare('SELECT c.email AS email FROM offers o JOIN customers c ON c.id = o.customer_id WHERE o.id = ?').get(Number(req.params.id)) as { email: string | null } | undefined;
     void platform.audit({ actor: actorOf(res, auth), action: 'offer.sent', resource: `offer:${req.params.id}` });
     void platform.notify({
-      to: cust?.email ?? '',
+      to: sent.recipient.email ?? '',
       subject: `Your offer ${sent.number}`,
       body: `Dear ${sent.customer_name},\n\nplease review and accept your offer ${sent.number}: ${publicBaseUrl ?? ''}${sent.public_path ?? ''}`,
     });
@@ -773,14 +817,13 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   });
 
   app.post('/api/offers/:id/revise', (req, res) => {
-    const newId = reviseOffer(db, Number(req.params.id), { at: stamp(), actor: actorOf(res, auth) });
+    const newId = reviseOffer(db, Number(req.params.id), { at: stamp(), today: today(), actor: actorOf(res, auth) });
     res.status(201).json(offerDetail(db, newId, detailCtx()));
   });
 
   app.get('/api/offers/:id/pdf', (req, res) => {
     const offer = offerDetail(db, Number(req.params.id), detailCtx());
-    const customer = getCustomer(db, offer.customer_id);
-    const pdf = renderOfferPdf(offer, customer, seller);
+    const pdf = renderOfferPdf(offer, senderOf<SellerConfig>(db, offer.id) ?? seller);
     const filename = `${offer.number ?? `draft-${offer.id}`}.pdf`;
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
@@ -815,6 +858,11 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

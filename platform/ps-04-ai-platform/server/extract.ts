@@ -3,6 +3,7 @@ import { isProvider, isTier } from '../shared/types.js';
 import { resolveChatProvider, type ChatConfig } from './chat.js';
 import { DomainError } from './errors.js';
 import { DEFAULT_PROVIDER_TIMEOUT_MS, timedFetch, type FetchLike } from './providers/index.js';
+import { ANTHROPIC_MAX_TOKENS } from './providers/wire.js';
 import { schemaProblem, type Schema } from './schema.js';
 
 /**
@@ -96,10 +97,12 @@ async function anthropicVision(cfg: ExtractConfig, req: ExtractRequest): Promise
   const res = await (cfg.fetchImpl ?? timedFetch(cfg.chat.providerTimeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS))('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': cfg.chat.anthropicApiKey!, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model, max_tokens: 4000, system: withSchema(req), messages: [{ role: 'user', content: [block, { type: 'text', text: 'Read this document.' }] }] }),
+    body: JSON.stringify({ model, max_tokens: ANTHROPIC_MAX_TOKENS, system: withSchema(req), messages: [{ role: 'user', content: [block, { type: 'text', text: 'Read this document.' }] }] }),
   });
   if (!res.ok) throw new DomainError(502, `The vision model answered HTTP ${res.status}`);
-  const body = (await res.json()) as { content?: { type: string; text?: string }[] };
+  const body = (await res.json()) as { content?: { type: string; text?: string }[]; stop_reason?: string };
+  if (body.stop_reason === 'refusal') throw new DomainError(502, 'The vision model declined to read this document');
+  if (body.stop_reason === 'max_tokens') throw new DomainError(502, 'The vision model’s answer was cut off — the document may be too long');
   return { text: (body.content ?? []).filter((b) => b.type === 'text').map((b) => b.text ?? '').join(''), model };
 }
 

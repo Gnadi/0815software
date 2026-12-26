@@ -92,11 +92,16 @@ export function updateContact(db: Database.Database, id: number, input: ContactI
 }
 
 /**
- * Delete a contact. Deals and activities that referenced it keep their
+ * Delete a contact. Deals and the activities noted on them keep their
  * history — the FK is set to NULL (ON DELETE SET NULL) so nothing dangles
- * and the deal stays intact.
+ * and the deal stays intact. An activity noted on this contact alone goes
+ * with it: it would hang on nothing, which the table refuses, and a call
+ * with somebody who is to be forgotten is not kept without them.
  */
 export function deleteContact(db: Database.Database, id: number): void {
   getContact(db, id);
-  db.prepare('DELETE FROM contacts WHERE id = ?').run(id);
+  db.transaction(() => {
+    db.prepare('DELETE FROM activities WHERE contact_id = ? AND deal_id IS NULL').run(id);
+    db.prepare('DELETE FROM contacts WHERE id = ?').run(id);
+  })();
 }

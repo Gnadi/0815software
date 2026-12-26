@@ -35,7 +35,7 @@ function item(row: Item): SummaryItem {
     badge: row.status.toUpperCase(),
     tone: row.status === 'done' ? 'good' : 'neutral',
     at: row.updated_at,
-    href: `/items/${row.id}`,
+    href: `/#items?item=${row.id}`,
   };
 }
 
@@ -62,10 +62,10 @@ export function moduleSummary(
     module: MODULE_ID,
     generated_at: now().toISOString(),
     tiles: [
-      { key: 'open_items', label: 'Open', value: String(open.length), unit: 'items', tone: open.length > 0 ? 'warn' : 'good', href: '/items' },
-      { key: 'items', label: 'Items', value: String(items.length), unit: 'not archived', tone: 'neutral', href: '/items' },
+      { key: 'open_items', label: 'Open', value: String(open.length), unit: 'items', tone: open.length > 0 ? 'warn' : 'good', href: '/#items' },
+      { key: 'items', label: 'Items', value: String(items.length), unit: 'not archived', tone: 'neutral', href: '/#items' },
     ],
-    lists: [{ key: 'open_items_list', label: 'Open items', items: open.slice(0, LIST_LIMIT).map(item), href: '/items' }],
+    lists: [{ key: 'open_items_list', label: 'Open items', items: open.slice(0, LIST_LIMIT).map(item), href: '/#items' }],
     context: { supported: SUPPORTED, applied },
   };
 }

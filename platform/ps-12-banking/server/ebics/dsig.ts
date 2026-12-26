@@ -1,4 +1,4 @@
-import { attrOf, canonicalize, el, findAll, render, textOf, type NsMap, type XmlElement } from './xml.js';
+import { attrOf, canonicalize, childrenOf, el, findAll, render, textOf, type NsMap, type XmlElement } from './xml.js';
 import { sha256, signAuth, verifyAuth } from './crypto.js';
 
 /**
@@ -19,8 +19,11 @@ import { sha256, signAuth, verifyAuth } from './crypto.js';
  * signed content is "every element marked `authenticate='true'`, in document
  * order, each canonicalised and concatenated". That selection is the security
  * boundary: `verify` recomputes it from the received document rather than
- * trusting anything the sender said about it, which is what makes a wrapped or
- * relocated element fail instead of passing.
+ * trusting anything the sender said about it. An attribute, though, says
+ * nothing about WHERE an element stands: the signed header can be moved into a
+ * child nobody reads and an unsigned one put in its place, and the digest still
+ * matches. `parse.ts` therefore also holds the signed set of a response to the
+ * places the schema gives it, which are the ones it reads (`misplacedIn`).
  */
 
 export const DS_NS = 'http://www.w3.org/2000/09/xmldsig#';
@@ -116,6 +119,32 @@ export function buildAuthSignature(params: {
   ]);
 }
 
+/**
+ * What `ebics_response_H005.xsd` marks `authenticate="true"`, by path. An
+ * element found at one of these MUST be signed; one signed anywhere else is
+ * not this protocol's.
+ */
+const SIGNED_PATHS = ['header', 'body/ReturnCode', 'body/TimestampBankParameter', 'body/DataTransfer/DataEncryptionInfo'];
+/** Elements on the way to them. Two of one, and "which did we read?" has two answers. */
+const SINGLE_PATHS = ['body', 'body/DataTransfer', 'AuthSignature'];
+
+/** Why the signed elements of a response are not exactly the ones we read, or null when they are. */
+export function misplacedIn(root: XmlElement): string | null {
+  const atPath = (path: string): XmlElement[] =>
+    path.split('/').reduce<XmlElement[]>((nodes, local) => nodes.flatMap((n) => childrenOf(n, EBICS_NS, local)), [root]);
+  const expected = new Set<XmlElement>();
+  for (const path of [...SIGNED_PATHS, ...SINGLE_PATHS]) {
+    const found = atPath(path);
+    if (found.length > 1) return `the response holds ${path} more than once`;
+    if (found.length === 0 && path === 'header') return 'the response has no header';
+    if (!SIGNED_PATHS.includes(path) || found[0] === undefined) continue;
+    if (attrOf(found[0], 'authenticate') !== 'true') return `${path} is not covered by the signature`;
+    expected.add(found[0]);
+  }
+  const stray = findAll(root, (n) => attrOf(n, 'authenticate') === 'true').find((n) => !expected.has(n));
+  return stray === undefined ? null : `a signed <${stray.local}> stands where the protocol has none`;
+}
+
 export interface VerifyResult {
   ok: boolean;
   /** Why it failed, when it did — for the log, never for the caller to parse. */
@@ -136,7 +165,8 @@ export interface VerifyResult {
  * 3. the digest is recomputed over the nodes actually marked `authenticate`;
  * 4. only then is the RSA signature checked over SignedInfo.
  *
- * Skipping (2) or (3) is exactly the signature-wrapping mistake: a valid
+ * That these nodes are the ones a reader goes on to read is `misplacedIn`'s
+ * question, asked beside this one. Skipping (2) or (3) — or that — is exactly the signature-wrapping mistake: a valid
  * signature over the wrong bytes.
  */
 export function verifyAuthSignature(params: {
@@ -147,7 +177,7 @@ export function verifyAuthSignature(params: {
   const { root, bankAuthPublicPem } = params;
 
   // In the EBICS namespace, not the dsig one — see `buildAuthSignature`.
-  const signatureEl = findAll(root, (n) => n.uri === EBICS_NS && n.local === 'AuthSignature')[0];
+  const signatureEl = childrenOf(root, EBICS_NS, 'AuthSignature')[0];
   if (signatureEl === undefined) return { ok: false, reason: 'the response carries no AuthSignature' };
 
   const signedInfo = findAll(signatureEl, (n) => n.uri === DS_NS && n.local === 'SignedInfo')[0];

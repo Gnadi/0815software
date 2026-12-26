@@ -1,4 +1,5 @@
 import type { Report, Schedule, ScheduleInterval } from '../shared/types.js';
+import { pruneExports } from './exports.js';
 import { executeRun, type RunContext } from './runs.js';
 import { parseParamDefs, parseParamValues } from './params.js';
 
@@ -33,7 +34,7 @@ export function isDue(
  * stamping `last_run_at`. Exposed (not just the interval timer) so tests
  * can drive it deterministically. Returns the ids of the runs it created.
  */
-export function tick(ctx: RunContext, now = (ctx.now ?? Date.now)()): number[] {
+export async function tick(ctx: RunContext, now = (ctx.now ?? Date.now)()): Promise<number[]> {
   const schedules = ctx.db
     .prepare('SELECT * FROM schedules WHERE enabled = 1')
     .all() as (Omit<Schedule, 'param_values'> & { param_values: string })[];
@@ -45,7 +46,7 @@ export function tick(ctx: RunContext, now = (ctx.now ?? Date.now)()): number[] {
       | undefined;
     if (!row) continue;
     const report: Report = { ...row, params: parseParamDefs(row.params) };
-    const runId = executeRun(ctx, report, 'scheduled', schedule.id, { format: schedule.format, params: parseParamValues(schedule.param_values) });
+    const runId = await executeRun(ctx, report, 'scheduled', schedule.id, { format: schedule.format, params: parseParamValues(schedule.param_values) });
     ctx.db
       .prepare('UPDATE schedules SET last_run_at = ? WHERE id = ?')
       .run(new Date(now).toISOString(), schedule.id);
@@ -61,12 +62,17 @@ export function tick(ctx: RunContext, now = (ctx.now ?? Date.now)()): number[] {
  * scheduling limitations section.
  */
 export function startScheduler(ctx: RunContext, tickSeconds: number): () => void {
+  let running = false;
   const handle = setInterval(() => {
-    try {
-      tick(ctx);
-    } catch (err) {
-      console.error('[mod-08] scheduler tick failed:', (err as Error).message);
-    }
+    // A tick that outlasts the interval would run its due reports twice.
+    if (running) return;
+    running = true;
+    tick(ctx)
+      .then(() => pruneExports(ctx))
+      .catch((err: unknown) => console.error('[mod-08] scheduler tick failed:', (err as Error).message))
+      .finally(() => {
+        running = false;
+      });
   }, tickSeconds * 1000);
   // Don't keep the event loop alive just for the scheduler.
   if (typeof handle.unref === 'function') handle.unref();

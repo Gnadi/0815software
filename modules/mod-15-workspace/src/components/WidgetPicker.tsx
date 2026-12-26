@@ -1,5 +1,6 @@
 import type { PeerSummary } from '../../shared/types';
 import type { CatalogueModule } from '../api';
+import { Sheet } from './Sheet';
 
 /**
  * What can go on a board.
@@ -21,8 +22,8 @@ export function WidgetPicker({ modules, summaries, onAdd, onClose }: Props) {
   const labelOf = (id: string): string => modules.find((m) => m.id === id)?.label ?? id;
 
   return (
-    <div className="picker" onClick={onClose}>
-      <div className="picker__card" onClick={(e) => e.stopPropagation()}>
+    <Sheet className="picker" label="Add a widget" onClose={onClose}>
+      <div className="picker__card">
         <div className="picker__group">
           <h3 className="mono">THE WORKSPACE ITSELF</h3>
           <div className="picker__opts">
@@ -81,6 +82,6 @@ export function WidgetPicker({ modules, summaries, onAdd, onClose }: Props) {
           DONE
         </button>
       </div>
-    </div>
+    </Sheet>
   );
 }

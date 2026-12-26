@@ -19,6 +19,8 @@ export interface UserRow {
   name: string;
   password_hash: string;
   token_version: number;
+  /** Epoch ms: when everything this person had open was last ended; null when never. */
+  signed_out_at: number | null;
   status: string;
   created_at: string;
 }

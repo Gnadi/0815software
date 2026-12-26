@@ -6,6 +6,7 @@ import {
   recordPayment,
   type LineInput,
 } from './invoices.js';
+import type { TaxExemptionCategory } from '../shared/types.js';
 import type { UnitCode } from '../shared/units.js';
 import { cancelBill, createBill, createCreditor, markBillPaid } from './bills.js';
 import type { SellerConfig } from './config.js';
@@ -104,6 +105,7 @@ export function seed(db: Database.Database, seller?: SellerConfig): void {
       issue?: string; // finalize with this date; omit → stays a draft
       payments?: [string, number, string?][]; // [date, cents, note?]
       cancelled?: [string, string]; // [dateTime, reason]
+      exemption?: TaxExemptionCategory; // why its 0 % lines carry no VAT
     }
 
     const invoices: SeedInvoice[] = [
@@ -194,6 +196,7 @@ export function seed(db: Database.Database, seller?: SellerConfig): void {
         terms: 30,
         created: '2026-06-18T14:20:00Z',
         issue: '2026-06-20',
+        exemption: 'AE',
         lines: L([
           ['Server rack hardware (reverse charge)', 2, 1_890_00, 0],
           ['Installation service', 6, 110_00, 0, 'HUR'],
@@ -235,6 +238,7 @@ export function seed(db: Database.Database, seller?: SellerConfig): void {
         customer: EBNER,
         terms: 30,
         created: '2026-07-16T09:50:00Z',
+        exemption: 'AE',
         lines: L([
           ['Managed backup — Q3/2026', 3, 240_00, 0, 'MON'],
           ['Offsite storage per TB', 12, 9_50, 0],
@@ -247,6 +251,7 @@ export function seed(db: Database.Database, seller?: SellerConfig): void {
         customerId: spec.customer,
         paymentTermsDays: spec.terms,
         note: spec.note ?? null,
+        taxExemptionCategory: spec.exemption ?? null,
         lines: spec.lines,
         createdAt: spec.created,
       });

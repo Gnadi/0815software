@@ -8,6 +8,8 @@ export interface ServerConfig {
   auth: AuthConfig;
   /** When > 0, an internal timer drives the scheduler + dispatcher; 0 = off. */
   tickIntervalMs: number;
+  /** RETENTION_DAYS: how long ended instances and deliveries are kept; 0 (default) keeps them. */
+  retentionDays: number;
   /** Which outbound webhook targets this service is willing to call. */
   egress: EgressPolicy;
 }
@@ -45,11 +47,23 @@ function numberFromEnv(
 }
 
 /** Read configuration from the environment, with local-dev defaults. */
+/**
+ * IDENTITY_ORG beside IDENTITY_URL: the organization whose administrators may
+ * run this service. PS-01 can hold several, and each has its own owner.
+ */
+function identityOrgFromEnv(env: NodeJS.ProcessEnv): string | undefined {
+  if (env.IDENTITY_URL && !env.IDENTITY_ORG) {
+    throw new Error('IDENTITY_ORG is required with IDENTITY_URL: the PS-01 organization whose administrators may run this service');
+  }
+  return env.IDENTITY_ORG || undefined;
+}
+
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   return {
     port: numberFromEnv('PORT', env.PORT, 4002, 1, 65535),
     databasePath: env.DATABASE_PATH ?? './data.db',
     tickIntervalMs: numberFromEnv('TICK_INTERVAL_MS', env.TICK_INTERVAL_MS, 0, 0, 86400000),
+    retentionDays: numberFromEnv('RETENTION_DAYS', env.RETENTION_DAYS, 0, 0, 3650),
     egress: egressPolicyFromEnv(env),
     auth: {
       username: env.ADMIN_USERNAME ?? 'admin',
@@ -61,6 +75,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       // with every scope, which parseServiceCallers refuses in production.
       callers: parseServiceCallers(env.SERVICE_CALLERS, env),
       identityUrl: env.IDENTITY_URL || undefined,
+      identityOrg: identityOrgFromEnv(env),
     },
   };
 }

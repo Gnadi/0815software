@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useState } from 'react';
 import type { ParamValues, Report, RunRow, ScheduleRow } from '../../shared/types';
 import { api, ApiError, errorText } from '../api';
+import { useBusy } from '../busy';
 import { ts } from '../format';
 import { Can, useCan } from '../access';
 import { ParamForm, describeValues, given } from './ParamForm';
@@ -47,6 +48,8 @@ export function SchedulesView({ onAuthLost }: Props) {
 
   const scheduleFor = (reportId: number): ScheduleRow | undefined =>
     schedules.find((s) => s.report_id === reportId);
+
+  const { busy, once } = useBusy();
 
   /** Fields left out stay as they are on the server. */
   async function save(reportId: number, patch: Record<string, unknown>): Promise<boolean> {
@@ -99,7 +102,7 @@ export function SchedulesView({ onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="section-title mono">PER-REPORT SCHEDULE</div>
       <div className="table-wrap">
@@ -131,7 +134,7 @@ export function SchedulesView({ onAuthLost }: Props) {
                   <tr>
                     <td>{r.name}</td>
                     <td>
-                      <select
+                      <select aria-label={`${r.name}: interval`}
                         className="field__input"
                         style={{ width: 100 }}
                         value={s?.interval ?? 'daily'}
@@ -143,7 +146,7 @@ export function SchedulesView({ onAuthLost }: Props) {
                       </select>
                     </td>
                     <td>
-                      <select
+                      <select aria-label={`${r.name}: format`}
                         className="field__input"
                         style={{ width: 80 }}
                         value={s?.format ?? 'csv'}
@@ -196,14 +199,16 @@ export function SchedulesView({ onAuthLost }: Props) {
                       {s ? (
                         <>
                           <Can>
-                            <button className="rowbtn" onClick={() => void runNow(s.id)}>
+                            <button className="rowbtn" disabled={busy} onClick={() => void once(() => runNow(s.id))}>
                               RUN NOW
                             </button>
                           </Can>
                           <Can>
                             <button
                               className="rowbtn rowbtn--danger"
-                              onClick={() => void removeSchedule(s.id)}
+                              onClick={() => {
+                                if (window.confirm(`Stop running "${r.name}" by itself? Its interval and the values saved for it are forgotten; past exports stay.`)) void removeSchedule(s.id);
+                              }}
                             >
                               UNSCHEDULE
                             </button>
@@ -211,7 +216,7 @@ export function SchedulesView({ onAuthLost }: Props) {
                         </>
                       ) : (
                         <Can>
-                          <button className="rowbtn" onClick={() => void save(r.id, { interval: 'daily', enabled: true })}>
+                          <button className="rowbtn" disabled={busy} onClick={() => void once(() => save(r.id, { interval: 'daily', enabled: true }))}>
                             SCHEDULE
                           </button>
                         </Can>

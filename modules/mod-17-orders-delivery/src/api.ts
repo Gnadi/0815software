@@ -1,3 +1,4 @@
+import type { ErasureReport } from './components/EraseCustomer';
 import type { DeliveryNote, FieldError, Me, OrderDetail, OrderRow, OrderStatus, Settings, SettingsResponse } from '../shared/types';
 
 export class ApiError extends Error {
@@ -40,7 +41,8 @@ function send(method: string, values?: Record<string, unknown>): RequestInit {
  * What the server says about signing in: with single sign-on the credentials
  * belong to PS-01 Identity, without it to this module's own admin account.
  */
-export type AuthMode = { sso: false } | { sso: true; org: string };
+/** `defaultCredentials`: the shipped admin login still works here — a development install. */
+export type AuthMode = ({ sso: false } | { sso: true; org: string }) & { defaultCredentials: boolean };
 
 export const api = {
   login: (username: string, password: string, otp?: string) => request<{ ok: true; recovery_codes?: string[] }>('/api/login', send('POST', { username, password, ...(otp ? { otp } : {}) })),
@@ -65,14 +67,18 @@ export const api = {
   /** Confirm an accepted MOD-13 offer as an order — 501 when no offer source is configured. */
   importOffer: (offerNumber: string) => request<OrderDetail & { imported: boolean }>('/api/orders/import-offer', send('POST', { offer_number: offerNumber })),
   cancelOrder: (id: number, reason: string) => request<OrderDetail>(`/api/orders/${id}/cancel`, send('POST', { reason })),
-  deliver: (id: number, values: { delivered_on?: string; note?: string; lines: { order_line_id: number; quantity: number }[] }) =>
+  deliver: (id: number, values: { delivered_on?: string; note?: string; request_key: string; lines: { order_line_id: number; quantity: number }[] }) =>
     request<DeliveryNote>(`/api/orders/${id}/delivery-notes`, send('POST', values)),
   setSku: (orderId: number, lineId: number, sku: string) =>
     request<OrderDetail>(`/api/orders/${orderId}/lines/${lineId}/sku`, send('PUT', { sku })),
   /** Reserve (again) an order's articles in MOD-03. */
   reserveStock: (orderId: number) => request<OrderDetail>(`/api/orders/${orderId}/reserve-stock`, send('POST')),
+  cancelDelivery: (noteId: number, reason: string) => request<DeliveryNote>(`/api/delivery-notes/${noteId}/cancel`, send('POST', { reason })),
   /** Book (again) the goods issue of a delivery note in MOD-03. */
   bookStock: (noteId: number) => request<DeliveryNote>(`/api/delivery-notes/${noteId}/book-stock`, send('POST')),
+  /** What the seller's country charges, and the rate a new line starts with. */
+  vatRates: () => request<{ rates: number[]; standard: number }>('/api/vat-rates'),
+  erase: (subject: string, dryRun: boolean) => request<ErasureReport>('/api/erasures', send('POST', { subject, dry_run: dryRun })),
   settings: () => request<SettingsResponse>('/api/settings'),
   saveSettings: (values: Settings) => request<SettingsResponse>('/api/settings', send('PUT', values as unknown as Record<string, unknown>)),
 };
@@ -96,9 +102,4 @@ export function fmtQty(quantity: number): string {
   return String(Math.round(quantity * 1000) / 1000).replace('.', ',');
 }
 
-/** "12,50" or "12.50" → 1250 cents; null when it is not an amount. */
-export function parseEurToCents(raw: string): number | null {
-  const cleaned = raw.trim().replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
-  if (cleaned === '' || !/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
-  return Math.round(Number(cleaned) * 100);
-}
+export { parseEurToCents } from './numbers';

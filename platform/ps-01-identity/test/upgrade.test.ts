@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MIGRATIONS, openDb } from '../server/db.js';
+import { keepHistory, MIGRATIONS, openDb } from '../server/db.js';
 import { pendingCount, runMigrations } from '../server/migrations.js';
 import { seed } from '../server/seed.js';
 /**
@@ -51,6 +51,7 @@ describe('upgrading an existing installation', () => {
     const stepwise = openDb(':memory:');
     stepwise.prepare('DELETE FROM schema_migrations').run();
     for (const migration of MIGRATIONS) runMigrations(stepwise, [migration]);
+    keepHistory(stepwise);
 
     const oneShot = openDb(':memory:');
 
@@ -64,6 +65,13 @@ describe('upgrading an existing installation', () => {
     expect(schemaOf(stepwise)).toEqual(schemaOf(oneShot));
     stepwise.close();
     oneShot.close();
+  });
+
+  it('refuses a database that a newer build has upgraded', () => {
+    const db = openDb(':memory:');
+    db.prepare("INSERT INTO schema_migrations (id, name, applied_at) VALUES (999, 'from the future', 'x')").run();
+    expect(() => runMigrations(db, MIGRATIONS)).toThrow(/newer version/);
+    db.close();
   });
 
   it('is a no-op when everything is already applied', () => {

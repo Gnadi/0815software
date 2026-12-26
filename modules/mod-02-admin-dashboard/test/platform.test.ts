@@ -70,11 +70,11 @@ describe('SSO login-exchange', () => {
     await request(createApp({ db, auth }))
       .get('/api/auth-mode')
       .expect(200)
-      .expect({ sso: false });
+      .expect({ sso: false, defaultCredentials: false });
     await request(createApp({ db, auth, loginMode: { sso: true, org: 'acme' } }))
       .get('/api/auth-mode')
       .expect(200)
-      .expect({ sso: true, org: 'acme' });
+      .expect({ sso: true, org: 'acme', defaultCredentials: false });
   });
 
   it('reads the login mode off the same config the verifier switches on', () => {
@@ -89,12 +89,12 @@ describe('SSO login-exchange', () => {
   it('lets PS-01 decide the login, bypassing local credentials', async () => {
     // The injected verifier stands in for a configured PS-01: it approves
     // despite a wrong local password, so the module must still issue a session.
-    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage' }) });
+    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage', recoveryCodes: null, identityToken: 'ps01-session', permissions: [] }) });
     await request(app).post('/api/login').send({ username: 'admin', password: 'wrong-password' }).expect(200);
   });
 
   it('rejects when PS-01 rejects, even with correct local credentials', async () => {
-    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: false }) });
+    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: false, reason: 'rejected' }) });
     await request(app).post('/api/login').send({ username: 'admin', password: 'test-password' }).expect(401);
   });
 

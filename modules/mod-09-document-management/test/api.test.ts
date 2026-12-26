@@ -171,6 +171,29 @@ describe('cross-matter isolation (404, not 403)', () => {
     // A matter-filtered document list for an inaccessible matter is empty.
     expect((await docsIn(mara, litigation.id)).length).toBe(0);
   });
+
+  it('the list of tags names none from a matter the person is not in, and a removed member is out at once', async () => {
+    const admin = await login(ADMIN);
+    const mara = await login(MARA);
+    const litigation = await matterByKey(admin, 'MAT-2026-021');
+    const doc = (await docsIn(admin, litigation.id))[0]!;
+    const tagsOf = async (cookie: string) => (await request(app).get('/api/tags').set('Cookie', cookie).expect(200)).body.tags as string[];
+    await request(app).post(`/api/documents/${doc.id}/tags`).set('Cookie', admin).send({ tag: 'huber-gegen-maier' }).expect(201);
+    expect(await tagsOf(admin)).toContain('huber-gegen-maier');
+    expect(await tagsOf(mara)).not.toContain('huber-gegen-maier');
+
+    const maraId = (db.prepare("SELECT id FROM users WHERE username = 'mara'").get() as { id: number }).id;
+    await request(app).post(`/api/matters/${litigation.id}/members`).set('Cookie', admin).send({ user_id: maraId, role: 'viewer' }).expect(201);
+    expect(await tagsOf(mara)).toContain('huber-gegen-maier');
+    await request(app).delete(`/api/matters/${litigation.id}/members/${maraId}`).set('Cookie', mara).expect(403);
+    await request(app).delete(`/api/matters/${litigation.id}/members/${maraId}`).set('Cookie', admin).expect(200);
+    expect(await tagsOf(mara)).not.toContain('huber-gegen-maier');
+    await request(app).get(`/api/documents/${doc.id}`).set('Cookie', mara).expect(404);
+
+    await request(app).delete(`/api/documents/${doc.id}/tags/huber-gegen-maier`).set('Cookie', mara).expect(404);
+    await request(app).delete(`/api/documents/${doc.id}/tags/huber-gegen-maier`).set('Cookie', admin).expect(200);
+    expect(await tagsOf(admin)).not.toContain('huber-gegen-maier');
+  });
 });
 
 describe('role escalation blocked (403)', () => {
@@ -293,6 +316,37 @@ describe('upload size limit', () => {
 });
 
 describe('tags', () => {
+  it('take letters of any language, spelled one way however they were typed', async () => {
+    const mara = await login(MARA);
+    const cust = await matterByKey(mara, 'MAT-2026-014');
+    const doc = (await docsIn(mara, cust.id))[0]!;
+    const tag = (text: string) => request(app).post(`/api/documents/${doc.id}/tags`).set('Cookie', mara).send({ tag: text });
+    expect((await tag('Verträge')).status).toBe(201);
+    // As a Mac's file names have it: a + combining dots.
+    const again = await tag('Vertra\u0308ge');
+    expect((again.body.document as DocumentSummary).tags.filter((t) => t.startsWith('vertr'))).toEqual(['verträge']);
+    const found = await request(app).get(`/api/documents?tag=${encodeURIComponent('Vertra\u0308ge')}`).set('Cookie', mara);
+    expect((found.body.documents as DocumentSummary[]).map((d) => d.id)).toEqual([doc.id]);
+    expect((await tag('<b>')).status).toBe(422);
+  });
+
+  it('a JSON file is a file, not the request', async () => {
+    const mara = await login(MARA);
+    const cust = await matterByKey(mara, 'MAT-2026-014');
+    // Broken on purpose, and larger than a JSON request may be.
+    const bytes = `{"rows": [${'1,'.repeat(200_000)}`;
+    const made = await request(app).post(`/api/matters/${cust.id}/documents?title=Export&filename=export.json`).set('Cookie', mara).set('Content-Type', 'application/json').send(bytes);
+    expect(made.status).toBe(201);
+    const next = await request(app).post(`/api/documents/${made.body.document.id}/versions?title=Export&filename=export.json`).set('Cookie', mara).set('Content-Type', 'application/json').send('{}');
+    expect(next.status).toBe(201);
+    const got = await request(app).get(`/api/documents/${made.body.document.id}/versions/1/download`).set('Cookie', mara).buffer(true).parse((r, cb) => {
+      const parts: Buffer[] = [];
+      r.on('data', (c: Buffer) => parts.push(c));
+      r.on('end', () => cb(null, Buffer.concat(parts)));
+    });
+    expect((got.body as Buffer).toString()).toBe(bytes);
+  });
+
   it('an editor adds a tag and it filters document lists; a viewer cannot edit tags', async () => {
     const mara = await login(MARA); // owner on 014
     const admin = await login(ADMIN);

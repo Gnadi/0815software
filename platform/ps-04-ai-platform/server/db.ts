@@ -182,13 +182,42 @@ export const MIGRATIONS: Migration[] = [
       if (!calls.has('routing')) db.exec('ALTER TABLE completions ADD COLUMN routing TEXT');
     },
   },
+  {
+    id: 5,
+    name: 'content-retention',
+    up(db) {
+      // server/retention.ts: until when a call's text stays at most, and since
+      // when it is gone. What was logged without its text already has none.
+      const cols = new Set((db.prepare('PRAGMA table_info(completions)').all() as { name: string }[]).map((c) => c.name));
+      if (!cols.has('content_until')) db.exec('ALTER TABLE completions ADD COLUMN content_until TEXT');
+      if (!cols.has('content_erased_at')) {
+        db.exec(`
+          ALTER TABLE completions ADD COLUMN content_erased_at TEXT;
+          UPDATE completions SET content_erased_at = created_at WHERE request LIKE '{"content":"not kept"%';
+        `);
+      }
+    },
+  },
+  {
+    id: 6,
+    name: 'completions-request-hash',
+    up(db) {
+      // What a key was first used for (server/idempotency.ts).
+      const cols = new Set((db.prepare('PRAGMA table_info(completions)').all() as { name: string }[]).map((c) => c.name));
+      if (!cols.has('request_hash')) db.exec('ALTER TABLE completions ADD COLUMN request_hash TEXT');
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
   db.pragma('foreign_keys = ON');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
   runMigrations(db, MIGRATIONS);
   return db;
 }

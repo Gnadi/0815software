@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { BankAccount } from '../../../shared/expense-types';
 import { formatIban, ibanProblem } from '../../../shared/iban';
 import { api, ApiError } from '../../api';
+import { fmtDate } from '../../when';
 
 /**
  * Where one's expenses are paid to. Every change is kept, with who made it,
@@ -68,7 +69,7 @@ export function BankAccountPanel({ onAuthLost }: { onAuthLost: () => void }) {
             <div>{account.holder}</div>
             <div className="mono item__meta">
               {formatIban(account.iban)}
-              {account.bic ? ` · ${account.bic}` : ''} · SINCE {account.created_at.slice(0, 10)} · BY {account.actor}
+              {account.bic ? ` · ${account.bic}` : ''} · SINCE {fmtDate(account.created_at)} · BY {account.actor}
             </div>
           </div>
         </div>
@@ -93,13 +94,13 @@ export function BankAccountPanel({ onAuthLost }: { onAuthLost: () => void }) {
         <button className="btn btn--primary">{account ? 'CHANGE ACCOUNT' : 'SAVE ACCOUNT'}</button>
       </form>
       {message && <div className="lockbar mono">{message}</div>}
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {history.length > 1 && (
         <>
           <div className="section-title mono">EARLIER</div>
           {history.slice(1).map((h, i) => (
             <div key={i} className="mono item__meta">
-              {h.created_at.slice(0, 10)} · {h.holder} · {formatIban(h.iban)} · BY {h.actor}
+              {fmtDate(h.created_at)} · {h.holder} · {formatIban(h.iban)} · BY {h.actor}
             </div>
           ))}
         </>

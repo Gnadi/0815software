@@ -1,3 +1,6 @@
+import { startLinking } from './party-backfill.js';
+import { repairPartyLinks } from './party-links.js';
+import { MODULE_ID } from './transfer-import.js';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -5,18 +8,22 @@ import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
 import { refreshSellerSource, startSellerSourceRefresh } from './seller.js';
 import { SellerSource } from './seller-settings.js';
-import { assertProductionConfig } from './guard.js';
+import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 import { buildPeople } from './people.js';
 import { startWatch } from './watch.js';
 import { watchInvoicing } from './inbox-rules.js';
 import { MODULE_SLUG } from './access.js';
 import { startOnlinePaymentPolling } from './online-payments.js';
+import { startSourceReports } from './source-reports.js';
+import { startArchive } from './document-archive.js';
+import { startIncomingRetention, type BillMailboxPoller } from './bill-mailbox.js';
 
 const config = configFromEnv();
 assertProductionConfig([
@@ -63,7 +70,7 @@ const app = createApp({
   bankingConfigured: config.platform.bankingUrl !== undefined,
   verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken),
   loginMode: loginModeOf(config.sso),
-  serviceToken: config.peerToken,
+  serviceToken: config.peerCallers,
   shellOrigins: config.shellOrigins,
   austrianRemittance: config.austrianRemittance,
 });
@@ -72,7 +79,8 @@ const app = createApp({
 // usable immediately. A database with existing data is never touched. After
 // the seller is resolved (Settings, PS-11, env), because the seeded invoices
 // freeze it like any issued invoice does.
-seed(db, config.seller);
+// Not in production, unless DEMO_DATA=true (server/guard.ts).
+if (demoDataFromEnv()) seed(db, config.seller);
 
 
 // Notifications to people and the clock checks behind them
@@ -90,7 +98,37 @@ startWatch(db, people, watchInvoicing);
 // followed up here — only with PAYMENTS_URL set; otherwise nothing runs.
 if (config.platform.paymentsUrl !== undefined) startOnlinePaymentPolling(db, platform);
 
-app.listen(config.port, () => {
+// Tell MOD-13 and MOD-17 what was billed, again until they have taken it.
+if (config.platform.offersUrl !== undefined || config.platform.ordersUrl !== undefined) startSourceReports(db, platform);
+
+// Every issued document has its second copy in PS-06 — what it missed, too.
+if (config.platform.filesUrl !== undefined) startArchive(db, platform, config.seller);
+
+// The mailbox suppliers write to, once it is switched on in Settings — and only
+// with PS-05 wired. What came in earlier is deleted in time either way.
+(app.locals.billMailbox as BillMailboxPoller).start();
+startIncomingRetention(db);
+
+// Links an older version made to the wrong company (server/party-links.ts).
+void repairPartyLinks(
+  db,
+  async () => (await platform.masterCustomers?.()) ?? null,
+  (c) => platform.resolveParty({ name: c.name, email: c.email, vatId: c.vat_id, addressLines: (c.address ?? '').split('\n').filter((l) => l.trim() !== ''), source: MODULE_ID, externalId: String(c.id) }),
+).then(
+  (ids) => {
+    if (ids.length > 0) console.warn(`[mod-04] ${ids.length} customer(s) were linked to another company in PS-11 and are linked anew: ${ids.join(', ')} — check documents already sent to them`);
+  },
+  (err: unknown) => console.warn('[mod-04] checking the PS-11 links failed:', err),
+);
+
+// Customers PS-11 has not heard of: entered while it was away, or before it was there.
+if (config.platform.customersUrl) {
+  startLinking<{ id: number; name: string; email: string | null; vat_id: string | null; address: string | null }>(db, 'customers', (c) =>
+    platform.resolveParty({ name: c.name, email: c.email, vatId: c.vat_id, addressLines: (c.address ?? '').split('\n').filter((l) => l.trim() !== ''), source: MODULE_ID, externalId: String(c.id) }),
+  );
+}
+
+const server = app.listen(config.port, () => {
   console.log(`[mod-04] invoice & billing API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-04] serving client from ${staticDir}`);
   console.log(
@@ -108,3 +146,4 @@ app.listen(config.port, () => {
     console.warn('[mod-04] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }
 });
+stopCleanly(server, db);

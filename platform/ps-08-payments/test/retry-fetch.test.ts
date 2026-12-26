@@ -58,4 +58,20 @@ describe('withRetry', () => {
     await withRetry(fn, { baseDelayMs: 100, sleep: async (ms) => void waits.push(ms) })('https://x');
     expect(waits).toEqual([2000]); // 2 seconds, not the 100ms backoff
   });
+
+  it('repeats a write after a 5xx only when it may arrive twice, after a 429 always', async () => {
+    const calls = async (init: unknown, status: number, cfg = {}) => {
+      const { fn, urls } = scripted([status, 200]);
+      await (withRetry(fn, { sleep: async () => {}, ...cfg }) as (url: string, init: unknown) => Promise<unknown>)('https://x', init);
+      return urls.length;
+    };
+    // The gateway gave up on an order that may well have been placed.
+    expect(await calls({ method: 'POST' }, 504)).toBe(1);
+    expect(await calls({ method: 'DELETE', headers: { authorization: 'x' } }, 502)).toBe(1);
+    expect(await calls({ method: 'POST', headers: { 'Idempotency-Key': 'k' } }, 504)).toBe(2);
+    expect(await calls({ method: 'GET' }, 504)).toBe(2);
+    expect(await calls({ method: 'POST' }, 429)).toBe(2);
+    expect(await calls({ method: 'POST' }, 503, { repeatable: true })).toBe(2);
+    expect(await calls({ method: 'POST' }, 504, { repeatable: true })).toBe(1);
+  });
 });

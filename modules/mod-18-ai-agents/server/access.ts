@@ -33,6 +33,8 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
   { method: 'GET', path: '/api/sessions', access: 'manage' },
   { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
+  // Who changed what (server/change-log.ts) shows colleagues' work.
+  { method: 'GET', path: '/api/change-log', access: 'manage' },
   // `view`: use the company's published agents for oneself — one's own
   // execution, schedule and runs (docs/AI-AGENTS-PLAN.md § 11). Whose
   // execution, run or report it is, server/ownership.ts and the domain decide.
@@ -46,7 +48,9 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'DELETE', path: '/api/reports/:id', access: 'view' },
   // Saying no to what one's own agent proposes is harmless; carrying it out
   // (approve) changes something with one's own rights, so it needs `edit`.
+  // Confirming records what happened already; it sends nothing either.
   { method: 'POST', path: '/api/proposals/:id/reject', access: 'view' },
+  { method: 'POST', path: '/api/proposals/:id/confirm', access: 'view' },
   // `edit` (the default for writes): set up, change and publish one's own agents.
   // `manage`: take a published agent out of the catalogue.
   { method: 'POST', path: '/api/agents/:id/withdraw', access: 'manage' },

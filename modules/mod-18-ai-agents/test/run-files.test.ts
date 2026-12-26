@@ -92,6 +92,8 @@ describe('a run’s attachments', () => {
     async catalogue() {
       return { actions: [{ name: 'browser.open', module: 'connector:4', module_label: 'Browser', title: 'Öffnen', description: 'Open a page' }], problems: [] };
     },
+    links: [],
+    refresh() {},
     async forget() {},
   };
   const gateway: ModelGateway = {
@@ -100,7 +102,7 @@ describe('a run’s attachments', () => {
       return [{ id: 7, label: 'Firmenmodell', personal_data: true, supports_tools: true, demo: false }];
     },
     async chat(input) {
-      const base = { id: 1, model_id: 7, provider: 'x', model: 'm', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
+      const base = { id: 1, model_id: 7, provider: 'mock' as const, model: 'm', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
       if (!input.messages.some((m) => m.role === 'tool')) return { ...base, text: '', tool_calls: [{ id: 'c1', name: 'browser__open', arguments: { url: 'https://portal.example.at/' } }], stop_reason: 'tool_calls' };
       return { ...base, text: 'Preisliste liegt bei.', tool_calls: [], stop_reason: 'end' };
     },

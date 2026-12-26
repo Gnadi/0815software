@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { MODULE_ID } from '../server/summary.js';
+import { MODULE_ID, moduleSummary } from '../server/summary.js';
 import type { AuthConfig } from '../server/auth.js';
 import { isModulePath, SUMMARY_VERSION, validateSummary, type ModuleSummary } from '../shared/summary.js';
 
@@ -127,5 +127,23 @@ describe('the context a shell passes', () => {
     const body = (await summary('?party=nonsense&from=yesterday').expect(200)).body as ModuleSummary;
     expect(body.context.applied).toEqual([]);
     expect(validateSummary(body)).toEqual([]);
+  });
+});
+
+describe('somebody entered ahead of their first day', () => {
+  it('is neither counted nor "recently started" until it has come', () => {
+    const headcount = (now: string) => {
+      const s = moduleSummary(db, {}, { now: () => new Date(now) });
+      return { n: Number(s.tiles.find((t) => t.key === 'headcount')!.value), first: s.lists.find((l) => l.key === 'recent_starters')!.items[0]!.id };
+    };
+    const before = headcount('2099-03-31T10:00:00Z');
+    const id = String(
+      db
+        .prepare(`INSERT INTO employees (name, email, job_title, department_id, start_date, created_at) SELECT 'Neu', 'neu@example.test', 'x', id, '2099-04-01', 'x' FROM departments LIMIT 1`)
+        .run().lastInsertRowid,
+    );
+    expect(headcount('2099-03-31T10:00:00Z')).toEqual(before);
+    // The day begins where the business is: 22:30 UTC is already 1 April in Vienna.
+    expect(headcount('2099-03-31T22:30:00Z')).toEqual({ n: before.n + 1, first: id });
   });
 });

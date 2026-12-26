@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReminderSent, TimerSettings } from '../../shared/types';
 import { timer as timerApi } from '../api';
+import { fmtDateTime } from '../when';
 
 /**
  * The office's part of the timer: the time zone that decides what "today"
@@ -68,7 +69,7 @@ export function TimerSettingsPanel({ onError }: { onError: (err: unknown) => voi
       <div className="section-title mono">TIMER & REMINDERS · THE OFFICE'S</div>
       <p className="resource__desc mono">
         {meta.notification_configured ? 'Reminders go out through PS-03, once per person and occasion.' : 'PS-03 is not connected (NOTIFICATION_URL): no reminder is sent until it is.'}
-        {meta.updated_at && ` · Last changed ${meta.updated_at.slice(0, 16).replace('T', ' ')} by ${meta.updated_by}`}
+        {meta.updated_at && ` · Last changed ${fmtDateTime(meta.updated_at)} by ${meta.updated_by}`}
       </p>
       <div className="editbar">
         <label className="field">
@@ -135,7 +136,7 @@ export function TimerSettingsPanel({ onError }: { onError: (err: unknown) => voi
             )}
             {sent.map((r) => (
               <tr key={r.id}>
-                <td className="mono table__id">{r.sent_at.slice(0, 16).replace('T', ' ')}</td>
+                <td className="mono table__id">{fmtDateTime(r.sent_at)}</td>
                 <td>{r.employee_name}</td>
                 <td className="mono">{r.kind === 'week_not_submitted' ? `week of ${r.ref} not submitted` : 'timer left running'}</td>
                 <td className="mono table__id">{r.to_address}</td>

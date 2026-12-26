@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Agent, Me } from '../shared/types';
 import { AccessProvider } from './access';
-import { api, ApiError } from './api';
-import { AgentForm, type Draft } from './components/AgentForm';
+import { api } from './api';
+import { AgentForm, type Draft as AgentDraft } from './components/AgentForm';
 import { InterviewView } from './components/InterviewView';
 import { CatalogueView, MyAgentsView } from './components/AgentsView';
 import { AiApps } from './components/AiApps';
+import { ChangeLog } from './components/ChangeLog';
 import { StackApps } from './components/StackApps';
 import { ConnectorsView } from './components/ConnectorsView';
 import { Login } from './components/Login';
@@ -13,6 +14,9 @@ import { ProposalDetailView, ProposalsView } from './components/ProposalsView';
 import { ReportDetailView, ReportsView } from './components/ReportsView';
 import { RunDetailView, RunsView } from './components/RunsView';
 import { ScreenDetailView, ScreensView } from './components/ScreensView';
+import { NotRunning, SignInAgain, useSession } from './session';
+import { Draft } from './unsaved';
+import { useView, type Screens } from './view';
 
 type View =
   | { name: 'mine' }
@@ -21,27 +25,49 @@ type View =
   | { name: 'proposals' }
   | { name: 'reports' }
   | { name: 'ai' }
+  | { name: 'changes' }
   | { name: 'connectors' }
   | { name: 'interview' }
-  | { name: 'form'; agent: Agent | null; draft?: Draft | null }
+  | { name: 'form'; agent: Agent | null; draft?: AgentDraft | null }
   | { name: 'run'; id: number }
   | { name: 'report'; id: number }
   | { name: 'proposal'; id: number }
   | { name: 'screens' }
   | { name: 'screen'; id: number };
 
-/** The shell's and the inbox's links (`/runs/7`, `/reports/3`, `/proposals/2`, `/screens/4`) open the record. */
+/** Every screen, and what its address carries (src/view.ts). */
+const SCREENS: Screens<View> = {
+  mine: [],
+  catalogue: [],
+  runs: [],
+  proposals: [],
+  reports: [],
+  ai: [],
+  changes: [],
+  connectors: [],
+  interview: [],
+  form: null,
+  run: ['id'],
+  report: ['id'],
+  proposal: ['id'],
+  screens: [],
+  screen: ['id'],
+};
+
+/** Back from signing in at a connector (PS-05 adds ?connector=…). */
 function initialView(): View {
-  // Back from signing in at a connector (PS-05 adds ?connector=…).
-  if (new URLSearchParams(window.location.search).has('connector')) return { name: 'connectors' };
-  const m = /^\/(runs|reports|proposals|screens)(?:\/(\d+))?\/?$/.exec(window.location.pathname);
-  if (!m) return { name: 'mine' };
-  if (!m[2]) return { name: m[1] as 'runs' | 'reports' | 'proposals' | 'screens' };
-  const id = Number(m[2]);
-  return m[1] === 'runs' ? { name: 'run', id } : m[1] === 'reports' ? { name: 'report', id } : m[1] === 'screens' ? { name: 'screen', id } : { name: 'proposal', id };
+  return new URLSearchParams(window.location.search).has('connector') ? { name: 'connectors' } : { name: 'mine' };
 }
 
-const NAV: { name: 'mine' | 'catalogue' | 'runs' | 'proposals' | 'screens' | 'reports' | 'connectors' | 'ai'; label: string }[] = [
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => View> = {
+  proposals: (id) => ({ name: 'proposal', id: Number(id) }),
+  reports: (id) => ({ name: 'report', id: Number(id) }),
+  runs: (id) => ({ name: 'run', id: Number(id) }),
+  screens: (id) => ({ name: 'screen', id: Number(id) }),
+};
+
+const NAV: { name: 'mine' | 'catalogue' | 'runs' | 'proposals' | 'screens' | 'reports' | 'connectors' | 'ai' | 'changes'; label: string; manage?: true }[] = [
   { name: 'mine', label: 'Meine Agenten' },
   { name: 'catalogue', label: 'Firmen-Agenten' },
   { name: 'runs', label: 'Läufe' },
@@ -50,48 +76,44 @@ const NAV: { name: 'mine' | 'catalogue' | 'runs' | 'proposals' | 'screens' | 're
   { name: 'reports', label: 'Berichte' },
   { name: 'connectors', label: 'Konnektoren' },
   { name: 'ai', label: 'KI-Apps' },
+  { name: 'changes', label: 'Änderungsprotokoll', manage: true },
 ];
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
-  const [loggedOut, setLoggedOut] = useState(false);
-  const [view, setView] = useState<View>(initialView);
+  const { view, setView, go, restart } = useView<View>(SCREENS, initialView, { passing: ['form', 'interview'] });
 
-  const load = useCallback(async () => {
-    try {
-      setMe(await api.me());
-      setLoggedOut(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
-      else throw err;
-    }
-  }, []);
+  const session = useSession(async () => {
+    const signedIn = await api.me();
+    setMe(signedIn);
+    return signedIn.username;
+  }, restart);
+  const { onAuthLost } = session;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const onAuthLost = useCallback(() => {
-    setMe(null);
-    setLoggedOut(true);
-  }, []);
-
-  if (loggedOut) return <Login onSuccess={() => void load()} />;
-  if (!me) return <div className="boot mono">LOADING…</div>;
+  if (!session.running || !me) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
+  }
 
   const section = view.name === 'form' || view.name === 'interview' ? 'mine' : view.name === 'run' ? 'runs' : view.name === 'report' ? 'reports' : view.name === 'proposal' ? 'proposals' : view.name === 'screen' ? 'screens' : view.name;
 
   return (
     <AccessProvider level={me.access}>
       <div className="shell">
+        <SignInAgain session={session}>
+          <Login onSuccess={session.start} />
+        </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
             <span className="sidebar__num">MOD-18</span>
             <span>KI-AGENTEN</span>
           </div>
           <nav className="sidebar__nav">
-            {NAV.map((n) => (
-              <button key={n.name} className={`sidebar__item mono${section === n.name ? ' is-active' : ''}`} onClick={() => setView({ name: n.name } as View)}>
+            {NAV.filter((n) => !n.manage || me.access === 'manage').map((n) => (
+              <button key={n.name} className={`sidebar__item mono${section === n.name ? ' is-active' : ''}`} onClick={() => go({ name: n.name } as View)}>
                 {n.label}
               </button>
             ))}
@@ -100,7 +122,7 @@ export function App() {
             <span>
               {me.username} · {me.access.toUpperCase()}
             </span>
-            <button className="sidebar__logout mono" onClick={() => void api.logout().then(onAuthLost)}>
+            <button className="sidebar__logout mono" onClick={() => void session.signOut(api.logout)}>
               ABMELDEN ↗
             </button>
           </div>
@@ -112,12 +134,14 @@ export function App() {
             <InterviewView onDraft={(draft) => setView({ name: 'form', agent: null, draft })} onSkip={() => setView({ name: 'form', agent: null })} onAuthLost={onAuthLost} />
           )}
           {view.name === 'form' && (
-            <AgentForm
-              agent={view.agent}
-              draft={view.draft}
-              onDone={(r) => setView(r.trialRunId ? { name: 'run', id: r.trialRunId } : { name: 'mine' })}
-              onAuthLost={onAuthLost}
-            />
+            <Draft>
+              <AgentForm
+                agent={view.agent}
+                draft={view.draft}
+                onDone={(r) => setView(r.trialRunId ? { name: 'run', id: r.trialRunId } : { name: 'mine' })}
+                onAuthLost={onAuthLost}
+              />
+            </Draft>
           )}
           {view.name === 'runs' && <RunsView open={(id) => setView({ name: 'run', id })} onAuthLost={onAuthLost} />}
           {view.name === 'run' && (
@@ -134,6 +158,7 @@ export function App() {
           {view.name === 'reports' && <ReportsView open={(id) => setView({ name: 'report', id })} onAuthLost={onAuthLost} />}
           {view.name === 'report' && <ReportDetailView key={view.id} id={view.id} me={me.username} back={() => setView({ name: 'reports' })} onAuthLost={onAuthLost} />}
           {view.name === 'connectors' && <ConnectorsView me={me.username} onAuthLost={onAuthLost} />}
+          {view.name === 'changes' && <ChangeLog records={RECORDS} onOpen={setView} onAuthLost={onAuthLost} />}
           {view.name === 'ai' && (
             <>
               <StackApps onAuthLost={onAuthLost} />

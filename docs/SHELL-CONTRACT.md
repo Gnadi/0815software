@@ -9,7 +9,7 @@ Decided August 2026 alongside MOD-15 Workspace, extended for MOD-16 Mosaic.*
 capability from doing so, and loses none by not.**
 
 Everything below is gated on configuration that is unset by default. With
-`PEER_TOKEN` and `SHELL_ORIGIN` unset — which is every standalone
+`PEER_CALLERS` (or a hand-set `PEER_TOKEN`) and `SHELL_ORIGIN` unset — which is every standalone
 install, and every stack that runs no shell — a module's bytes on the wire
 are exactly what they were before this contract existed: the same
 `X-Frame-Options: DENY`, the same closed endpoints, the same local login. That
@@ -22,8 +22,10 @@ container, no network hop and no per-customer runtime, in the same way
 
 ## 1. The summary — what a module shows
 
-**`GET /api/summary`**, authenticated with `PEER_TOKEN` in
-`X-Service-Token` — the stack's module-to-module token, never a module's own
+**`GET /api/summary`**, authenticated with the shell's
+`PEER_TOKEN` in `X-Service-Token`. The module lists the shell in `PEER_CALLERS`
+by that token's SHA-256, with the scopes `read` (this, the inbox) and `session`
+(signing somebody in); no other module gets the latter. It is never a module's own
 `PLATFORM_SERVICE_TOKEN`, which is its scoped credential towards the services. The shape is `shared/summary.ts`, byte-identical in every
 module, the same copy-in convention `shared/transfer.ts` uses.
 
@@ -49,15 +51,22 @@ response and refuses the peer when it fails:
    reliably know its own public URL; the shell knows every peer's. A peer that
    could return an absolute URL would decide where the shell's UI navigates.
 
-   The other half of this is on the RECEIVING side, and it is not free: these
-   apps are single-page, so a module serves `index.html` for every path and
-   must read `window.location` at start-up to open the screen the path names.
-   A module that does not simply lands on its default view — right app, wrong
-   screen, with a URL that says otherwise. **MOD-04, MOD-07, MOD-12 and MOD-13
-   do this today** (`initialView(pathname, search)`); the other ten publish
-   `href`s that a board will navigate to and then not honour. Fixing that is
-   per-module work — each SPA's route table is its own — and until it is done,
-   a board link should be read as "open that module", not "open that record".
+   The path is the address the module's own screens use: the screen behind the
+   `#`, with what it needs — `/#invoice?id=12`, `/agent#ticket?ref=T-104`
+   (`src/view.ts`, the `SCREENS` table in `App.tsx`). There is one such table
+   per module and no second reading of paths; an address no screen knows would
+   open the start screen without a word, so
+   `deploy/test/record-links.test.ts` holds every `href` in every module's
+   server against that table.
+
+   The same address travels in a notification (PS-03) and in the inbox. A shell
+   opens it with a ticket whose `path` it is (the redirect keeps the fragment),
+   over a module that is open already with `location.replace`, so the module
+   can ask before typed input is dropped. The service worker hands it to the
+   shell as a value — `/?open=<module>&path=<href>` or a message — and the
+   shell joins it to the address it has for that module: a notification cannot
+   open anything else. Tapped while signed out, it opens after the sign-in
+   (`src/wanted.ts`, the same file in MOD-15 and MOD-16).
 3. **Keys are stable.** `key` identifies a widget across responses, so a saved
    board survives an upgrade. Renaming a key retires the widget; changing a
    `label` does not. Keys are unique across a module's whole summary.
@@ -120,8 +129,8 @@ One env var, read by each module's `config.ts` and mapped to the registry's
 - The two handoff routes below are mounted, and the sign-out a shell asks for
   (`GET /session/logout`, section 5). Unset, they do not exist.
 
-**Only modules with `supportsSso: true` are embeddable** — twelve of the
-sixteen, the Workspace included. MOD-01, MOD-07 and MOD-09 authenticate domain
+**Only modules with `supportsSso: true` are embeddable** — every one but
+MOD-01, MOD-07 and MOD-09, the Workspace included. Those three authenticate domain
 users — portal customers, shop guests,
 matter users ([`PLATFORM-READINESS.md`](./PLATFORM-READINESS.md), item C1) — so
 a staff shell has no principal to assert in them. `embeddable` implies

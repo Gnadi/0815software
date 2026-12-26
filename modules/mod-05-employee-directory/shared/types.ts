@@ -8,7 +8,8 @@
  * Employee lifecycle. There is no hard delete — an employee who leaves
  * is OFFBOARDED: the record (and everything that references it) stays
  * for history, but the employee disappears from the org chart and from
- * the default directory view.
+ * the default directory view. Read from `last_day`, never stored: active up
+ * to and including that day.
  */
 export const EMPLOYEE_STATUSES = ['active', 'offboarded'] as const;
 export type EmployeeStatus = (typeof EMPLOYEE_STATUSES)[number];
@@ -41,7 +42,11 @@ export interface Employee {
   /** "YYYY-MM-DD" — drives the onboarding view. */
   start_date: string;
   status: EmployeeStatus;
-  offboarded_at: string | null;
+  /**
+   * "YYYY-MM-DD", the last working day; null while none is known — and, until
+   * it has passed, for a colleague, whose business it is not.
+   */
+  last_day: string | null;
   created_at: string;
 }
 
@@ -50,6 +55,8 @@ export interface EmployeeRow extends Employee {
   department_name: string;
   department_code: string;
   manager_name: string | null;
+  /** `offboarded`: the manager's last day has passed and nobody took over. */
+  manager_status: EmployeeStatus | null;
   /** ACTIVE direct reports — what the org chart shows. */
   direct_reports: number;
 }
@@ -75,6 +82,43 @@ export interface EmployeeDetail extends EmployeeRow {
   /** Direct reports (any status, so history stays visible). */
   reports: PersonRef[];
   onboarding: OnboardingFlags;
+  /** The business day, which the client's own clock may not agree on. */
+  today: string;
+  /** Only for HR (`edit`). */
+  leaving?: Leaving;
+}
+
+/** One last day entered, corrected or taken back (null), and by whom. */
+export interface EmploymentEvent {
+  id: number;
+  previous: string | null;
+  last_day: string | null;
+  actor: string;
+  at: string;
+}
+
+/**
+ * What MOD-11 Time Tracking knows of the newest one:
+ *  - `waiting`: not reached yet, tried again by itself
+ *  - `told`
+ *  - `refused`: `booked` hours or leave lie after the day (or see `problem`)
+ *  - `unknown`: nobody there carries the address
+ */
+export interface LastDayReport {
+  state: 'waiting' | 'told' | 'refused' | 'unknown';
+  problem: string | null;
+  booked: 'hours' | 'leave' | null;
+  /** The last day something is booked on. */
+  booked_last: string | null;
+  asked_at: string | null;
+}
+
+export interface Leaving {
+  /** Newest first. */
+  history: EmploymentEvent[];
+  /** Whether MOD-11 is wired (TIME_TRACKING_URL) and gets to hear of it. */
+  tells_time_tracking: boolean;
+  time_tracking: LastDayReport | null;
 }
 
 /** One node of the org chart tree (active employees only). */
@@ -85,6 +129,8 @@ export interface OrgNode {
   department_id: number;
   department_code: string;
   department_name: string;
+  /** A root only because this manager left and nobody was named since. */
+  manager_left: string | null;
   /** Direct active reports = reports.length, precomputed for the UI. */
   report_count: number;
   reports: OrgNode[];
@@ -133,7 +179,7 @@ export interface PrivateData {
 /** Fields that change only with HR's approval. */
 export type RequestField = 'name' | 'address';
 
-export type ProfileField = 'phone' | 'private_phone' | 'emergency_name' | 'emergency_relation' | 'emergency_phone' | RequestField | 'private_data';
+export type ProfileField = 'phone' | 'private_phone' | 'emergency_name' | 'emergency_relation' | 'emergency_phone' | RequestField | 'private_data' | 'person';
 
 export interface ProfileRequest {
   id: number;

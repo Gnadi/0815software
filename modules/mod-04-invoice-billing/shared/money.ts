@@ -16,21 +16,7 @@
  * computed depends on when the invoice was issued — see `LineRounding`.
  */
 
-/**
- * Every rate a line may carry: Austria (0 / 10 / 13 / 20) and Germany
- * (0 / 7 / 19). One list for the database CHECK and the API; the editor offers
- * only the rates of the seller's own country (`vatRatesFor`), so an Austrian
- * installation never sees 19 % in its dropdown.
- */
-export const VAT_RATES = [0, 7, 10, 13, 19, 20] as const;
-export type VatRate = (typeof VAT_RATES)[number];
-
-/** The rates a seller established in `country` charges domestically. */
-export function vatRatesFor(country: string): readonly number[] {
-  if (country === 'DE') return [0, 7, 19];
-  if (country === 'AT') return [0, 10, 13, 20];
-  return VAT_RATES;
-}
+import { vatOnNet } from './vat.js';
 
 export interface LineAmounts {
   quantity: number;
@@ -102,11 +88,40 @@ export function computeTotals(lines: LineAmounts[], rounding: LineRounding): Tot
     .map(([rate, base_cents]) => ({
       rate,
       base_cents,
-      vat_cents: Math.round((base_cents * rate) / 100),
+      vat_cents: vatOnNet(base_cents, rate),
     }));
   const net_cents = by_rate.reduce((sum, r) => sum + r.base_cents, 0);
   const vat_cents = by_rate.reduce((sum, r) => sum + r.vat_cents, 0);
   return { net_cents, vat_cents, gross_cents: net_cents + vat_cents, by_rate };
+}
+
+/** Cents of VAT a document states above (or below) the rounding of its own base, per rate. */
+export interface VatRounding {
+  vat_rate: number;
+  cents: number;
+}
+
+/**
+ * What a credit note has to add per rate, given what is left to credit. The
+ * document that takes the last of a rate's base takes the last of its VAT, and
+ * none takes more VAT than is left — so all of them together return exactly
+ * what the invoice charged, however the parts round.
+ */
+export function creditVatRounding(credit: Totals, left: readonly { rate: number; base_cents: number; vat_cents: number }[]): VatRounding[] {
+  return credit.by_rate.flatMap((row) => {
+    const rest = left.find((r) => r.rate === row.rate);
+    if (!rest) return [];
+    const vat = row.base_cents === rest.base_cents ? rest.vat_cents : Math.min(row.vat_cents, rest.vat_cents);
+    return vat === row.vat_cents ? [] : [{ vat_rate: row.rate, cents: vat - row.vat_cents }];
+  });
+}
+
+/** Totals with such cents on top — see `CreditNote` in shared/types.ts for why a document has them. */
+export function withVatRounding(totals: Totals, extra: readonly VatRounding[]): Totals {
+  if (extra.length === 0) return totals;
+  const by_rate = totals.by_rate.map((r) => ({ ...r, vat_cents: r.vat_cents + (extra.find((e) => e.vat_rate === r.rate)?.cents ?? 0) }));
+  const vat_cents = by_rate.reduce((sum, r) => sum + r.vat_cents, 0);
+  return { ...totals, by_rate, vat_cents, gross_cents: totals.net_cents + vat_cents };
 }
 
 /** "1.234,56 €" from integer cents — deterministic de-AT formatting. */

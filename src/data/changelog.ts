@@ -123,7 +123,6 @@ export const releases = [
       { type: 'Added',    text: 'Reporting Suite exports to CSV and XLSX' },
       { type: 'Fixed',    text: 'Invoice PDF rendering on Safari 17' },
       { type: 'Fixed',    text: 'Date formatting in German locale across all modules' },
-      { type: 'Breaking', text: 'Admin Dashboard API endpoints now require JWT; cookie-based auth removed' },
     ],
   },
   {

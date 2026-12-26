@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import type { FieldDef, ResourceDef } from '../../shared/resources';
 import { api, ApiError, type Row } from '../api';
+import { Modal } from './Modal';
+import { DecimalInput } from './DecimalInput';
+import { centsToInput, decimalText, parseDecimal, parseEurToCents } from '../numbers';
 
 interface Props {
   resource: ResourceDef;
@@ -14,6 +17,8 @@ interface Props {
 function initialValue(field: FieldDef, record: Row | null): string {
   const raw = record?.[field.name];
   if (raw === null || raw === undefined) return '';
+  if (field.type === 'money') return centsToInput(Number(raw));
+  if (field.type === 'number') return decimalText(Number(raw));
   if (field.type === 'boolean') return raw ? 'true' : 'false';
   return String(raw);
 }
@@ -40,7 +45,8 @@ export function RecordForm({ resource, record, onClose, onSaved, onAuthLost }: P
     for (const field of resource.fields) {
       const raw = values[field.name] ?? '';
       if (raw === '') payload[field.name] = null;
-      else if (field.type === 'number') payload[field.name] = Number(raw);
+      else if (field.type === 'number') payload[field.name] = parseDecimal(raw);
+      else if (field.type === 'money') payload[field.name] = parseEurToCents(raw);
       else if (field.type === 'boolean') payload[field.name] = raw === 'true';
       else payload[field.name] = raw;
     }
@@ -66,8 +72,7 @@ export function RecordForm({ resource, record, onClose, onSaved, onAuthLost }: P
   }
 
   return (
-    <div className="modal" role="dialog" aria-modal="true">
-      <div className="modal__backdrop" onClick={onClose} />
+    <Modal onClose={onClose}>
       <form className="modal__card" onSubmit={(e) => void submit(e)}>
         <div className="modal__eyebrow mono">
           {record ? `EDIT · ${resource.name.toUpperCase()} #${record.id}` : `NEW · ${resource.name.toUpperCase()}`}
@@ -104,23 +109,24 @@ export function RecordForm({ resource, record, onClose, onSaved, onAuthLost }: P
                   <option value="true">yes</option>
                   <option value="false">no</option>
                 </select>
+              ) : field.type === 'number' || field.type === 'money' ? (
+                <DecimalInput value={values[field.name] ?? ''} onText={(text) => set(field.name, text)} money={field.type === 'money'} signed={field.type === 'number' && (field.min ?? -1) < 0} />
               ) : (
                 <input
                   className="field__input"
-                  type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
-                  step={field.type === 'number' ? 'any' : undefined}
+                  type={field.type === 'date' ? 'date' : 'text'}
                   value={values[field.name]}
                   onChange={(e) => set(field.name, e.target.value)}
                 />
               )}
               {fieldErrors[field.name] && (
-                <span className="field__error mono">{fieldErrors[field.name]}</span>
+                <span className="field__error mono" role="alert">{fieldErrors[field.name]}</span>
               )}
             </label>
           ))}
         </div>
 
-        {error && <div className="modal__error mono">{error}</div>}
+        {error && <div className="modal__error mono" role="alert">{error}</div>}
 
         <div className="modal__actions">
           <button type="button" className="btn btn--ghost" onClick={onClose}>
@@ -131,6 +137,6 @@ export function RecordForm({ resource, record, onClose, onSaved, onAuthLost }: P
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }

@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { DepartmentRow, Employee } from '../../shared/types';
+import type { DepartmentRow, EmployeeRow } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { Modal } from './Modal';
 
 interface Props {
   /** null = create a new employee. */
-  initial: Employee | null;
+  initial: EmployeeRow | null;
   onClose: () => void;
   onSaved: (id: number) => void;
   onAuthLost: () => void;
@@ -70,12 +71,11 @@ export function EmployeeModal({ initial, onClose, onSaved, onAuthLost }: Props) 
   }
 
   return (
-    <div className="modal">
-      <div className="modal__backdrop" onClick={onClose} />
+    <Modal onClose={onClose}>
       <form className="modal__card" onSubmit={(e) => void submit(e)}>
         <div className="modal__eyebrow mono">{initial ? `EMPLOYEE #${initial.id}` : 'NEW EMPLOYEE'}</div>
         <h2 className="modal__title">{initial ? 'Edit employee' : 'Add employee'}</h2>
-        {error && <div className="modal__error mono">{error}</div>}
+        {error && <div className="modal__error mono" role="alert">{error}</div>}
         <div className="modal__fields">
           <label className="field">
             <span className="field__label mono">
@@ -112,6 +112,9 @@ export function EmployeeModal({ initial, onClose, onSaved, onAuthLost }: Props) 
             <span className="field__label mono">MANAGER</span>
             <select className="field__input" value={values.manager_id} onChange={set('manager_id')}>
               <option value="">— none (org chart root) —</option>
+              {initial?.manager_status === 'offboarded' && (
+                <option value={initial.manager_id!}>{initial.manager_name} · has left</option>
+              )}
               {managers.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name} · {m.job_title}
@@ -143,6 +146,6 @@ export function EmployeeModal({ initial, onClose, onSaved, onAuthLost }: Props) 
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }

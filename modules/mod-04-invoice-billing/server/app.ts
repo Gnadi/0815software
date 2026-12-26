@@ -1,10 +1,14 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError, rowsOf } from './request-errors.js';
 import type Database from 'better-sqlite3';
-import { fitsQuantityDecimals, LINE_ROUNDING, QUANTITY_DECIMALS, VAT_RATES, vatRatesFor } from '../shared/money.js';
+import { fitsQuantityDecimals, LINE_ROUNDING, QUANTITY_DECIMALS } from '../shared/money.js';
+import { VAT_RATES, vatRatesFor } from '../shared/vat.js';
 import {
   EINVOICE_FORMAT_CHOICES,
   STATUSES,
+  PAYMENT_REVERSAL_KINDS,
+  type PaymentReversalKind,
   TAX_EXEMPTION_CATEGORIES,
   type EInvoiceFormatChoice,
   type FieldError,
@@ -15,7 +19,7 @@ import { isCountryCode } from '../shared/countries.js';
 import { DEFAULT_UNIT, isUnitCode, UNIT_CODES, UNITS, type UnitCode } from '../shared/units.js';
 import {
   assertIssuable,
-  eInvoiceFile,
+  storeDocument,
   eInvoiceReadiness,
   freezeParties,
   invoiceParties,
@@ -58,9 +62,14 @@ import {
   revokeCookie,
   sessionRoutes,
   type SessionCheck,
+  usesDefaultCredentials,
 } from './auth.js';
+import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
+import { mountChangeLog } from './change-log.js';
 import type { SellerConfig } from './config.js';
-import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
+import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
@@ -71,13 +80,17 @@ import {
   deleteDraft,
   DomainError,
   assertFinalizable,
+  assertIssueDate,
   finalizeInvoice,
   getCustomer,
   getInvoice,
+  highestNumberOf,
   invoiceDetail,
   listInvoicesPage,
   nowIso,
+  numberTaken,
   recordPayment,
+  reversePayment,
   todayIso,
   updateDraft,
   type DraftInput,
@@ -106,7 +119,9 @@ import {
   paymentRunDetail,
   paymentRunFilename,
   paymentRunXml,
-  assertRunSubmittable,
+  beginSubmission,
+  cancelSubmission,
+  releaseUnsentRun,
   recordBankSubmission,
   updateBill,
   updateCreditor,
@@ -114,16 +129,21 @@ import {
   type CreditorInput,
 } from './bills.js';
 import { MAX_AMOUNT_CENTS, MAX_REMITTANCE, sepaAmount } from '../shared/sepa.js';
-import { BILL_STATUSES, type BillStatus } from '../shared/types.js';
-import { renderCreditNotePdf, renderInvoicePdf } from './pdf.js';
+import { BILL_STATUSES, INCOMING_STATES, type BillStatus, type PaymentRunDetail } from '../shared/types.js';
+import { renderInvoicePdf } from './pdf.js';
 import { issueCreditNote } from './credit-notes.js';
 import { fmtEur } from '../shared/money.js';
 import { checkBill, releaseMatch } from './bill-match.js';
 import { expenseClaimsOverview, importExpenseClaim, reportExpensePayments } from './expense-claims.js';
-import { noopPlatform, OfferFetchError, type PlatformHooks } from './platform.js';
+import { MAIL_READ_TIMEOUT_MS, noopPlatform, OfferFetchError, PaymentNotSentError, type PaymentRunEventInfo, type PlatformHooks } from './platform.js';
 import { proposeBill, readingRequest, readReadingSettings, validateReadingSettings, writeReadingSettings } from './bill-reading.js';
 import { apply as applyReceivables, suggest } from './receivables.js';
-import { importTransfer, MODULE_ID } from './transfer-import.js';
+import { importTransfer, MODULE_ID, type ImportResult } from './transfer-import.js';
+import { sendSourceReports } from './source-reports.js';
+import { archiveInvoice, archiveStatus } from './document-archive.js';
+import { addBillDocument, billDocument, readIncomingDocument } from './bill-documents.js';
+import { createBillMailboxPoller, readMailboxSettings, writeMailboxSettings } from './bill-mailbox.js';
+import { billIncoming, documentToBill, getIncoming, incomingCounts, incomingFile, isIncomingState, listEmptyMails, listIncoming, reopenIncoming, setIncomingAside } from './incoming-documents.js';
 import type { DocumentTransfer } from '../shared/transfer.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import { likeTerm } from './invoices.js';
@@ -138,7 +158,7 @@ import {
   validateDunningSettings,
   writeDunningSettings,
 } from './dunning.js';
-import type { DunningNotice } from '../shared/types.js';
+import type { DunningNotice, DunningRunSkip } from '../shared/types.js';
 import { RECURRING_INTERVALS, type RecurringInterval } from '../shared/types.js';
 import {
   createTemplate,
@@ -228,7 +248,7 @@ function validateCustomer(input: Record<string, unknown>): CustomerInput {
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   if (name === '' || name.length > 160) errors.push({ field: 'name', message: 'Name is required (max 160 characters)' });
   const email = optText(input.email, 'email', errors, 160);
-  if (email !== null && !/^\S+@\S+\.\S+$/.test(email)) {
+  if (email !== null && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(email)) {
     errors.push({ field: 'email', message: 'Email must look like an email address' });
   }
   const vat_id = optText(input.vat_id, 'vat_id', errors, 32);
@@ -481,7 +501,7 @@ function validateDraft(input: Record<string, unknown>): DraftInput {
 
 /** Line items as a draft and a credit note take them — every error into `errors`. */
 function validateLines(raw: unknown, errors: FieldError[]): LineInput[] {
-  const rawLines = Array.isArray(raw) ? (raw as Record<string, unknown>[]) : [];
+  const rawLines = rowsOf(raw);
   if (rawLines.length === 0) errors.push({ field: 'lines', message: 'At least one line item is required' });
   return rawLines.map((line, i) => {
     const description = typeof line.description === 'string' ? line.description.trim() : '';
@@ -590,12 +610,12 @@ export interface AppOptions {
    */
   checkSession?: SessionCheck | null;
   /**
-   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
+   * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /**
    * The shell origins allowed to embed this module and to sign users into it
    * (SHELL_ORIGIN). Empty — the default — leaves the handoff routes unmounted
@@ -613,7 +633,8 @@ export interface AppOptions {
 }
 
 /** The route that takes a 14 MB body — matched as Express routes match (any case, optional trailing slash). */
-const BILL_READ_PATH = /^\/api\/bills\/read\/?$/i;
+/** The routes a supplier's document comes in on: read one, record a bill with it, add it later. */
+const BILL_DOCUMENT_PATH = /^\/api\/bills(\/read|\/\d+\/documents)?\/?$/i;
 
 export function createApp({ db, hardening, auth, seller, sellerSource, staticDir, platform = noopPlatform, bankingConfigured = false, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], austrianRemittance = { TAXS: null }, mcpAllowed = true, readingTimeoutSeconds = 90 }: AppOptions): express.Express {
   const app = express();
@@ -634,10 +655,10 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (hardening.trustProxy > 0) app.set('trust proxy', hardening.trustProxy);
     app.use(hardeningMiddleware(hardening));
   }
-  // A supplier's PDF or scan, base64: only the route that reads one takes that
+  // A supplier's PDF or scan, base64: only the routes that take one take that
   // much, and only once the session gate has passed — mounted here, it let
   // anyone without a session make the server parse 14 MB. So the 1 MB parser
-  // leaves that path alone and the route brings its own (`readsDocument`).
+  // leaves those paths alone and the routes bring their own (`readsDocument`).
   const json = express.json({ limit: '1mb' });
   const readsDocument = express.json({ limit: '14mb' });
   /**
@@ -652,7 +673,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (limit > 0) req.socket.setTimeout?.(Math.max(limit, readingTimeoutSeconds * 1000 + 30_000));
     next();
   };
-  app.use((req, res, next) => (BILL_READ_PATH.test(req.path) ? next() : json(req, res, next)));
+  app.use((req, res, next) => (BILL_DOCUMENT_PATH.test(req.path) ? next() : json(req, res, next)));
 
   // ── Public routes ────────────────────────────────────────────────────
   app.get('/api/health', (_req, res) => {
@@ -676,7 +697,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   // advertising them would send people at a password that cannot work. The org
   // slug is deployment configuration, not a secret.
   app.get('/api/auth-mode', (_req, res) => {
-    res.json(loginMode);
+    res.json({ ...loginMode, defaultCredentials: usesDefaultCredentials(auth) });
   });
 
   app.post('/api/login', async (req, res) => {
@@ -726,9 +747,8 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   // Authenticated with the platform machine token, NOT a staff session: the
   // caller is another service in the same stack. With no token configured
   // every route below is closed, which is the standalone default.
-  function requireServiceToken(req: Request): void {
-    const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !safeServiceTokenEqual(provided, serviceToken)) {
+  function requireServiceToken(req: Request, scope: PeerScope): void {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], scope)) {
       throw new DomainError(401, 'Service token required');
     }
   }
@@ -736,6 +756,9 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: async (e) => platform.mcpEvent?.(e) });
+
   app.get('/api/inbox', inboxHandler(serviceToken, INBOX_MODULE, (person, level) => collectInbox(db, person, level)));
 
   app.get('/api/summary', (req, res, next) => {
@@ -751,7 +774,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
       next();
       return;
     }
-        requireServiceToken(req);
+        requireServiceToken(req, 'read');
     res.json(moduleSummary(db, parseSummaryContext(req.query as Record<string, unknown>)));
   });
 
@@ -761,7 +784,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   // destination is signed into the ticket rather than passed alongside it.
   if (handoff) {
     app.post('/api/session/handoff', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, path, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -772,7 +795,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     });
 
     app.post('/api/session/issue', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -810,6 +833,8 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth), readOnly: ['POST /api/bills/read', 'POST /api/bills/incoming/:id/read', 'POST /api/settings/bill-mailbox/test'] });
   // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.mcpEvent?.(e) });
@@ -845,7 +870,26 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
          VALUES (${CUSTOMER_COLUMNS.map((c) => `@${c}`).join(', ')}, @created_at)`,
       )
       .run({ ...values, created_at: nowIso() });
-    res.status(201).json(db.prepare('SELECT * FROM customers WHERE id = ?').get(info.lastInsertRowid));
+    const id = Number(info.lastInsertRowid);
+    const customer = getCustomer(db, id);
+    // Best-effort and off the request path, as in MOD-13: what PS-11 does not
+    // answer now is linked later (server/party-backfill.ts).
+    void platform
+      .resolveParty({
+        name: customer.name,
+        email: customer.email,
+        vatId: customer.vat_id,
+        addressLines: (customer.address ?? '').split('\n').filter((l) => l.trim() !== ''),
+        source: MODULE_ID,
+        externalId: String(id),
+      })
+      .then((partyId) => {
+        if (partyId !== null) db.prepare('UPDATE customers SET party_id = ? WHERE id = ? AND party_id IS NULL').run(partyId, id);
+      })
+      .catch(() => {
+        /* resolveParty logs its own failures; an unlinked customer is valid */
+      });
+    res.status(201).json(customer);
   });
 
   app.get('/api/customers/:id', (req, res) => {
@@ -869,6 +913,9 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
       .get(req.params.id) as { n: number };
     if (used.n > 0) {
       throw new DomainError(409, 'Customer has invoices and cannot be deleted');
+    }
+    if (db.prepare('SELECT 1 FROM recurring_invoices WHERE customer_id = ?').get(req.params.id)) {
+      throw new DomainError(409, 'Customer has recurring invoices and cannot be deleted — delete those first');
     }
     db.prepare('DELETE FROM customers WHERE id = ?').run(req.params.id);
     res.json({ ok: true });
@@ -966,12 +1013,13 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
           })
         : null;
 
-    const result = importTransfer(db, transfer, { partyId });
+    const result = importTransfer(db, transfer, { partyId, actor: actorOf(res, auth) });
     // Register this module's own customer id against the master party, so PS-11
     // records that both modules refer to it. The resolve above matched on the
     // EXPORTER's reference, which is what made them converge in the first place.
     if (partyId !== null) await platform.linkParty(partyId, result.customerId);
     const detail = invoiceDetail(db, result.invoiceId);
+    await sendSourceReports(db, platform);
     if (!result.replayed) {
       await platform.offerBilled({
         offerNumber,
@@ -987,8 +1035,8 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   // ── Bill a delivery note (MOD-17) ────────────────────────────────────
   // The same hand-over as an offer, for an order delivered in parts: each
   // delivery note becomes its own DRAFT for exactly what was delivered.
-  // Idempotent on the delivery note number; MOD-17 is told it was billed
-  // (best-effort — the idempotency here is what prevents a second invoice).
+  // Idempotent on the delivery note number; MOD-17 is told it was billed, and
+  // when that invoice is gone again (server/source-reports.ts).
   app.post('/api/invoices/import-delivery-note', async (req, res) => {
     const raw = body(req).delivery_note_number;
     if (typeof raw !== 'string' || raw.trim() === '') {
@@ -1017,10 +1065,14 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
             externalId: party.external_id ?? number,
           })
         : null;
-    const result = importTransfer(db, transfer, { partyId, kind: 'delivery' });
+    let result: ImportResult;
+    try {
+      result = importTransfer(db, transfer, { partyId, kind: 'delivery', actor: actorOf(res, auth) });
+    } finally {
+      // Also when it is refused because the whole offer is billed: MOD-17 is told that.
+      await sendSourceReports(db, platform);
+    }
     if (partyId !== null) await platform.linkParty(partyId, result.customerId);
-    const actor = actorOf(res, auth);
-    if (!result.replayed) await platform.deliveryNoteBilled?.({ number, invoiceId: result.invoiceId, actor });
     res.status(result.replayed ? 200 : 201).json({ ...invoiceDetail(db, result.invoiceId), imported: !result.replayed });
   });
 
@@ -1051,13 +1103,14 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
 
   app.delete('/api/invoices/:id', (req, res) => {
     assertNotFinalizing(Number(req.params.id));
-    deleteDraft(db, Number(req.params.id));
+    deleteDraft(db, Number(req.params.id), actorOf(res, auth));
+    void sendSourceReports(db, platform);
     res.json({ ok: true });
   });
 
   app.post('/api/invoices/:id/finalize', async (req, res) => {
     const errors: FieldError[] = [];
-    const issueDate = optDate(body(req).issue_date, 'issue_date', errors);
+    const issueDate = optDate(body(req).issue_date, 'issue_date', errors) ?? todayIso();
     if (errors.length > 0) fail(errors);
     // Every path to an issued invoice passes here — a draft from an imported
     // offer included — so the seller's rates are checked once more at issue.
@@ -1069,19 +1122,27 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     assertFinalizable(db, id);
     const pending = invoiceDetail(db, id);
     assertSellerRates(pending.lines.map((l) => l.vat_rate), (i) => `lines[${i}].vat_rate`);
-    assertIssuable(db, pending.id, seller, issueDate ?? undefined);
+    assertIssueDate(db, issueDate, body(req).confirm_backdated === true);
+    assertIssuable(db, pending.id, seller, issueDate);
     // When PS-10 Number is configured, source the invoice number from it
     // (authoritative, gapless); otherwise the local per-year counter assigns it.
     finalizing.add(id);
     let numberOverride: string | null;
     try {
-      numberOverride = await platform.nextInvoiceNumber();
+      // created_at with the id: after a restore the same id can be another draft.
+      const draw = { date: issueDate, key: `invoice:${id}:${pending.created_at}`, usedThrough: highestNumberOf(db, Number(issueDate.slice(0, 4))) };
+      numberOverride = await platform.nextInvoiceNumber(draw);
+      // A number drawn for this draft earlier, and given locally since (PS-10
+      // was unwired in between): draw another one rather than refuse for good.
+      if (numberOverride !== null && numberTaken(db, numberOverride)) {
+        numberOverride = await platform.nextInvoiceNumber({ ...draw, key: `${draw.key}:instead-of:${numberOverride}` });
+      }
     } finally {
       finalizing.delete(id);
     }
     // Checked again (inside finalizeInvoice) after the wait; nothing above can
     // have changed the draft meanwhile, so this only fires on a real conflict.
-    finalizeInvoice(db, id, issueDate ?? undefined, numberOverride ?? undefined, (invoiceId) =>
+    finalizeInvoice(db, id, issueDate, numberOverride ?? undefined, (invoiceId) =>
       freezeParties(db, invoiceId, seller),
     );
     const detail = invoiceDetail(db, Number(req.params.id));
@@ -1094,30 +1155,21 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     // Was `res.locals.username`, which nothing ever set — so every issued
     // invoice reached PS-07 as the literal "admin".
     const actor = actorOf(res, auth);
-    const format = customer.einvoice_format;
     try {
       await platform.invoiceIssued({
         number,
         customerEmail: customer.email,
         customerName: detail.customer_name,
         totalFormatted: fmtEur(detail.gross_cents),
-        // The archive used to get the plain PDF even for a customer that
-        // receives an e-invoice, whose XML is the invoice to keep (§ 14b UStG,
-        // GoBD). Now it gets that file, the bytes every download serves.
-        document: () => {
-          if (format === 'xrechnung' || format === 'zugferd' || format === 'ebinterface') {
-            const file = eInvoiceFile(db, detail.id, seller, format, 'invoice', actor);
-            return { filename: file.filename, contentType: file.content_type, content: file.content };
-          }
-          const issued = pdfParties(invoiceParties(db, detail.id, seller));
-          return { filename: `${number}.pdf`, contentType: 'application/pdf', content: renderInvoicePdf(detail, issued.customer, issued.seller) };
-        },
         actor,
       });
     } catch (err) {
       // A platform side-effect must never fail the invoice itself.
       console.warn('[mod-04] platform.invoiceIssued failed:', err);
     }
+    // What the customer receives, stored and sent to the archive (PS-06); what
+    // it does not take now is sent again (server/document-archive.ts).
+    await archiveInvoice(db, platform, seller, detail.id, actor);
 
     res.json(detail);
   });
@@ -1129,6 +1181,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
     cancelInvoice(db, Number(req.params.id), reason!, undefined, actor);
+    void sendSourceReports(db, platform);
     const detail = invoiceDetail(db, Number(req.params.id));
     try {
       await platform.invoiceCancelled?.({ number: detail.number!, reason: reason!, actor });
@@ -1136,6 +1189,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
       // A platform side-effect must never fail the cancellation itself.
       console.warn('[mod-04] platform.invoiceCancelled failed:', err);
     }
+    await archiveInvoice(db, platform, seller, detail.id, actor);
     res.json(detail);
   });
 
@@ -1163,17 +1217,14 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
       // A platform side-effect must never fail the credit note itself.
       console.warn('[mod-04] platform.creditNoteIssued failed:', err);
     }
+    await archiveInvoice(db, platform, seller, Number(req.params.id), actor);
     res.status(201).json(note);
   });
 
   app.get('/api/invoices/:id/credit-notes/:noteId/pdf', (req, res) => {
-    const invoice = invoiceDetail(db, Number(req.params.id));
-    const note = invoice.credit_notes.find((n) => n.id === Number(req.params.noteId));
-    if (!note) throw new DomainError(404, 'Credit note not found');
-    const parties = pdfParties(invoiceParties(db, invoice.id, seller));
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="${note.number}.pdf"`);
-    res.send(renderCreditNotePdf(invoice, note, parties.customer, parties.seller));
+    const noteId = Number(req.params.noteId);
+    if (!Number.isInteger(noteId) || noteId <= 0) throw new DomainError(404, 'Credit note not found');
+    sendIssued(res, storeDocument(db, Number(req.params.id), seller, 'pdf', { creditNoteId: noteId }, actorOf(res, auth)), 'inline');
   });
 
   app.post('/api/invoices/:id/payments', async (req, res) => {
@@ -1194,6 +1245,36 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     } catch (err) {
       // A platform side-effect must never fail the payment itself.
       console.warn('[mod-04] platform.paymentRecorded failed:', err);
+    }
+    res.status(201).json(detail);
+  });
+
+  // Take a payment back: it was recorded wrongly, or the money went back. The
+  // payment stays; the reversal beside it names the reason and the person.
+  app.post('/api/invoices/:id/payments/:paymentId/reversals', async (req, res) => {
+    const input = body(req);
+    const errors: FieldError[] = [];
+    const date = optDate(input.date, 'date', errors) ?? todayIso();
+    if (!PAYMENT_REVERSAL_KINDS.some((k) => k === input.kind)) {
+      errors.push({ field: 'kind', message: 'Say what happened: correction (recorded wrongly) or returned (the money went back)' });
+    }
+    const amountCents = input.amount_cents === undefined || input.amount_cents === null ? null : Number(input.amount_cents);
+    if (amountCents !== null && (!Number.isInteger(amountCents) || amountCents <= 0)) {
+      errors.push({ field: 'amount_cents', message: 'Amount must be a positive integer amount in cents' });
+    }
+    const reason = optText(input.reason, 'reason', errors, 300)?.trim() ?? null;
+    if (!reason) errors.push({ field: 'reason', message: 'A reason is required' });
+    if (errors.length > 0) fail(errors);
+    const actor = actorOf(res, auth);
+    const kind = input.kind as PaymentReversalKind;
+    const reversalId = reversePayment(db, Number(req.params.id), Number(req.params.paymentId), { kind, date, amountCents, reason: reason!, actor });
+    const detail = invoiceDetail(db, Number(req.params.id));
+    const taken = detail.payments.flatMap((p) => p.reversals).find((r) => r.id === reversalId)!;
+    try {
+      await platform.paymentReversed?.({ invoiceNumber: detail.number!, date, totalFormatted: fmtEur(taken.amount_cents), kind, reason: reason!, actor });
+    } catch (err) {
+      // A platform side-effect must never fail the reversal itself.
+      console.warn('[mod-04] platform.paymentReversed failed:', err);
     }
     res.status(201).json(detail);
   });
@@ -1239,7 +1320,10 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
           u.why === 'no_candidate' ||
           u.why === 'ambiguous' ||
           u.why === 'amount_unreadable' ||
-          u.why === 'collective',
+          u.why === 'foreign_currency' ||
+          u.why === 'collective' ||
+          // Money that went back: the payment it undoes has to be taken back.
+          u.why === 'reversal',
       ).length,
     });
   });
@@ -1269,8 +1353,13 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
       if (!Number.isInteger(amountCents) || amountCents <= 0) {
         errors.push({ field: `applications[${index}].amount_cents`, message: 'must be a positive amount in cents' });
       }
+      const bookingCents = Number(item.booking_amount_cents);
+      if (!Number.isInteger(bookingCents) || bookingCents <= 0) {
+        errors.push({ field: `applications[${index}].booking_amount_cents`, message: 'must be the amount of the booking in cents' });
+      }
       return {
         bookingKey,
+        bookingCents,
         invoiceId,
         amountCents,
         date: optDate(item.date, `applications[${index}].date`, errors) ?? todayIso(),
@@ -1300,15 +1389,25 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     const id = Number(req.params.id);
     invoiceDetail(db, id); // 404 for an unknown invoice
     await reconcileInvoice(db, platform, id);
-    res.json({ online_payments: onlinePaymentsOf(db, id) });
+    res.json({ configured: platform.paymentsConfigured === true, online_payments: onlinePaymentsOf(db, id) });
   });
 
+  // An issued invoice is the file as it went out, stored at its first delivery
+  // like every e-invoice format. What was paid since, or that it was cancelled,
+  // is another statement and has another address: `?view=account`, drawn anew
+  // every time and never stored. A draft has nothing to keep yet.
   app.get('/api/invoices/:id/pdf', (req, res) => {
     const invoice = invoiceDetail(db, Number(req.params.id));
+    const view = req.query.view;
+    if (view !== undefined && view !== 'account') fail([{ field: 'view', message: 'view must be account' }]);
+    if (invoice.status !== 'draft' && view === undefined) {
+      sendIssued(res, storeDocument(db, invoice.id, seller, 'pdf', documentOf(req.query), actorOf(res, auth)), 'inline');
+      return;
+    }
     // An issued invoice prints the parties as they were frozen at issue.
     const parties = pdfParties(invoiceParties(db, invoice.id, seller));
     const pdf = renderInvoicePdf(invoice, parties.customer, parties.seller);
-    const filename = `${invoice.number ?? `draft-${invoice.id}`}.pdf`;
+    const filename = invoice.number === null ? `draft-${invoice.id}.pdf` : `${invoice.number}_account.pdf`;
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
     res.send(pdf);
@@ -1335,6 +1434,11 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (raw === 'cancellation') return 'cancellation';
     fail([{ field: 'document', message: 'document must be invoice or cancellation' }]);
   };
+
+  // Whether every issued document has its copy in PS-06.
+  app.get('/api/archive', (_req, res) => {
+    res.json(archiveStatus(db, platform));
+  });
 
   // What the seller side is missing for e-invoicing, independent of any
   // invoice — the settings banner reads this.
@@ -1368,19 +1472,19 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     });
   });
 
-  // Each download goes through eInvoiceFile: the first one renders and stores
+  // Each download goes through storeDocument: the first one renders and stores
   // the file, every later one serves exactly those bytes
   // (server/issued-documents.ts). The ETag is the stored SHA-256. Storing
   // records a delivery rather than changing anything — the bytes are what any
   // download at that moment would get — so a download stays a read (`view`).
-  const sendIssued = (res: Response, file: IssuedDocument): void => {
+  const sendIssued = (res: Response, file: IssuedDocument, disposition: 'inline' | 'attachment' = 'attachment'): void => {
     res.setHeader('Content-Type', file.content_type);
-    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    res.setHeader('Content-Disposition', `${disposition}; filename="${file.filename}"`);
     res.setHeader('ETag', `"${file.sha256}"`);
     res.send(file.content);
   };
   const download = (format: EInvoiceFormat) => (req: Request, res: Response) => {
-    sendIssued(res, eInvoiceFile(db, Number(req.params.id), seller, format, documentOf(req.query), actorOf(res, auth)));
+    sendIssued(res, storeDocument(db, Number(req.params.id), seller, format, documentOf(req.query), actorOf(res, auth)));
   };
 
   app.get('/api/invoices/:id/xrechnung.xml', download('xrechnung'));
@@ -1434,22 +1538,29 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
 
   app.post('/api/invoices/:id/dunning-notices', async (req, res) => {
     const actor = actorOf(res, auth);
-    const notice = issueDunningNotice(db, Number(req.params.id), actor);
+    const notice = issueDunningNotice(db, Number(req.params.id), actor, seller);
     await announce(notice, actor);
     res.status(201).json(notice);
   });
 
-  // Every invoice whose next notice is due, at once. One invoice that cannot
-  // be reminded (it was paid a second ago) does not stop the others.
+  // Every invoice whose next notice is due, at once. One that can no longer be
+  // reminded — paid, or reminded by somebody else, while the notices before it
+  // were being sent — does not stop the others, and is named with the reason.
   app.post('/api/dunning/run', async (_req, res) => {
     const actor = actorOf(res, auth);
     const issued: DunningNotice[] = [];
+    const skipped: DunningRunSkip[] = [];
     for (const row of dunningOverview(db).filter((r) => r.due_now)) {
-      const notice = issueDunningNotice(db, row.invoice_id, actor);
-      issued.push(notice);
-      await announce(notice, actor);
+      try {
+        const notice = issueDunningNotice(db, row.invoice_id, actor, seller);
+        issued.push(notice);
+        await announce(notice, actor);
+      } catch (err) {
+        if (!(err instanceof DomainError)) throw err;
+        skipped.push({ invoice_id: row.invoice_id, number: row.number, reason: err.message });
+      }
     }
-    res.json({ issued });
+    res.json({ issued, skipped });
   });
 
   app.get('/api/dunning-notices/:id/pdf', (req, res) => {
@@ -1680,30 +1791,63 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.json({ bills: rows, total, ...page, totals: payablesSummary(db, today), today });
   });
 
-  app.post('/api/bills', async (req, res) => {
-    const billId = createBill(db, validateBill(body(req)));
-    await checkBill(db, platform, billId, actorOf(res, auth));
+  // `document` is the invoice as it arrived; it is kept with the bill
+  // (server/bill-documents.ts), or neither is saved. `incoming_id` names one
+  // that came by mail instead: the bill takes it over, and it is done.
+  app.post('/api/bills', readsDocument, async (req, res) => {
+    const input = validateBill(body(req));
+    const { document: raw, incoming_id: incoming = null } = body(req);
+    if (incoming !== null && (typeof incoming !== 'number' || !Number.isInteger(incoming))) fail([{ field: 'incoming_id', message: 'incoming_id is an incoming document' }]);
+    if (incoming !== null && raw) fail([{ field: 'document', message: 'The incoming document is the original of this bill' }]);
+    const uploaded = raw === undefined || raw === null ? null : readIncomingDocument(raw, input.documentSha256 ?? null);
+    const actor = actorOf(res, auth);
+    const billId = db.transaction(() => {
+      const document = incoming === null ? uploaded : documentToBill(db, incoming as number, input.documentSha256 ?? null);
+      const id = createBill(db, { ...input, documentSha256: document?.sha256 ?? input.documentSha256 });
+      if (document && incoming !== null) billIncoming(db, incoming as number, id, document, actor);
+      else if (document) addBillDocument(db, id, document, actor);
+      return id;
+    })();
+    await checkBill(db, platform, billId, actor);
     res.status(201).json(getBill(db, billId));
+  });
+
+  // The original of a bill typed by hand, or one from before originals were kept.
+  app.post('/api/bills/:id/documents', readsDocument, (req, res) => {
+    const bill = getBill(db, Number(req.params.id));
+    addBillDocument(db, bill.id, readIncomingDocument(body(req)), actorOf(res, auth));
+    res.status(201).json(getBill(db, bill.id));
+  });
+
+  // Never inline: a supplier's XML or text opened in this origin is not ours to trust.
+  const sendOriginal = (res: Response, file: { filename: string; contentType: string; sha256: string; content: Buffer }): void => {
+    const ascii = file.filename.replace(/[^\x20-\x7e]|["\\]/g, '_');
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file.filename)}`);
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('ETag', `"${file.sha256}"`);
+    res.send(file.content);
+  };
+
+  app.get('/api/bills/:id/documents/:documentId', (req, res) => {
+    const file = billDocument(db, Number(req.params.id), Number(req.params.documentId));
+    sendOriginal(res, { ...file, contentType: file.content_type });
   });
 
   // Read a supplier invoice into a proposal for the bill form (PS-15 reads,
   // server/bill-reading.ts proposes). Saves nothing: the person checks and
   // saves, and the bill keeps where it was read from.
-  app.post('/api/bills/read', readsDocument, waitsOnReading, async (req, res) => {
+  const readBill = async (document: { content_base64: string; content_type?: string | undefined; filename?: string | undefined }) => {
     if (!platform.readingConfigured || !platform.readInvoice) {
       throw new DomainError(501, 'No document reading is configured — set READING_URL to read bills from their documents');
     }
-    const b = body(req);
-    const content = typeof b.content_base64 === 'string' ? b.content_base64 : '';
-    if (content === '') fail([{ field: 'content_base64', message: 'The document is required' }]);
+    if (document.content_base64 === '') fail([{ field: 'content_base64', message: 'The document is required' }]);
     const settings = readReadingSettings(db);
     const own = (v: string | undefined) => (v && v.trim() !== '' ? [v] : []);
     let extraction;
     try {
       extraction = await platform.readInvoice({
-        content_base64: content,
-        content_type: typeof b.content_type === 'string' ? b.content_type : undefined,
-        filename: typeof b.filename === 'string' ? b.filename.slice(0, 200) : undefined,
+        ...document,
         // Our own name, VAT ID and IBAN are on every invoice we receive — as the buyer's.
         own: { names: own(seller?.name), vat_ids: own(seller?.vatId), ibans: own(seller?.iban?.replace(/\s+/g, '')) },
         ...readingRequest(settings.model),
@@ -1712,7 +1856,94 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
       if (err instanceof OfferFetchError) throw new DomainError([413, 415, 422].includes(err.status) ? err.status : 502, err.message);
       throw err;
     }
-    res.json({ extraction, proposal: proposeBill(db, extraction) });
+    return { extraction, proposal: proposeBill(db, extraction) };
+  };
+
+  app.post('/api/bills/read', readsDocument, waitsOnReading, async (req, res) => {
+    const b = body(req);
+    res.json(
+      await readBill({
+        content_base64: typeof b.content_base64 === 'string' ? b.content_base64 : '',
+        content_type: typeof b.content_type === 'string' ? b.content_type : undefined,
+        filename: typeof b.filename === 'string' ? b.filename.slice(0, 200) : undefined,
+      }),
+    );
+  });
+
+  // ── Supplier invoices that came in by mail (server/bill-mailbox.ts) ────
+  // They wait here for a person; `POST /api/bills` with `incoming_id` makes a
+  // bill of one. The sender's name goes no further than the list.
+  const mailbox = createBillMailboxPoller(db, platform);
+  app.locals.billMailbox = mailbox;
+
+  app.get('/api/bills/incoming', (req, res) => {
+    const state = typeof req.query.state === 'string' && req.query.state !== '' ? req.query.state : null;
+    const { page, errors } = readPage(req.query);
+    if (state !== null && !isIncomingState(state)) errors.push({ field: 'state', message: `state must be one of: ${INCOMING_STATES.join(', ')}` });
+    if (errors.length > 0) fail(errors);
+    const { enabled, retention_days } = readMailboxSettings(db);
+    const { rows, total } = listIncoming(db, state as (typeof INCOMING_STATES)[number] | null, page, retention_days);
+    res.json({ documents: rows, total, ...page, counts: incomingCounts(db), mailbox: { enabled: enabled && platform.mailbox !== undefined, last_poll: mailbox.lastPoll() } });
+  });
+
+  // What came without a file that can be an invoice, and why.
+  app.get('/api/bills/incoming-mails', (req, res) => {
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) fail(errors);
+    const { rows, total } = listEmptyMails(db, page);
+    res.json({ mails: rows, total, ...page });
+  });
+
+  app.get('/api/bills/incoming/:id/file', (req, res) => {
+    sendOriginal(res, incomingFile(db, Number(req.params.id)));
+  });
+
+  // Read when a person opens it, never on arrival: it may cost a model call.
+  app.post('/api/bills/incoming/:id/read', waitsOnReading, async (req, res) => {
+    const file = incomingFile(db, Number(req.params.id));
+    res.json(await readBill({ content_base64: file.content.toString('base64'), content_type: file.contentType, filename: file.filename }));
+  });
+
+  app.post('/api/bills/incoming/:id/set-aside', (req, res) => {
+    const errors: FieldError[] = [];
+    const reason = optText(body(req).reason, 'reason', errors, 300)?.trim();
+    if (!reason) errors.push({ field: 'reason', message: 'Say why it is not entered' });
+    if (errors.length > 0) fail(errors);
+    const id = Number(req.params.id);
+    setIncomingAside(db, id, reason!, actorOf(res, auth));
+    res.json(getIncoming(db, id, readMailboxSettings(db).retention_days));
+  });
+
+  app.post('/api/bills/incoming/:id/reopen', (req, res) => {
+    const id = Number(req.params.id);
+    reopenIncoming(db, id, actorOf(res, auth));
+    res.json(getIncoming(db, id, readMailboxSettings(db).retention_days));
+  });
+
+  app.get('/api/settings/bill-mailbox', async (_req, res) => {
+    res.json(await mailbox.status());
+  });
+
+  app.put('/api/settings/bill-mailbox', async (req, res) => {
+    writeMailboxSettings(db, body(req), actorOf(res, auth));
+    res.json(await mailbox.status());
+  });
+
+  app.post('/api/settings/bill-mailbox/test', async (_req, res) => {
+    if (!platform.mailbox) throw new DomainError(501, 'The mailbox needs PS-05 — set INTEGRATION_URL and PLATFORM_SERVICE_TOKEN');
+    const { connection_id } = readMailboxSettings(db);
+    if (connection_id === null) throw new DomainError(409, 'Choose the mailbox to read first');
+    try {
+      res.json(await platform.mailbox.probe(connection_id));
+    } catch (err) {
+      throw new DomainError(502, `The mailbox could not be read: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+
+  app.post('/api/settings/bill-mailbox/poll', async (req, res) => {
+    // The socket is idle while the mailbox is read; REQUEST_TIMEOUT_MS would close it.
+    if (hardening && hardening.requestTimeoutMs > 0) req.socket.setTimeout?.(Math.max(hardening.requestTimeoutMs, MAIL_READ_TIMEOUT_MS));
+    res.json(await mailbox.poll());
   });
 
   app.get('/api/settings/bill-reading', (_req, res) => {
@@ -1880,36 +2111,70 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
    * "what can I download?" cannot diverge, and an operator can hand the bank
    * the identical file by hand if something goes wrong at the transport.
    */
+  // Runs whose submission this process is waiting on right now.
+  const sending = new Set<number>();
+  const noBankConnection = () =>
+    new DomainError(409, 'No bank connection is configured (BANKING_URL is unset) — download the file and upload it in online banking');
+  const runEventOf = (run: PaymentRunDetail): PaymentRunEventInfo['event'] =>
+    run.status === 'rejected'
+      ? 'rejected'
+      : run.bank_status === 'partial'
+        ? 'partly_rejected'
+        : run.bank_status === 'unknown'
+          ? 'outcome_unknown'
+          : 'submitted';
+  const auditRun = (event: PaymentRunEventInfo['event'], runId: number, res: Response) => {
+    const run = paymentRunDetail(db, runId);
+    return platform.paymentRunEvent({
+      event,
+      runId,
+      messageId: run.message_id,
+      count: run.item_count,
+      totalFormatted: fmtEur(run.total_cents),
+      executionDate: run.execution_date,
+      actor: actorOf(res, auth),
+    });
+  };
   app.post('/api/payment-runs/:id/submit', async (req, res) => {
     const runId = Number(req.params.id);
+    // Without a connection there is nothing to begin.
+    if (!bankingConfigured) throw noBankConnection();
     // Refuse locally first: a run that must not be sent should not reach the
-    // service that would sign it.
-    assertRunSubmittable(db, runId);
+    // service that would sign it. This also marks the run as handed over
+    // BEFORE anything leaves, so it can be neither discarded nor sent twice
+    // while the bank is still answering.
+    beginSubmission(db, runId);
+    sending.add(runId);
 
     const detail = paymentRunDetail(db, runId);
-    const result = await platform.submitPaymentRun({
-      messageId: detail.message_id,
-      xml: paymentRunXml(db, runId),
-      actor: actorOf(res, auth),
-    });
-    if (result === null) {
-      throw new DomainError(
-        409,
-        'No bank connection is configured (BANKING_URL is unset) — download the file and upload it in online banking',
-      );
+    try {
+      const result = await platform.submitPaymentRun({
+        messageId: detail.message_id,
+        xml: paymentRunXml(db, runId),
+        actor: actorOf(res, auth),
+      });
+      if (result === null) {
+        cancelSubmission(db, runId);
+        throw noBankConnection();
+      }
+      recordBankSubmission(db, runId, result);
+    } catch (err) {
+      if (err instanceof DomainError) throw err;
+      if (err instanceof PaymentNotSentError) {
+        cancelSubmission(db, runId);
+        throw new DomainError(502, `The file was not sent: ${err.message}`);
+      }
+      // Nobody knows whether the bank has the file. The run stays handed over,
+      // its bills stay scheduled, and the screen says so and offers to ask
+      // again — an error alone read as "not sent", and the next click paid
+      // everything twice.
+      console.error(`[mod-04] payment run ${detail.message_id}: no answer from the bank service, outcome unknown:`, err);
+    } finally {
+      sending.delete(runId);
     }
 
-    recordBankSubmission(db, runId, { orderId: result.orderId, status: result.status, message: result.message });
     const updated = paymentRunDetail(db, runId);
-    await platform.paymentRunEvent({
-      event: updated.status === 'rejected' ? 'rejected' : 'submitted',
-      runId,
-      messageId: updated.message_id,
-      count: updated.item_count,
-      totalFormatted: fmtEur(updated.total_cents),
-      executionDate: updated.execution_date,
-      actor: actorOf(res, auth),
-    });
+    await auditRun(runEventOf(updated), runId, res);
     res.json(updated);
   });
 
@@ -1921,16 +2186,41 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
    */
   app.post('/api/payment-runs/:id/refresh', async (req, res) => {
     const runId = Number(req.params.id);
-    const detail = paymentRunDetail(db, runId);
-    if (detail.banking_order_id === null) {
+    const before = paymentRunDetail(db, runId);
+    if (sending.has(runId)) {
+      res.json(before);
+      return;
+    }
+    if (before.banking_order_id === null && before.bank_status === null) {
       throw new DomainError(409, 'This payment run was never sent to a bank');
     }
+    if (!bankingConfigured) throw noBankConnection();
 
-    const result = await platform.bankOrderStatus(detail.banking_order_id);
-    if (result === null) {
-      throw new DomainError(409, 'No bank connection is configured (BANKING_URL is unset)');
+    // No order id: the answer to the submission was lost. PS-12 knows by the
+    // file's own MsgId whether it ever got it.
+    const result =
+      before.banking_order_id === null
+        ? await platform.findBankOrder(before.message_id)
+        : await platform.bankOrderStatus(before.banking_order_id);
+    if (result === null) throw noBankConnection();
+    if (result === undefined) cancelSubmission(db, runId);
+    else recordBankSubmission(db, runId, result);
+    // The bank may have paid an employee's claim, or sent its payment back.
+    await reportExpensePayments(db, platform, actorOf(res, auth));
+
+    const updated = paymentRunDetail(db, runId);
+    if (updated.bank_status !== before.bank_status && ['partial', 'rejected'].includes(updated.bank_status ?? '')) {
+      await auditRun(runEventOf(updated), runId, res);
     }
-    recordBankSubmission(db, runId, { orderId: result.orderId, status: result.status, message: result.message });
+    res.json(updated);
+  });
+
+  /** A person checked with the bank: a file with an unknown outcome never arrived there. */
+  app.post('/api/payment-runs/:id/release', async (req, res) => {
+    const runId = Number(req.params.id);
+    if (sending.has(runId)) throw new DomainError(409, 'This payment run is being sent to the bank right now');
+    releaseUnsentRun(db, runId);
+    await auditRun('released', runId, res);
     res.json(paymentRunDetail(db, runId));
   });
 
@@ -1996,11 +2286,9 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
       res.status(err.status).json({ error: err.message, details: err.details });
       return;
     }
-    // The JSON parser's own refusals — a scan over the limit, a malformed
-    // body — are the caller's, and say so rather than reading as a crash.
-    const status = (err as { status?: unknown }).status;
-    if (typeof status === 'number' && status >= 400 && status < 500) {
-      res.status(status).json({ error: status === 413 ? 'The request is too large' : 'The request body is not valid JSON' });
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

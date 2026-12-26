@@ -46,8 +46,8 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       push: ${{ steps.version.outputs.push }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - id: version
@@ -78,10 +78,10 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - name: Fresh install, backup and restore
@@ -113,9 +113,11 @@ jobs:
   build:
     needs: [plan, stack-test]
     runs-on: ubuntu-latest
+    # No right to the registry here: this job runs what other people wrote —
+    # npm install scripts in the build, the scanner — and none of it may be
+    # able to publish. The push is a job of its own, below.
     permissions:
       contents: read
-      packages: write
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -126,8 +128,8 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       PUSH: ${{ needs.plan.outputs.push }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - name: Build
@@ -140,33 +142,69 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.licenses=AGPL-3.0-or-later" \
             -t "$ref" .
+          mkdir -p "$RUNNER_TEMP/image"
+          docker save "$ref" | gzip -1 > "$RUNNER_TEMP/image/image-$ID.tar.gz"
       # Known vulnerabilities with a fix available, high or critical: the
       # release stops here rather than ship them. A finding that does not
       # apply goes into .trivyignore, with its reason. The SBOM (CycloneDX)
       # lists every package in the image — what a customer's audit asks for.
       - name: Scan, and write the SBOM
         env:
-          TRIVY: aquasec/trivy:0.77.0
+          TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
         run: |
-          mkdir -p "$RUNNER_TEMP/trivy"
-          trivy() { docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$RUNNER_TEMP/trivy:/root/.cache" -v "$PWD:/work" -w /work "$TRIVY" "$@"; }
-          trivy image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --ignorefile .trivyignore --exit-code 1 "$REF"
-          trivy image --quiet --skip-db-update --format cyclonedx --output "sbom-$ID.cdx.json" "$REF"
-      - uses: actions/upload-artifact@v7
+          mkdir -p "$RUNNER_TEMP/trivy" "$RUNNER_TEMP/sbom"
+          # It reads the saved file and nothing else: with the Docker socket it
+          # could exchange the very image it is asked about.
+          trivy() { docker run --rm -v "$RUNNER_TEMP/trivy:/root/.cache" -v "$RUNNER_TEMP/image:/image:ro" -v "$PWD/.trivyignore:/.trivyignore:ro" -v "$RUNNER_TEMP/sbom:/sbom" "$TRIVY" "$@"; }
+          trivy image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --ignorefile /.trivyignore --exit-code 1 --input "/image/image-$ID.tar.gz"
+          trivy image --quiet --skip-db-update --format cyclonedx --output "/sbom/sbom-$ID.cdx.json" --input "/image/image-$ID.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom-${{ matrix.id }}
-          path: sbom-${{ matrix.id }}.cdx.json
+          path: ${{ runner.temp }}/sbom/sbom-${{ matrix.id }}.cdx.json
+      - if: env.PUSH == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.id }}
+          path: ${{ runner.temp }}/image/image-${{ matrix.id }}.tar.gz
+          compression-level: 0
+          retention-days: 1
+
+  # The only job that may write to the registry. It runs once every image is
+  # built and scanned, so a release is there whole or not at all, and it starts
+  # nothing but Docker's own load and push.
+  push:
+    needs: [plan, build]
+    if: needs.plan.outputs.push == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      ID: ${{ matrix.id }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-${{ matrix.id }}
       - name: Push
-        if: env.PUSH == 'true'
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          REF="$(node deploy/images.mjs ref "$ID" "$VERSION")"
+          docker load --input "image-$ID.tar.gz"
           echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$REF"
           digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$REF")"
           printf '{"id":"%s","ref":"%s","digest":"%s"}\n' "$ID" "$REF" "$digest" > "digest-$ID.json"
-      - if: env.PUSH == 'true'
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digest-${{ matrix.id }}
           path: digest-${{ matrix.id }}.json
@@ -174,11 +212,11 @@ jobs:
   # One file naming every image of the release by digest: what a stack pins
   # to when "1.2.0" must mean exactly these bytes, and what an audit reads.
   release:
-    needs: [plan, build]
+    needs: [plan, push]
     if: needs.plan.outputs.push == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: digest-*
           merge-multiple: true
@@ -186,7 +224,7 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           jq -s --arg version "$VERSION" '{version: $version, images: .}' digest-*.json > "images-$VERSION.json"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images-${{ needs.plan.outputs.version }}
           path: images-*.json

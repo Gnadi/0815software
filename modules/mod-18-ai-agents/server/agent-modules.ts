@@ -1,4 +1,5 @@
 import type express from 'express';
+import { appendOnly } from './append-only.js';
 import type Database from 'better-sqlite3';
 import type { AccessRule } from '@0815software/platform-clients';
 import type { AuthConfig } from './auth.js';
@@ -40,6 +41,7 @@ export function agentModuleSchema(db: Database.Database): void {
       enabled  INTEGER NOT NULL
     );
   `);
+  appendOnly(db, { agent_module_history: {} });
 }
 
 /** The slugs agents may use now — read fresh, so a switch-off counts at the next step. */

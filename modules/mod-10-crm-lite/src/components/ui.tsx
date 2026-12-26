@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { StageInfo } from '../../shared/types';
+import { Modal as Dialog } from './Modal';
 
 export function StageBadge({ stageKey, label }: { stageKey: string; label: string }) {
   return <span className={`badge mono badge--${stageKey}`}>{label.toUpperCase()}</span>;
@@ -27,7 +28,7 @@ export function Field({
         {required && <span className="field__req"> *</span>}
       </span>
       {children}
-      {error && <span className="field__error mono">{error}</span>}
+      {error && <span className="field__error mono" role="alert">{error}</span>}
     </label>
   );
 }
@@ -48,16 +49,15 @@ export function Modal({
   actions: ReactNode;
 }) {
   return (
-    <div className="modal">
-      <div className="modal__backdrop" onClick={onClose} />
+    <Dialog onClose={onClose}>
       <div className="modal__card">
         <div className="modal__eyebrow mono">{eyebrow}</div>
         <h2 className="modal__title">{title}</h2>
-        {error && <div className="modal__error mono">{error}</div>}
+        {error && <div className="modal__error mono" role="alert">{error}</div>}
         {children}
         <div className="modal__actions">{actions}</div>
       </div>
-    </div>
+    </Dialog>
   );
 }
 

@@ -47,6 +47,8 @@ const connectors: Connectors = {
       problems: [],
     };
   },
+  links: [],
+  refresh() {},
   async forget() {},
 };
 // Records step 1 passed and step 2 failed, then finishes — step 3 left out.
@@ -57,7 +59,7 @@ const gateway: ModelGateway = {
   },
   async chat(input) {
     seen.push(input);
-    const base = { id: 1, model_id: 7, provider: 'x', model: 'm', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
+    const base = { id: 1, model_id: 7, provider: 'mock' as const, model: 'm', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
     const turns = input.messages.filter((m) => m.role === 'assistant').length;
     if (turns === 0) return { ...base, text: '', tool_calls: [{ id: 'c1', name: 'browser__open', arguments: { url: PLAN.preview_url } }], stop_reason: 'tool_calls' };
     if (turns === 1) {

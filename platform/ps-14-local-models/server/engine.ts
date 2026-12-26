@@ -1,3 +1,5 @@
+import { longFetch } from './long-fetch.js';
+
 /**
  * The inference engine behind PS-14: Ollama (MIT), in a container of its own
  * that only PS-14 can reach (deploy: its own network, no published port).
@@ -63,17 +65,20 @@ export function ollamaEngine(baseUrl: string, opts: { timeoutMs: number; fetchIm
   const doFetch = opts.fetchImpl ?? globalThis.fetch;
   const url = (path: string) => `${baseUrl}${path}`;
 
-  async function send(path: string, init: RequestInit & { timeoutMs?: number }): Promise<Response> {
+  /** `slow`: the engine may compute for longer than Node's fetch waits (long-fetch.ts). */
+  async function send(path: string, init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal; timeoutMs?: number; slow?: boolean }): Promise<Response> {
     const signals = [AbortSignal.timeout(init.timeoutMs ?? 30_000), ...(init.signal ? [init.signal] : [])];
     try {
-      return await doFetch(url(path), { ...init, signal: AbortSignal.any(signals) });
+      const { method, headers, body } = init;
+      const how = init.slow && !opts.fetchImpl ? longFetch : doFetch;
+      return await how(url(path), { method, headers, body, signal: AbortSignal.any(signals) });
     } catch (err) {
       if ((err as Error).name === 'AbortError' || (err as Error).name === 'TimeoutError') throw err;
       throw new EngineUnreachable(`The engine at ${baseUrl} cannot be reached: ${(err as Error).message}`);
     }
   }
 
-  async function json(path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
+  async function json(path: string, init: Parameters<typeof send>[1] = {}): Promise<Record<string, unknown>> {
     const res = await send(path, init);
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) throw new EngineError(res.status, `The engine answered HTTP ${res.status}${typeof body.error === 'string' ? `: ${body.error.slice(0, 300)}` : ''}`);
@@ -125,13 +130,13 @@ export function ollamaEngine(baseUrl: string, opts: { timeoutMs: number; fetchIm
       if (!res.ok && res.status !== 404) throw new EngineError(res.status, `The engine refused to delete ${name}: HTTP ${res.status}`);
     },
     async load(name, { keepAliveMinutes, contextTokens }) {
-      await json('/api/generate', { ...post({ model: name, keep_alive: `${keepAliveMinutes}m`, options: { num_ctx: contextTokens } }), timeoutMs: 600_000 });
+      await json('/api/generate', { ...post({ model: name, keep_alive: `${keepAliveMinutes}m`, options: { num_ctx: contextTokens } }), timeoutMs: Math.max(600_000, opts.timeoutMs), slow: true });
     },
     async unload(name) {
       await json('/api/generate', { ...post({ model: name, keep_alive: 0 }), timeoutMs: 60_000 });
     },
     async chat(body, signal) {
-      const res = await send('/api/chat', { ...post(body), signal, timeoutMs: opts.timeoutMs });
+      const res = await send('/api/chat', { ...post(body), signal, timeoutMs: opts.timeoutMs, slow: true });
       return { status: res.status, body: (await res.json().catch(() => ({}))) as Record<string, unknown> };
     },
   };

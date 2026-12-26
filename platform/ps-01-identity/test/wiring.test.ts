@@ -130,6 +130,11 @@ describe('what may receive a session token after login', () => {
 
   it('refuses an absolute URL in disguise', () => {
     expect(isAllowedRedirect('//evil.example/steal', [], SELF)).toBe(false);
+    for (const path of ['/\\evil.example', '/\\/evil.example', '/\t/evil.example', '/\n/evil.example', '/app\\..\\..']) {
+      expect(isAllowedRedirect(path, [], SELF), JSON.stringify(path)).toBe(false);
+    }
+    // What a browser makes of the first one — the reason for the rule.
+    expect(new URL('/\\evil.example', SELF).origin).toBe('https://evil.example');
     expect(isAllowedRedirect('https://evil.example', [], SELF)).toBe(false);
     expect(isAllowedRedirect('not a url', [], SELF)).toBe(false);
   });

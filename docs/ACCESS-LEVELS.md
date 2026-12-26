@@ -91,6 +91,12 @@ protect it. `test/access.test.ts` (byte-identical in every module) proves the
 default, every rule in both directions, that every rule names a route the
 module really has, and that `MODULE_SLUG` is the module's registry slug.
 
+What it cannot see is a rule that is missing. `test/access-levels.txt` lists
+every route of the module with the level it asks for (`own`: a route in front
+of the session gate that checks its caller itself), and
+`test/access-levels.test.ts` asks the real app. A new route, or a rule lost in
+a merge, fails there until its level is written down.
+
 **Writes from another site's page.** The session is a cookie, and
 `SameSite=Lax` does not keep it off a sibling subdomain (every module of a
 stack is the same site) or out of a browser that ignores the attribute. So
@@ -129,8 +135,8 @@ cookie only names it (`<expiry>.<id>.<mac>`). An unknown or revoked id is a
 | Who | How | Route (level) |
 | --- | --- | --- |
 | the person, this device | sign out | `POST /api/logout` (`view`) |
-| the person, every device | sign out everywhere | `POST /api/sessions/sign-out-everywhere` (`view`) |
-| a manager | see who is signed in; end someone's sessions | `GET /api/sessions`, `POST /api/sessions/revoke {actor}` (`manage`) |
+| the person, every device — their MCP keys here too | sign out everywhere | `POST /api/sessions/sign-out-everywhere` (`view`) |
+| a manager | see who is signed in; end someone's sessions and MCP keys | `GET /api/sessions`, `POST /api/sessions/revoke {actor}` (`manage`) |
 | the shell | its sign-out frame | `GET /session/logout` revokes the row too |
 | PS-01 | the person is disabled, signed out everywhere in PS-01, changed their password, or lost the grant | re-checked, below |
 
@@ -144,8 +150,9 @@ account, a changed `token_version` and the current permissions alike. A
 session a shell asked for (handoff, issue) has no PS-01 token here; it is
 checked by the person's email against PS-01's directory
 (`GET /api/directory/holders`, machine token), which answers for a disabled
-account and the grant, not for a password change — the shell's own session
-is the one that change ends. "No longer valid" or "no grant" ends the session;
+account, the grant, and — `signed_out` — the time the person's sessions were
+last ended there (password changed, signed out everywhere): a session started
+before it is over. "No longer valid" or "no grant" ends the session;
 a lower grant lowers it; a higher one never raises it above the level it
 started with.
 
@@ -180,3 +187,12 @@ with `POST /api/users/:id/sessions/revoke`.
   warehouse", "only my tickets") would follow the same pattern when needed.
 - **MOD-01, MOD-07, MOD-09** have their own user models (customers, the public
   shop, matter members) and are not part of this contract.
+
+## Who changed what
+
+`server/change-log.ts` sits right behind the session gate of every module with
+staff and records each write that went through: person, route, record, names of
+the fields sent. `GET /api/change-log?limit&offset&actor&from&to` lists it, newest
+first, and the screen *Change log* (`src/components/ChangeLog.tsx`) shows it, for `manage` (MOD-07 and MOD-09, which sign in their own users: for
+administrators). A new route is covered without doing anything; one that only calculates —
+a preview, a match — is named in the module's `readOnly` list.

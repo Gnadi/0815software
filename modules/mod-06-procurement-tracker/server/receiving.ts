@@ -49,10 +49,12 @@ export function matchSettingsStamp(db: Database.Database): { updated_at: string 
 
 export function validateMatchSettings(input: Record<string, unknown>): MatchSettings {
   const errors: FieldError[] = [];
-  const percent = Number(input.tolerance_percent ?? DEFAULT_MATCH_SETTINGS.tolerance_percent);
-  if (!Number.isFinite(percent) || percent < 0 || percent > 20) errors.push({ field: 'tolerance_percent', message: 'tolerance_percent is 0 to 20' });
-  const cap = Number(input.tolerance_cap_cents ?? DEFAULT_MATCH_SETTINGS.tolerance_cap_cents);
-  if (!Number.isInteger(cap) || cap < 0 || cap > 10_000_000) errors.push({ field: 'tolerance_cap_cents', message: 'tolerance_cap_cents is whole cents, 0 or more' });
+  // Left out means the default; null is what a number nobody could read turns
+  // into on its way through JSON, and must not quietly become the default.
+  const percent = input.tolerance_percent === undefined ? DEFAULT_MATCH_SETTINGS.tolerance_percent : input.tolerance_percent;
+  if (typeof percent !== 'number' || !Number.isFinite(percent) || percent < 0 || percent > 20) errors.push({ field: 'tolerance_percent', message: 'tolerance_percent is 0 to 20' });
+  const cap = input.tolerance_cap_cents === undefined ? DEFAULT_MATCH_SETTINGS.tolerance_cap_cents : input.tolerance_cap_cents;
+  if (typeof cap !== 'number' || !Number.isInteger(cap) || cap < 0 || cap > 10_000_000) errors.push({ field: 'tolerance_cap_cents', message: 'tolerance_cap_cents is whole cents, 0 or more' });
   const raw = input.receiving_warehouse;
   let warehouse: string | null = null;
   if (raw !== undefined && raw !== null && raw !== '') {
@@ -68,7 +70,7 @@ export function validateMatchSettings(input: Record<string, unknown>): MatchSett
     if (!Number.isInteger(notifyNow) || notifyNow < 0) errors.push({ field: 'notify_now_from_cents', message: 'notify_now_from_cents is whole cents, 0 or more, or empty' });
   }
   if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);
-  return { tolerance_percent: percent, tolerance_cap_cents: cap, receiving_warehouse: warehouse, line_matching: lineMatching as boolean, notify_now_from_cents: notifyNow };
+  return { tolerance_percent: percent as number, tolerance_cap_cents: cap as number, receiving_warehouse: warehouse, line_matching: lineMatching as boolean, notify_now_from_cents: notifyNow };
 }
 
 export function writeMatchSettings(db: Database.Database, settings: MatchSettings, actor: string): void {

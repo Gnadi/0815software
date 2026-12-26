@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { admin, ApiError } from '../api';
 
 export function Login({ onSuccess }: { onSuccess: () => void }) {
@@ -6,6 +6,12 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [defaultLogin, setDefaultLogin] = useState(false);
+
+  useEffect(() => {
+    // Only a hint: without an answer the form works the same.
+    void admin.authMode().then((mode) => setDefaultLogin(mode.defaultCredentials)).catch(() => undefined);
+  }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -46,11 +52,11 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
             autoComplete="current-password"
           />
         </label>
-        {error && <div className="login__error mono">{error}</div>}
+        {error && <div className="login__error mono" role="alert">{error}</div>}
         <button className="btn btn--primary" type="submit" disabled={busy}>
           {busy ? 'SIGNING IN…' : 'SIGN IN →'}
         </button>
-        <div className="login__hint mono">LOCAL DEV DEFAULT · admin / admin — SHOP IS AT /</div>
+        {defaultLogin && <div className="login__hint mono">LOCAL DEV DEFAULT · admin / admin — SHOP IS AT /</div>}
       </form>
     </div>
   );

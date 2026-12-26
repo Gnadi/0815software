@@ -8,11 +8,7 @@ export {
   addDays,
   todayIso,
 } from '../shared/time';
-
-/** "2026-07-19" from an ISO timestamp or date. */
-export function fmtDate(iso: string): string {
-  return iso.slice(0, 10);
-}
+export { fmtDate } from './when';
 
 /** Human status label for a timesheet status. */
 export function statusLabel(status: string): string {
@@ -29,4 +25,20 @@ export function parseHours(text: string): number | null {
   if (hm) return (hm[1] ? -1 : 1) * (Number(hm[2]) * 60 + Number(hm[3]));
   if (!/^-?\d+(?:[.,]\d+)?$/.test(t)) return null;
   return Math.round(Number(t.replace(',', '.')) * 60);
+}
+
+/**
+ * A duration typed into the day sheet, in whole minutes: "1:30", "90m", "2h",
+ * "1,5" — and a bare whole number means minutes ("90"). With a decimal
+ * separator it is always hours, "8,0" included: a person who writes the ",0"
+ * does not mean eight minutes. Null when it is empty or not a duration; the
+ * sheet shows the duration it understood.
+ */
+export function parseDuration(raw: string): number | null {
+  const s = raw.trim().toLowerCase();
+  let minutes: number | null;
+  if (/^\d+$/.test(s)) minutes = Number(s);
+  else if (/^\d+\s*m(in)?$/.test(s)) minutes = parseInt(s, 10);
+  else minutes = parseHours(s.replace(/\s*h$/, ''));
+  return minutes !== null && minutes > 0 ? minutes : null;
 }

@@ -44,6 +44,8 @@ const connectors: Connectors = {
   async catalogue() {
     return { actions: [{ name: 'support-tickets.find', module: 'support-tickets', module_label: 'Support', title: 'Tickets finden', description: 'Find tickets' }], problems: [] };
   },
+  links: [],
+  refresh() {},
   async forget() {},
 };
 const gateway: ModelGateway = {
@@ -53,7 +55,7 @@ const gateway: ModelGateway = {
   },
   async chat(input) {
     seen.push(input);
-    return { id: 1, model_id: 7, provider: 'x', model: 'm', text: 'Gelesen.', tool_calls: [], stop_reason: 'end', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
+    return { id: 1, model_id: 7, provider: 'mock', model: 'm', text: 'Gelesen.', tool_calls: [], stop_reason: 'end', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
   },
 };
 
@@ -111,6 +113,10 @@ function deliver(secret: string, ref: string, resource = 'ticket:42') {
   return request(app).post('/hooks/ps-02').set('Content-Type', 'application/json').set('X-Signature', createHmac('sha256', secret).update(`subscription.${body}`).digest('hex')).send(body);
 }
 
+it('answers a body that is no object like any other unsigned one', async () => {
+  for (const body of ['null', '5', '[]', '"x"']) await request(app).post('/hooks/ps-02').set('Content-Type', 'application/json').send(body).expect(401);
+});
+
 describe('a person who left', () => {
   const left = (secret: string, email = 'Eva@Firma.at') => {
     const body = JSON.stringify({ event_type: PERSON_LEFT, payload: { org_slug: 'acme', email, reason: 'disabled', at: '2026-12-08T10:00:00Z' } });
@@ -163,6 +169,18 @@ describe('agents started by an event', () => {
     db.prepare('UPDATE executions SET paused = 1').run();
     expect(await syncSubscriptions(db, ps02, CALLBACK)).toEqual({ added: 0, removed: 1 });
     expect(ps02.subs).toEqual([]);
+  });
+
+  it('leave no run without its cause, and are started when the event comes again', async () => {
+    await waitingAgent();
+    const ps02 = fakeWorkflow();
+    await syncSubscriptions(db, ps02, CALLBACK);
+    const secret = ps02.subs[0]!.secret;
+    db.exec("CREATE TRIGGER broken BEFORE INSERT ON run_causes BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    expect((await deliver(secret, 'ps-07:9')).status).toBe(500);
+    expect(db.prepare('SELECT COUNT(*) FROM runs').pluck().get()).toBe(0);
+    db.exec('DROP TRIGGER broken');
+    expect((await deliver(secret, 'ps-07:9')).body).toMatchObject({ queued: 1 });
   });
 
   it('run once per event, with a pointer to the record, for a signed delivery only', async () => {

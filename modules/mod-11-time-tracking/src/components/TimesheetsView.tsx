@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Employee, TimesheetDetail, TimesheetRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDate, fmtEur, fmtHm } from '../format';
 import { Can, useCan } from '../access';
 
 interface Props {
+  /** From a link: whose week to open. */
+  link?: { employee?: number; week?: string };
   /**
    * The employee the signed-in identity is (`GET /api/me`), or null. Below
    * `manage` the server lets a person write only their own time
@@ -20,15 +22,16 @@ function StatusBadge({ status }: { status: string }) {
   return <span className={`badge ${cls}`}>{status.toUpperCase()}</span>;
 }
 
-export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
-  const canEdit = useCan('edit');
+export function TimesheetsView({ link, ownEmployeeId, onAuthLost }: Props) {
   const canManage = useCan('manage');
-  const lockedToSelf = canEdit && !canManage;
+  // Below `manage` there is only one's own sheet to read, whatever the level.
+  const lockedToSelf = !canManage;
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [employeeId, setEmployeeId] = useState<number | null>(null);
   const [weeks, setWeeks] = useState<TimesheetRow[]>([]);
   const [open, setOpen] = useState<TimesheetDetail | null>(null);
   const [error, setError] = useState('');
+  const linked = useRef(link);
 
   useEffect(() => {
     void (async () => {
@@ -36,7 +39,7 @@ export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
         const { employees: emps } = await api.employees();
         setEmployees(emps);
         if (lockedToSelf) setEmployeeId(ownEmployeeId);
-        else if (emps.length > 0) setEmployeeId(ownEmployeeId ?? emps[0]!.id);
+        else if (emps.length > 0) setEmployeeId(emps.find((e) => e.id === linked.current?.employee)?.id ?? ownEmployeeId ?? emps[0]!.id);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) onAuthLost();
         else setError(err instanceof Error ? err.message : 'Failed to load');
@@ -44,43 +47,65 @@ export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
     })();
   }, [onAuthLost, lockedToSelf, ownEmployeeId]);
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const loadWeeks = useCallback(async () => {
+    const asked = ++latest.current;
     if (employeeId === null) return;
     try {
       const { timesheets } = await api.timesheets(employeeId);
+      if (asked !== latest.current) return;
       setWeeks(timesheets);
       setError('');
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load');
     }
   }, [employeeId, onAuthLost]);
 
+  /** The person on screen now. A week of the one before must not open under this one: "approve" goes by the name. */
+  const shown = useRef(employeeId);
+  shown.current = employeeId;
+
   useEffect(() => {
     void loadWeeks();
     setOpen(null);
-  }, [loadWeeks]);
+    // The week a link names, once, and only under the person it names.
+    if (employeeId === null || !linked.current) return;
+    const { employee, week } = linked.current;
+    linked.current = undefined;
+    if (!week || employee !== employeeId) return;
+    api.timesheet(employeeId, week).then(
+      (detail) => shown.current === employeeId && setOpen(detail),
+      (err: unknown) => setError(err instanceof Error ? err.message : 'Failed to load week'),
+    );
+  }, [loadWeeks, employeeId]);
 
   async function openWeek(week: TimesheetRow) {
     if (employeeId === null) return;
     try {
-      setOpen(await api.timesheet(employeeId, week.week_start));
+      const detail = await api.timesheet(employeeId, week.week_start);
+      if (shown.current === employeeId) setOpen(detail);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load week');
     }
   }
 
-  async function act(action: 'submit' | 'approve' | 'reject', week: string) {
+  async function act(action: 'submit' | 'withdraw' | 'approve' | 'reject', week: string) {
     if (employeeId === null) return;
     setError('');
     try {
       let detail: TimesheetDetail;
       if (action === 'submit') detail = await api.submitWeek(employeeId, week);
+      else if (action === 'withdraw') detail = await api.withdrawWeek(employeeId, week);
       else if (action === 'approve') detail = await api.approveWeek(employeeId, week, null);
       else {
-        const note = prompt('Rejection note (optional):') ?? null;
-        detail = await api.rejectWeek(employeeId, week, note);
+        const note = prompt('Rejection note (optional):');
+        if (note === null) return; // cancelled: not a rejection without a reason
+        detail = await api.rejectWeek(employeeId, week, note.trim() || null);
       }
+      if (shown.current !== employeeId) return;
       setOpen(detail);
       await loadWeeks();
     } catch (err) {
@@ -96,19 +121,19 @@ export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
           <h1 className="resource__title">Timesheets</h1>
           <p className="resource__desc">
             Entries roll up into a per-week timesheet: <span className="mono">draft → submitted →
-            approved</span>. Approving locks the week's entries; rejecting sends it back to draft and
-            records the reason. Every transition is written to an append-only history.
+            approved</span>. A submitted week's entries are locked; withdrawing or rejecting it sends it
+            back to draft, a rejection with its reason. Every transition is written to an append-only history.
           </p>
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {lockedToSelf && ownEmployeeId === null && (
-        <div className="resource__error mono">NO EMPLOYEE RECORD CARRIES YOUR EMAIL — ASK A MANAGER TO ADD IT</div>
+        <div className="resource__error mono" role="alert">NO EMPLOYEE RECORD CARRIES YOUR EMAIL — ASK A MANAGER TO ADD IT</div>
       )}
 
       <div className="toolbar">
-        <select
+        <select aria-label="Person"
           className="field__input toolbar__filter"
           value={employeeId ?? ''}
           disabled={lockedToSelf}
@@ -166,6 +191,11 @@ export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
                     )}
                     {w.status === 'submitted' && (
                       <>
+                        <Can>
+                          <button className="rowbtn" onClick={() => void act('withdraw', w.week_start)}>
+                            WITHDRAW
+                          </button>
+                        </Can>
                         <Can level="manage">
                           <button className="rowbtn" onClick={() => void act('approve', w.week_start)}>
                             APPROVE

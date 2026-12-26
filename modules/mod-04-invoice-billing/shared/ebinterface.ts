@@ -27,7 +27,8 @@
  */
 import { ADDRESS_HINT } from './address.js';
 import { isCountryCode } from './countries.js';
-import { computeTotals, lineNetCents, vatRatesFor } from './money.js';
+import { computeTotals, lineNetCents, withVatRounding } from './money.js';
+import { standardVatRate } from './vat.js';
 import { normalizeBic } from './sepa.js';
 import { DEFAULT_UNIT } from './units.js';
 import {
@@ -70,13 +71,12 @@ const COUNTRY_NAME: Record<string, string> = {
 /**
  * The ebInterface TaxCategoryCode of a line. Above 0 %: S for the seller
  * country's standard rate, AA for a reduced one — the spec's recommendation
- * (10 %, 13 % → AA). At 0 %: the invoice's exemption category, which already
+ * (4.9 %, 10 %, 13 % → AA). At 0 %: the invoice's exemption category, which already
  * uses the same UN/CEFACT 5305 codes (E, AE, K, G, Z, O).
  */
 export function ebCategoryOf(rate: number, sellerCountry: string | null, exemption: EInvoiceModel['exemption']): string {
   if (rate === 0) return exemption?.category ?? 'Z';
-  const standard = Math.max(...vatRatesFor(sellerCountry ?? ''));
-  return rate === standard ? 'S' : 'AA';
+  return rate === standardVatRate(sellerCountry) ? 'S' : 'AA';
 }
 
 /**
@@ -191,7 +191,7 @@ function address(
 export function renderEbInterface(model: EInvoiceModel): string {
   const xml = new Xml();
   const { seller, buyer, exemption } = model;
-  const totals = computeTotals(model.lines, model.line_rounding);
+  const totals = withVatRounding(computeTotals(model.lines, model.line_rounding), model.vat_rounding ?? []);
   const creditNote = model.type_code === '381';
   const exemptionComment = exemption ? (exemption.reason ?? EXEMPTION_DEFAULT_REASON[exemption.category]) : null;
 

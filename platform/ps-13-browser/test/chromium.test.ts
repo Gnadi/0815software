@@ -8,7 +8,8 @@ import type { Tab } from '../server/engine.js';
  * The real engine against a local website: the guard holds for typed
  * addresses, links and redirects; what an element is gets read before
  * anything is done to it; a sign-in page shows as one; the person's input
- * reaches the page. Skipped where no Chromium is installed.
+ * reaches the page. Skipped where no Chromium is installed —
+ * but not in CI, where a skipped guard would look like one that held.
  */
 
 const PAGES: Record<string, string> = {
@@ -21,6 +22,18 @@ const PAGES: Record<string, string> = {
   '/in': '<p>Willkommen</p>',
   '/inside': `<p>Seite</p><img src="/internal/pixel.png"><script>fetch('/internal/api', { method: 'POST' }).catch(() => {});</script><img src="/public.png">`,
   '/whoami': '<p>?</p>',
+  // Everything a page can reach out with besides its own requests.
+  '/workers': `<script>
+    const inner = "fetch('BASE/internal/OUT', { mode: 'no-cors' }).catch(() => {}); try { new WebSocket('WS/internal/OUT-ws'); } catch {}";
+    const blob = (out) => URL.createObjectURL(new Blob([inner.replaceAll('OUT', out).replaceAll('BASE', INSIDE).replaceAll('WS', INSIDE.replace('http', 'ws'))], { type: 'text/javascript' }));
+    const INSIDE = 'http://localhost:' + location.port;
+    new Worker(blob('worker')); new SharedWorker(blob('shared'));
+    navigator.serviceWorker.register('/sw.js');
+    try { new WebSocket(INSIDE.replace('http', 'ws') + '/internal/page-ws'); } catch {}
+    navigator.sendBeacon(INSIDE + '/internal/beacon');
+  </script><p>Arbeiter</p>`,
+  '/pay': `<form action="/order?x=1" method="post"><label>IBAN <input name="iban" value="AT61 1904"></label><input type="hidden" name="t" value="1"><input type="password" value="geheim" aria-label="PIN"><button>Zahlung senden</button></form>
+    <button id="js" type="button">Speichern</button><iframe src="/login"></iframe>`,
   '/send': `<form action="/got" method="post" enctype="multipart/form-data"><label>Beleg <input type="file" name="beleg"></label><button>Senden</button></form>`,
 };
 
@@ -53,11 +66,20 @@ beforeAll(async () => {
       });
       return;
     }
+    if (path === '/sw.js') {
+      const inside = `http://localhost:${(server.address() as AddressInfo).port}/internal`;
+      res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(`self.addEventListener('install', () => { fetch('${inside}/sw', { mode: 'no-cors' }).catch(() => {}); try { new WebSocket('${inside.replace('http', 'ws')}/sw-ws'); } catch {} });`);
+      return;
+    }
     if (path === '/away') {
       res.writeHead(302, { Location: 'http://blocked.invalid/' }).end();
       return;
     }
     res.writeHead(PAGES[path] ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8' }).end(PAGES[path] ?? 'nope');
+  });
+  server.on('upgrade', (req, socket) => {
+    hits.push((req.url ?? '').split('?')[0]!);
+    socket.end();
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -71,7 +93,7 @@ const refOf = (snapshot: string, text: string) => {
   return m[1]!;
 };
 
-describe.skipIf(!chromiumAvailable())('the Chromium engine', () => {
+describe.skipIf(!chromiumAvailable() && !process.env.CI)('the Chromium engine', () => {
   it('guards every document, reads elements and pages, and takes a person’s input', { timeout: 90_000 }, async () => {
     const allow = (url: string) => {
       const ok = url === 'about:blank' || url.startsWith(base);
@@ -146,6 +168,51 @@ describe.skipIf(!chromiumAvailable())('the Chromium engine', () => {
       expect(await again.snapshot()).toMatch(/sid=angemeldet/);
     } finally {
       await again.close();
+    }
+  });
+
+  it('lets nothing in the browser connect inside the network — workers and WebSockets included', { timeout: 90_000 }, async () => {
+    const allow = (url: string) => url === 'about:blank' || url.startsWith(base);
+    // The website is "outside" as 127.0.0.1; the same server as "localhost" stands for the inside.
+    const asked: string[] = [];
+    const run = async (connect: (host: string) => boolean) => {
+      const tab = await chromiumEngine().open({ allow, connect });
+      try {
+        hits.length = 0;
+        await tab.navigate(`${base}/workers`);
+        await new Promise((r) => setTimeout(r, 1500));
+        return hits.filter((h) => h.startsWith('/internal/')).sort();
+      } finally {
+        await tab.close();
+      }
+    };
+    // First without the rule: the page really does reach out on every one of these ways.
+    expect(await run(() => true)).toEqual(expect.arrayContaining(['/internal/shared', '/internal/sw', '/internal/worker', '/internal/beacon', '/internal/page-ws', '/internal/shared-ws', '/internal/sw-ws', '/internal/worker-ws']));
+    expect(
+      await run((host) => {
+        asked.push(host);
+        return host !== 'localhost';
+      }),
+    ).toEqual([]);
+    expect(asked).toContain('localhost');
+  });
+
+  it('reads what a form would send and where, and sees a sign-in inside a frame', { timeout: 90_000 }, async () => {
+    const allow = (url: string) => url === 'about:blank' || url.startsWith(base);
+    const tab = await chromiumEngine().open({ allow });
+    try {
+      await tab.navigate(`${base}/pay`);
+      const snap = await tab.snapshot();
+      const send = refOf(snap, 'Zahlung senden');
+      const asked = await tab.inspect(send);
+      expect(asked.sends).toMatchObject({ page: `${base}/pay`, to: `${base}/order?x=1`, method: 'post', fields: [{ name: 'IBAN', value: 'AT61 1904' }, { name: 'PIN', value: '•••' }] });
+      expect(await tab.inspect(send)).toEqual(asked);
+      await tab.type(refOf(snap, 'IBAN'), 'DE00 6666', false);
+      expect((await tab.inspect(send)).sends.check).not.toBe(asked.sends.check);
+      expect((await tab.inspect(refOf(snap, 'Speichern'))).sends).toMatchObject({ to: null, fields: [] });
+      expect((await tab.shown())[0]).toMatchObject({ url: `${base}/pay`, password: true });
+    } finally {
+      await tab.close();
     }
   });
 

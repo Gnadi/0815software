@@ -30,6 +30,16 @@ export function verifyLookupToken(config: AuthConfig, ref: string, token: unknow
   return typeof token === 'string' && safeEqual(token, lookupToken(config, ref));
 }
 
+// ── Mail of somebody who was erased ────────────────────────────────────
+// A Message-ID names the sender's domain and is all but unique to them, so an
+// erasure does not leave it. Yet the message may come again — the mailbox was
+// not told in time that we have it — and must not bring the person back as a
+// new ticket. A keyed hash serves that one purpose and says nothing else.
+
+export function seenMailKey(config: AuthConfig, dedupeKey: string): string {
+  return `erased:${createHmac('sha256', config.secret).update(`mail-seen:${dedupeKey}`).digest('hex')}`;
+}
+
 // ── Email intake shared secret ─────────────────────────────────────────
 
 export function checkIntakeSecret(config: HelpdeskAuthConfig, provided: unknown): 'ok' | 'missing' | 'bad' {

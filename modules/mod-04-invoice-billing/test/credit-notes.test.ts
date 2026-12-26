@@ -14,7 +14,9 @@ import type { SellerConfig } from '../server/config.js';
 import { noopPlatform, type CreditNoteInfo } from '../server/platform.js';
 import { bookingsFor } from '../server/accounting-export.js';
 import { dunningOverview } from '../server/dunning.js';
-import { addDays, customerLedger, invoiceDetail, todayIso } from '../server/invoices.js';
+import { addDays, customerLedger, invoiceDetail } from '../server/invoices.js';
+import { itIs } from './clock.js';
+
 
 /**
  * Teilgutschriften (server/credit-notes.ts): a document of its own that takes
@@ -37,7 +39,8 @@ const seller: SellerConfig = {
 let db: Database.Database;
 let app: Express;
 let audited: CreditNoteInfo[];
-const today = todayIso();
+const today = '2026-12-15';
+itIs(today);
 const as = (access: AccessLevel) => `${COOKIE_NAME}=${openSessions(db, auth).create(`${access}@example`, access)}`;
 
 beforeEach(() => {
@@ -128,22 +131,37 @@ describe('never more than was invoiced, per VAT rate', () => {
     expect(res.body.details).toEqual([expect.objectContaining({ field: 'lines[0].vat_rate' })]);
   });
 
-  it('caps the VAT too: two half credits cannot return a cent more VAT than was charged', async () => {
+  const issued = async (unit_price_cents: number, vat_rate: number): Promise<number> => {
     const customer = await request(app).post('/api/customers').set('Cookie', as('edit')).send({ name: 'K', address: 'x' }).expect(201);
     const draft = await request(app)
       .post('/api/invoices')
       .set('Cookie', as('edit'))
-      .send({ customer_id: customer.body.id, lines: [{ description: 'x', quantity: 1, unit_price_cents: 16, vat_rate: 7 }] })
+      .send({ customer_id: customer.body.id, lines: [{ description: 'x', quantity: 1, unit_price_cents, vat_rate }] })
       .expect(201);
     await request(app).post(`/api/invoices/${draft.body.id}/finalize`).set('Cookie', as('edit')).send({}).expect(200);
-    // 16 cents at 7 % → 1 cent VAT (1.12). Each 8-cent half rounds 0.56 → 1:
-    // the second half fits the base but would return a second cent of VAT.
-    const half = { description: 'x', quantity: 1, unit_price_cents: 8, vat_rate: 7 };
-    await credit(draft.body.id, [half]).expect(201);
-    expect(invoiceDetail(db, draft.body.id).creditable).toEqual([{ rate: 7, base_cents: 8, vat_cents: 0 }]);
-    const res = await credit(draft.body.id, [half]).expect(422);
-    expect(res.body.details[0].message).toMatch(/0 cents VAT/);
-    expect(invoiceDetail(db, draft.body.id).credited_cents).toBe(9);
+    return draft.body.id as number;
+  };
+  const part = (unit_price_cents: number, vat_rate: number) => ({ description: 'x', quantity: 1, unit_price_cents, vat_rate });
+
+  it.each([
+    // [invoice net, rate, its VAT, the parts, the VAT each part states]
+    [100, 19, 19, [50, 50], [10, 9]], // 9.5 rounds up twice
+    [16, 7, 1, [8, 8], [1, 0]],
+    [100, 19, 19, [33, 33, 34], [6, 6, 7]], // 6.27, 6.27, 6.46: a cent short without the rest
+  ])('returns exactly the VAT charged, however %i cents at %i %% are split', async (net, rate, vat, parts, stated) => {
+    const id = await issued(net, rate);
+    const got: number[] = [];
+    for (const p of parts) got.push((await credit(id, [part(p, rate)]).expect(201)).body.vat_cents);
+    expect(got).toEqual(stated);
+    const detail = invoiceDetail(db, id);
+    expect(detail).toMatchObject({ credited_cents: net + vat, open_cents: 0, creditable: [{ rate, base_cents: 0, vat_cents: 0 }] });
+    // The same cents everywhere the credit is derived: list, report, export.
+    const list = await request(app).get('/api/invoices').set('Cookie', as('view')).expect(200);
+    expect(list.body.invoices[0].credited_cents).toBe(net + vat);
+    expect(db.prepare('SELECT SUM(vat_cents) AS v, SUM(gross_cents) AS g FROM report_credit_notes').get()).toEqual({ v: vat, g: net + vat });
+    expect(db.prepare('SELECT outstanding_cents AS o FROM report_invoices').get()).toEqual({ o: 0 });
+    const booked = bookingsFor(db, { from: today, to: today }).filter((b) => b.kind === 'credit_note');
+    expect(booked.reduce((sum, b) => sum + b.vat_cents, 0)).toBe(vat);
   });
 });
 

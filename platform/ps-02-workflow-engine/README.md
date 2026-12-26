@@ -33,7 +33,7 @@ only).
 
 | Layer   | Choice                                      |
 | ------- | ------------------------------------------- |
-| API     | Node 20+ · Express 5 · TypeScript (strict)  |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict)  |
 | Storage | better-sqlite3 (single file, zero services) |
 | Tests   | Vitest + Supertest (injected clock + fetch) |
 
@@ -42,12 +42,13 @@ built-in `fetch`.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd platform/ps-02-workflow-engine
 npm install
-npm run seed        # optional — the server also seeds an empty DB on boot
+npm run seed        # optional — in development the server also seeds an empty DB on boot;
+                    # production loads example data only with DEMO_DATA=true
 npm run dev:api     # API on http://localhost:4002
 ```
 
@@ -83,6 +84,8 @@ unknown token, 403 for one not granted the scope. Errors are `{ error, details? 
 | `POST /api/login` | none | `{username,password}` → admin token + cookie. |
 | `POST /api/logout` | none | Clear the cookie. |
 | `POST /api/events` | `X-Service-Token` | Ingest an event; matches `event` triggers, enqueues webhooks. Answers `{matched, instance_ids, enqueued, skipped, replayed}` — the fan-out is one transaction, and a trigger whose workflow is disabled is `skipped`, not an error. |
+| `GET /api/export` | admin or `X-Service-Token` | `?subject=` → everything held about one person (GDPR Art. 15). Searched for in inputs, events and payloads. Scope `export`: the operator's token, `deploy/export-subject.mjs`. |
+| `DELETE /api/instances/:id` | admin | Erase one **ended** instance with its events; 409 while it runs. |
 | `GET/POST /api/subscriptions`, `DELETE /api/subscriptions/:id` | `X-Service-Token` (scope `subscribe`) | A service's own subscriptions: `{event_type, url, secret}` (secret ≥ 32 characters, chosen and kept by the caller, never shown again). Delivered like an admin's webhook — queued, `X-Signature` = hex HMAC-SHA256 of `subscription.` + the body under that secret (a domain of its own; an admin's webhook stays signed over the bare body), retried, egress-checked. A caller sees and removes only its own (another's is 404); the same type and URL again replaces the secret. MOD-18 uses this for agents started by an event. |
 | `POST /api/hooks/:token` | the trigger's own hook secret in the path | Inbound webhook receiver: starts that one `webhook` trigger's workflow with `payload` as input (`idempotency_key` optional). Unknown or disabled is 404; a machine token is not accepted. |
 
@@ -97,6 +100,7 @@ unknown token, 403 for one not granted the scope. Errors are `{ error, details? 
 | `POST /api/triggers/:id/hook-secret` | Rotate a webhook trigger's secret: the old URL stops at once, the new one is in this response only. |
 | `GET /api/instances`, `GET /api/instances/:id` | Folded state + allowed transitions. The list is paged — `?limit=` (default 50, max 200), `?offset=`, filters `?workflow=` and `?status=running\|completed\|failed` (derived, filtered before the page is cut) — and answers `{ instances, total, limit, offset }`, newest first. |
 | `POST /api/instances/:id/advance` | Advance to a step (illegal → 422). |
+| `POST /api/instances/:id/cancel` | `{reason, by}`: end a running instance for good. It stays in the history as `failed`, with the reason and the person. A definition in which some step can reach no terminal step is refused (422), so this is for instances nobody carries on. |
 | `GET/POST/DELETE /api/webhooks` | Outbound subscriptions. |
 | `GET /api/deliveries`, `POST /api/deliveries/:id/retry` | Delivery queue. The list is paged like instances (`?status=` filter) and answers `{ deliveries, total, limit, offset }`. Workflows, triggers and webhooks are configuration and stay whole. |
 | `POST /api/tick` | Drive scheduler + dispatcher once (at most 100 deliveries; `skipped: true` while another run is still in flight). |
@@ -107,6 +111,7 @@ Business Modules, over this API. The Workflow Engine depends on no Business
 Module. Set `IDENTITY_URL` (see [`.env.example`](./.env.example)) to verify
 end-user callers against PS-01's `POST /api/tokens/verify`; unset, the
 service runs standalone on its own admin/service-token.
+Only administrators of the organization named in `IDENTITY_ORG` are admitted, and the service refuses to start with `IDENTITY_URL` alone: every organization's owner holds `platform:admin` — of their own.
 
 ## Tests
 

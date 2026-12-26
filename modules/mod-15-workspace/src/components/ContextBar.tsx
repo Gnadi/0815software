@@ -59,7 +59,7 @@ export function ContextBar({ context, customersConfigured, onChange }: Props) {
           </button>
           {open && (
             <div className="picker__card" style={{ position: 'absolute', top: '110%', left: 0, width: 300, zIndex: 40 }}>
-              <input
+              <input aria-label="Search customers"
                 className="field__input"
                 placeholder="Search customers…"
                 value={search}
@@ -93,14 +93,14 @@ export function ContextBar({ context, customersConfigured, onChange }: Props) {
         </span>
       )}
 
-      <input
+      <input aria-label="From"
         className="ws__date"
         type="date"
         value={context.from ?? ''}
         title="From"
         onChange={(e) => onChange({ ...context, from: e.target.value || undefined })}
       />
-      <input
+      <input aria-label="To"
         className="ws__date"
         type="date"
         value={context.to ?? ''}

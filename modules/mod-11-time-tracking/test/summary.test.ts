@@ -138,8 +138,8 @@ describe('the approval queue', () => {
     // on one week are both in play.
     const clara = listEmployees(db).find((e) => e.name.startsWith('Clara'))!;
     const project = listProjects(db, false)[0]!;
-    createEntry(db, { employeeId: clara.id, projectId: project.id, taskId: null, entryDate: '2026-01-06', minutes: 95, billable: true, note: null });
-    createEntry(db, { employeeId: clara.id, projectId: project.id, taskId: null, entryDate: '2026-01-11', minutes: 31, billable: false, note: null });
+    createEntry(db, { employeeId: clara.id, projectId: project.id, taskId: null, entryDate: '2026-01-06', minutes: 95, billable: true, note: null }, 'ada@example');
+    createEntry(db, { employeeId: clara.id, projectId: project.id, taskId: null, entryDate: '2026-01-11', minutes: 31, billable: false, note: null }, 'ada@example');
     submitTimesheet(db, clara.id, '2026-01-05', 'admin');
 
     const walked: { row: TimesheetRow; name: string }[] = [];

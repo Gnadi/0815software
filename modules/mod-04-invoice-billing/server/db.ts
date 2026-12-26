@@ -1,5 +1,8 @@
 import Database from 'better-sqlite3';
 import { businessDaySql } from './business-date.js';
+import { appendOnly } from './append-only.js';
+import { bringUp } from './schema.js';
+import { SCHEMA_VERSION } from './schema-version.js';
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -18,11 +21,73 @@ import { businessDaySql } from './business-date.js';
  *    cancelled invoice keeps its number forever (cancellation is a
  *    status, not a deletion).
  */
+/**
+ * Let a line table that is already there take every rate `shared/vat.ts` knows.
+ * A CHECK cannot be altered in SQLite, so the table is rebuilt from its OWN
+ * definition with only the CHECK changed — columns added to it since keep their
+ * place and their values. Same rows, same ids, same indexes.
+ */
+function widenVatRates(db: Database.Database, table: string): void {
+  const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as { sql: string };
+  if (sql.includes('4.9')) return;
+  const wider = sql
+    .replace(/vat_rate\s+INTEGER\s+NOT NULL\s+CHECK \(vat_rate IN \([\d, ]+\)\)/, 'vat_rate NUMERIC NOT NULL CHECK (vat_rate IN (0, 4.9, 7, 10, 13, 19, 20))')
+    .replace(/^CREATE TABLE\s+"?\w+"?/, `CREATE TABLE ${table}_widened`);
+  if (!wider.includes('4.9')) throw new Error(`${table}: the VAT rates of this database cannot be widened — its definition is not one this module wrote`);
+  const indexes = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL").all(table) as { sql: string }[];
+  db.transaction(() => {
+    // ALTER … RENAME refuses to run while a view names a table that is gone;
+    // openDb rebuilds the report views on every open anyway.
+    dropReportViews(db);
+    db.exec(wider);
+    db.exec(`INSERT INTO ${table}_widened SELECT * FROM ${table}`);
+    db.exec(`DROP TABLE ${table}`);
+    db.exec(`ALTER TABLE ${table}_widened RENAME TO ${table}`);
+    for (const index of indexes) db.exec(index.sql);
+  })();
+}
+
+/** Money in per invoice, signed: payments, and what was corrected or went back. */
+export const PAYMENT_MOVEMENTS_SQL = `
+  SELECT invoice_id, amount_cents FROM payments
+  UNION ALL
+  SELECT p.invoice_id, -r.amount_cents FROM payment_reversals r JOIN payments p ON p.id = r.payment_id`;
+
+/**
+ * Let the archive of issued documents take the plain PDF as well. Rebuilt from
+ * its own definition like the tables above — with the archive's triggers off
+ * for the length of the transaction, because dropping a table deletes its rows.
+ */
+function allowStoredPdf(db: Database.Database): void {
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'issued_documents'").get() as { sql: string } | undefined;
+  if (!row || row.sql.includes("'pdf'")) return;
+  const wider = row.sql
+    .replace(/format IN \('xrechnung', 'zugferd', 'ebinterface'\)/, "format IN ('xrechnung', 'zugferd', 'ebinterface', 'pdf')")
+    .replace(/^CREATE TABLE\s+"?\w+"?/, 'CREATE TABLE issued_documents_widened');
+  if (!wider.includes("'pdf'")) throw new Error('issued_documents cannot be widened — its definition is not one this module wrote');
+  db.transaction(() => {
+    dropReportViews(db);
+    db.exec(`DROP TRIGGER IF EXISTS issued_documents_no_update;
+             DROP TRIGGER IF EXISTS issued_documents_no_delete;
+             ${wider};
+             INSERT INTO issued_documents_widened SELECT * FROM issued_documents;
+             DROP TABLE issued_documents;
+             ALTER TABLE issued_documents_widened RENAME TO issued_documents;`);
+  })();
+}
+
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
+  bringUp(db, SCHEMA_VERSION, schema);
+  return db;
+}
 
+function schema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS customers (
       id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -60,7 +125,7 @@ export function openDb(path: string): Database.Database {
       description      TEXT NOT NULL,
       quantity         REAL NOT NULL CHECK (quantity > 0),
       unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
-      vat_rate         INTEGER NOT NULL CHECK (vat_rate IN (0, 7, 10, 13, 19, 20))
+      vat_rate         NUMERIC NOT NULL CHECK (vat_rate IN (0, 4.9, 7, 10, 13, 19, 20))
     );
     CREATE INDEX IF NOT EXISTS idx_lines_invoice ON invoice_lines (invoice_id);
 
@@ -169,7 +234,8 @@ export function openDb(path: string): Database.Database {
       creditor_iban TEXT NOT NULL,
       creditor_bic  TEXT,
       remittance    TEXT NOT NULL,
-      -- Cleared only when the run is discarded — see the index below.
+      -- Cleared when the run is discarded or the bank refused this transfer —
+      -- see the index below.
       active        INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
       UNIQUE (run_id, bill_id)
     );
@@ -268,6 +334,10 @@ export function openDb(path: string): Database.Database {
   // The line-by-line answer of a check: how many lines hold the bill, and MOD-06's verdicts.
   if (!columns('bill_match_checks').includes('line_issues')) db.exec('ALTER TABLE bill_match_checks ADD COLUMN line_issues INTEGER NOT NULL DEFAULT 0');
   if (!columns('bill_match_checks').includes('lines')) db.exec("ALTER TABLE bill_match_checks ADD COLUMN lines TEXT NOT NULL DEFAULT '[]'");
+  // Whose purchase order it is, whom the bill would have paid when it was asked, and whether those differ.
+  if (!columns('bill_match_checks').includes('supplier_name')) db.exec('ALTER TABLE bill_match_checks ADD COLUMN supplier_name TEXT');
+  if (!columns('bill_match_checks').includes('creditor_id')) db.exec('ALTER TABLE bill_match_checks ADD COLUMN creditor_id INTEGER');
+  if (!columns('bill_match_checks').includes('supplier_differs')) db.exec('ALTER TABLE bill_match_checks ADD COLUMN supplier_differs INTEGER NOT NULL DEFAULT 0');
 
   // The PS-11 Customers party this customer is, when the master service is
   // wired. Null in a standalone deployment, which is why it is nullable.
@@ -278,14 +348,35 @@ export function openDb(path: string): Database.Database {
 
   // The offer this invoice was billed from. UNIQUE is what makes importing an
   // accepted offer idempotent: a retry finds the first invoice instead of
-  // creating a second one. (SQLite treats NULLs as distinct, so hand-created
-  // invoices are unaffected.)
-  if (!columns('invoices').includes('origin_offer_number')) {
-    db.exec('ALTER TABLE invoices ADD COLUMN origin_offer_number TEXT');
-    db.exec(
-      'CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_origin_offer ON invoices (origin_offer_number)',
+  // creating a second one. Among the invoices that stand: a cancelled one
+  // bills nothing, and what it billed must be billable again.
+  if (!columns('invoices').includes('origin_offer_number')) db.exec('ALTER TABLE invoices ADD COLUMN origin_offer_number TEXT');
+  db.exec(`
+    DROP INDEX IF EXISTS idx_invoices_origin_offer;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_origin_live ON invoices (origin_offer_number) WHERE status <> 'cancelled';
+  `);
+  // The offer behind a billed delivery note (transfer: origin.offer) — what
+  // keeps the same work from being billed once as an offer and once as delivered.
+  if (!columns('invoices').includes('delivers_offer_number')) db.exec('ALTER TABLE invoices ADD COLUMN delivers_offer_number TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_invoices_delivers_offer ON invoices (delivers_offer_number)');
+
+  // What MOD-13 and MOD-17 are to be told about it (server/source-reports.ts).
+  // No foreign key: the message that a draft is gone outlives the draft.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS source_reports (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      source     TEXT NOT NULL CHECK (source IN ('orders', 'offers')),
+      number     TEXT NOT NULL,
+      action     TEXT NOT NULL CHECK (action IN ('billed', 'released')),
+      invoice_id INTEGER NOT NULL,
+      actor      TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      sent_at    TEXT,
+      problem    TEXT
     );
-  }
+    CREATE INDEX IF NOT EXISTS idx_source_reports_open ON source_reports (id) WHERE sent_at IS NULL AND problem IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_source_reports_invoice ON source_reports (invoice_id);
+  `);
 
   // Where a payment run went when PS-12 Banking is wired: the order's public
   // id, when it was handed over, and what the bank said. Null everywhere in a
@@ -310,12 +401,39 @@ export function openDb(path: string): Database.Database {
     );
   }
 
+  // Set BEFORE the run is handed to PS-12 and cleared only when it is certain
+  // the file never left. A crash or a timeout in between leaves it set with no
+  // order beside it: the bank may have the file, so the run may not go back to
+  // being discardable.
+  if (!columns('payment_runs').includes('submission_started_at')) {
+    db.exec('ALTER TABLE payment_runs ADD COLUMN submission_started_at TEXT');
+  }
+  // Which message version the run's file is in. A run from before the column was
+  // made as .03, and keeps downloading as the file the bank already has.
+  if (!columns('payment_runs').includes('pain_version')) {
+    db.exec("ALTER TABLE payment_runs ADD COLUMN pain_version TEXT NOT NULL DEFAULT 'pain.001.001.03'");
+  }
+  // The payer's address as the file has it (JSON), frozen with the run; null
+  // where the file needs none — shared/sepa.ts, needsDebtorAddress.
+  if (!columns('payment_runs').includes('debtor_address')) {
+    db.exec('ALTER TABLE payment_runs ADD COLUMN debtor_address TEXT');
+  }
+  // The bank's word on one transfer of a partly executed run.
+  if (!columns('payment_run_items').includes('bank_status')) {
+    db.exec('ALTER TABLE payment_run_items ADD COLUMN bank_status TEXT');
+    db.exec('ALTER TABLE payment_run_items ADD COLUMN bank_message TEXT');
+  }
+
   // Where a payment came from, when it was not typed in by hand.
   //
   // `external_ref` is a BANK booking's identity (shared/matching.ts), and the
   // UNIQUE index on it is the whole point: one arrival can become at most one
-  // payment, however many times the bookings are fetched, re-read from stored
+  // payment of an invoice, however many times the bookings are fetched, re-read from stored
   // bytes, or offered again by a bank that never saw our receipt.
+  //
+  // Unique per INVOICE: one transfer may settle several, each with a payment
+  // of its own. How much of the booking they use together is checked where
+  // they are written (server/receivables.ts).
   //
   // Null for every payment entered by hand, which is every payment in a
   // standalone deployment — and a partial index, so those nulls do not collide
@@ -323,8 +441,38 @@ export function openDb(path: string): Database.Database {
   if (!columns('payments').includes('external_ref')) {
     db.exec('ALTER TABLE payments ADD COLUMN external_ref TEXT');
     db.exec(
-      'CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_external ON payments (external_ref) WHERE external_ref IS NOT NULL',
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_external ON payments (external_ref, invoice_id) WHERE external_ref IS NOT NULL',
     );
+  } else if ((db.pragma('index_info(idx_payments_external)') as unknown[]).length === 1) {
+    // Until now the reference alone was unique, and the second invoice of a
+    // collective transfer could not be recorded at all.
+    db.exec(`DROP INDEX idx_payments_external;
+             CREATE UNIQUE INDEX idx_payments_external ON payments (external_ref, invoice_id) WHERE external_ref IS NOT NULL;`);
+  }
+
+  // A payment is never edited or deleted. One that was a mistake, or whose
+  // money went back (a returned direct debit, a refund), gets a reversal beside
+  // it, with the reason and the person; what is paid is payments minus these.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS payment_reversals (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      payment_id   INTEGER NOT NULL REFERENCES payments(id),
+      kind         TEXT    NOT NULL CHECK (kind IN ('correction', 'returned')),
+      date         TEXT    NOT NULL,
+      amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+      reason       TEXT    NOT NULL,
+      actor        TEXT    NOT NULL,
+      created_at   TEXT    NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_payment_reversals_payment ON payment_reversals (payment_id);
+  `);
+  // A bank booking recorded wrongly and corrected can be recorded again on the
+  // same invoice: 'attempt' counts those, so the index still refuses the
+  // second confirmation of one arrival.
+  if (!columns('payments').includes('attempt')) {
+    db.exec(`ALTER TABLE payments ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0;
+             DROP INDEX IF EXISTS idx_payments_external;
+             CREATE UNIQUE INDEX idx_payments_external ON payments (external_ref, invoice_id, attempt) WHERE external_ref IS NOT NULL;`);
   }
 
   // ── Payments collected through PS-08 (server/online-payments.ts) ──────
@@ -368,36 +516,9 @@ export function openDb(path: string): Database.Database {
   }
 
   // ── E-invoicing (XRechnung / ZUGFeRD) ──────────────────────────────
-  // Germany's 7 % and 19 % and Austria's 13 % beside the original 0 / 10 / 20.
-  // A CHECK cannot be altered in SQLite, so a database created before this
-  // gets its line table rebuilt once — same rows, same ids, wider CHECK. The
-  // report views read the table and are dropped first (ALTER … RENAME refuses
-  // to run while a view names a table that no longer exists); they are rebuilt
-  // below on every open anyway.
-  const linesSql = (
-    db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'invoice_lines'").get() as { sql: string }
-  ).sql;
-  if (linesSql.includes('IN (0, 10, 20)')) {
-    db.transaction(() => {
-      dropReportViews(db);
-      db.exec(`
-        CREATE TABLE invoice_lines_widened (
-          id               INTEGER PRIMARY KEY AUTOINCREMENT,
-          invoice_id       INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
-          position         INTEGER NOT NULL,
-          description      TEXT NOT NULL,
-          quantity         REAL NOT NULL CHECK (quantity > 0),
-          unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
-          vat_rate         INTEGER NOT NULL CHECK (vat_rate IN (0, 7, 10, 13, 19, 20))
-        );
-        INSERT INTO invoice_lines_widened (id, invoice_id, position, description, quantity, unit_price_cents, vat_rate)
-          SELECT id, invoice_id, position, description, quantity, unit_price_cents, vat_rate FROM invoice_lines;
-        DROP TABLE invoice_lines;
-        ALTER TABLE invoice_lines_widened RENAME TO invoice_lines;
-        CREATE INDEX IF NOT EXISTS idx_lines_invoice ON invoice_lines (invoice_id);
-      `);
-    })();
-  }
+  // Germany's 7 % and 19 % and Austria's 13 % beside the original 0 / 10 / 20,
+  // and later Austria's 4.9 % on staple foods.
+  widenVatRates(db, 'invoice_lines');
 
   // The customer master data an e-invoice needs and a printed address block
   // does not carry: structured address, where the buyer receives e-invoices,
@@ -439,6 +560,12 @@ export function openDb(path: string): Database.Database {
     );
     CREATE INDEX IF NOT EXISTS idx_dunning_notices_invoice ON dunning_notices(invoice_id);
   `);
+  // Who wrote to whom, as of the day the notice went out (server/dunning.ts):
+  // the customer may have moved since the invoice, and may move again.
+  if (!columns('dunning_notices').includes('seller_snapshot')) {
+    db.exec('ALTER TABLE dunning_notices ADD COLUMN seller_snapshot TEXT');
+    db.exec('ALTER TABLE dunning_notices ADD COLUMN buyer_snapshot TEXT');
+  }
 
   // Recurring invoices: the template (its draft as JSON — the same shape a
   // draft is validated into) and one row per period that produced a draft.
@@ -492,10 +619,21 @@ export function openDb(path: string): Database.Database {
       description      TEXT    NOT NULL,
       quantity         REAL    NOT NULL CHECK (quantity > 0),
       unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
-      vat_rate         INTEGER NOT NULL CHECK (vat_rate IN (0, 7, 10, 13, 19, 20))
+      vat_rate         NUMERIC NOT NULL CHECK (vat_rate IN (0, 4.9, 7, 10, 13, 19, 20))
     );
     CREATE INDEX IF NOT EXISTS idx_credit_note_lines_note ON credit_note_lines(credit_note_id);
+
+    -- The cents of VAT a credit note states beyond the rounding of its own
+    -- base, so that all of them together take back exactly the invoice's VAT.
+    -- Written with the document and part of it, never changed.
+    CREATE TABLE IF NOT EXISTS credit_note_vat_rounding (
+      credit_note_id INTEGER NOT NULL REFERENCES credit_notes(id),
+      vat_rate       NUMERIC NOT NULL,
+      cents          INTEGER NOT NULL CHECK (cents <> 0),
+      PRIMARY KEY (credit_note_id, vat_rate)
+    );
   `);
+  widenVatRates(db, 'credit_note_lines');
 
   // The supplier number a customer assigned us — ebInterface's
   // InvoiceRecipientsBillerID, which the Republic of Austria requires.
@@ -565,19 +703,20 @@ export function openDb(path: string): Database.Database {
     db.exec('ALTER TABLE customers ADD COLUMN einvoice_format TEXT');
   }
 
-  // The e-invoice files as they left this module (server/issued-documents.ts).
+  // The documents as they left this module (server/issued-documents.ts).
   // Rendering on every download kept them identical only while the renderer
   // stayed the same; § 14b UStG wants the issued document itself kept for eight
   // years, so the first delivery of a format freezes its bytes here and later
   // downloads serve that row. The triggers make the archive refuse an edit or
   // a deletion instead of relying on no code path trying one.
+  allowStoredPdf(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS issued_documents (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
       invoice_id   INTEGER NOT NULL REFERENCES invoices(id),
       document     TEXT    NOT NULL
                      CHECK (document IN ('invoice', 'cancellation') OR document GLOB 'credit_note:[1-9]*'),
-      format       TEXT    NOT NULL CHECK (format IN ('xrechnung', 'zugferd', 'ebinterface')),
+      format       TEXT    NOT NULL CHECK (format IN ('xrechnung', 'zugferd', 'ebinterface', 'pdf')),
       number       TEXT    NOT NULL,
       filename     TEXT    NOT NULL,
       content_type TEXT    NOT NULL,
@@ -592,6 +731,94 @@ export function openDb(path: string): Database.Database {
     BEGIN SELECT RAISE(ABORT, 'issued documents are immutable'); END;
     CREATE TRIGGER IF NOT EXISTS issued_documents_no_delete BEFORE DELETE ON issued_documents
     BEGIN SELECT RAISE(ABORT, 'issued documents are immutable'); END;
+
+    -- Which of them PS-06 has taken (server/document-archive.ts).
+    CREATE TABLE IF NOT EXISTS archive_deliveries (
+      issued_document_id INTEGER PRIMARY KEY REFERENCES issued_documents(id),
+      archived_at        TEXT,
+      attempts           INTEGER NOT NULL,
+      last_attempt_at    TEXT    NOT NULL,
+      last_error         TEXT
+    );
+
+    -- The suppliers' invoices as they arrived (server/bill-documents.ts).
+    CREATE TABLE IF NOT EXISTS bill_documents (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      bill_id      INTEGER NOT NULL REFERENCES bills(id),
+      filename     TEXT    NOT NULL,
+      content_type TEXT    NOT NULL,
+      content      BLOB    NOT NULL,
+      sha256       TEXT    NOT NULL,
+      size         INTEGER NOT NULL,
+      created_at   TEXT    NOT NULL,
+      created_by   TEXT    NOT NULL,
+      UNIQUE (bill_id, sha256)
+    );
+    CREATE TRIGGER IF NOT EXISTS bill_documents_no_update BEFORE UPDATE ON bill_documents
+    BEGIN SELECT RAISE(ABORT, 'incoming documents are immutable'); END;
+    CREATE TRIGGER IF NOT EXISTS bill_documents_no_delete BEFORE DELETE ON bill_documents
+    BEGIN SELECT RAISE(ABORT, 'incoming documents are immutable'); END;
+  `);
+
+  // The day PS-06 confirmed to keep its copy until. NULL on what it took before
+  // it knew retention: those are sent once more (server/document-archive.ts).
+  if (!columns('archive_deliveries').includes('retain_until')) {
+    db.exec('ALTER TABLE archive_deliveries ADD COLUMN retain_until TEXT');
+  }
+
+  // Supplier invoices from a mailbox, waiting for a person to make bills of
+  // them (server/bill-mailbox.ts, server/incoming-documents.ts). The bytes are
+  // emptied when the bill has taken them over; what became no bill is deleted
+  // after the retention period, its decisions with it.
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_bill_documents_sha256 ON bill_documents (sha256);
+    CREATE TABLE IF NOT EXISTS bill_mailbox_settings (
+      id         INTEGER PRIMARY KEY CHECK (id = 1),
+      settings   TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      updated_by TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS incoming_mails (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      dedupe_key    TEXT    NOT NULL UNIQUE,
+      message_id    TEXT,
+      connection_id INTEGER NOT NULL,
+      uidvalidity   INTEGER NOT NULL,
+      uid           INTEGER NOT NULL,
+      from_name     TEXT,
+      from_address  TEXT,
+      subject       TEXT    NOT NULL,
+      sent_at       TEXT,
+      received_at   TEXT    NOT NULL,
+      left_out      TEXT
+    );
+    CREATE TABLE IF NOT EXISTS incoming_documents (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      mail_id      INTEGER NOT NULL REFERENCES incoming_mails(id),
+      filename     TEXT    NOT NULL,
+      content_type TEXT    NOT NULL,
+      content      BLOB,
+      sha256       TEXT    NOT NULL,
+      size         INTEGER NOT NULL,
+      received_at  TEXT    NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_incoming_documents_mail ON incoming_documents (mail_id);
+    CREATE INDEX IF NOT EXISTS idx_incoming_documents_sha256 ON incoming_documents (sha256);
+    CREATE TABLE IF NOT EXISTS incoming_decisions (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      document_id INTEGER NOT NULL REFERENCES incoming_documents(id) ON DELETE CASCADE,
+      decision    TEXT    NOT NULL CHECK (decision IN ('set_aside', 'reopened', 'billed')),
+      bill_id     INTEGER REFERENCES bills(id),
+      reason      TEXT,
+      actor       TEXT    NOT NULL,
+      at          TEXT    NOT NULL,
+      CHECK ((decision = 'billed') = (bill_id IS NOT NULL)),
+      CHECK ((decision = 'set_aside') = (reason IS NOT NULL))
+    );
+    CREATE INDEX IF NOT EXISTS idx_incoming_decisions_document ON incoming_decisions (document_id);
+    -- One document, at most one bill; and a bill has one mail it came by.
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_incoming_decisions_billed ON incoming_decisions (document_id) WHERE decision = 'billed';
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_incoming_decisions_bill ON incoming_decisions (bill_id) WHERE bill_id IS NOT NULL;
   `);
 
   // Which rounding an invoice's line nets are computed with (shared/money.ts,
@@ -644,8 +871,17 @@ export function openDb(path: string): Database.Database {
   if (!columns('payments').includes('actor')) db.exec('ALTER TABLE payments ADD COLUMN actor TEXT');
 
   ensureReportViews(db);
-
-  return db;
+  appendOnly(db, {
+    payments: {},
+    payment_reversals: {},
+    credit_notes: {},
+    credit_note_lines: {},
+    credit_note_vat_rounding: {},
+    dunning_notices: {},
+    bill_match_releases: {},
+    incoming_documents: { erasable: ['content'], deletable: true },
+    incoming_decisions: { goesWith: ['incoming_documents', 'document_id'] },
+  });
 }
 
 /**
@@ -734,8 +970,8 @@ function ensureReportViews(db: Database.Database): void {
       c.id                                               AS customer_id,
       c.name                                             AS customer_name,
       COALESCE(t.net_cents, 0)                           AS net_cents,
-      COALESCE(t.vat_cents, 0)                           AS vat_cents,
-      COALESCE(t.net_cents, 0) + COALESCE(t.vat_cents, 0) AS gross_cents,
+      COALESCE(t.vat_cents, 0) + COALESCE(vr.cents, 0)   AS vat_cents,
+      COALESCE(t.net_cents, 0) + COALESCE(t.vat_cents, 0) + COALESCE(vr.cents, 0) AS gross_cents,
       i.status                                           AS invoice_status,
       CASE WHEN i.status = 'cancelled' THEN 1 ELSE 0 END  AS invoice_is_cancelled
     FROM credit_notes cn
@@ -757,7 +993,10 @@ function ensureReportViews(db: Database.Database): void {
         GROUP BY l.credit_note_id, l.vat_rate
       )
       GROUP BY credit_note_id
-    ) t ON t.credit_note_id = cn.id;
+    ) t ON t.credit_note_id = cn.id
+    LEFT JOIN (
+      SELECT credit_note_id, SUM(cents) AS cents FROM credit_note_vat_rounding GROUP BY credit_note_id
+    ) vr ON vr.credit_note_id = cn.id;
 
     -- One row per non-draft invoice: the header, the customer, the money.
     -- Key: invoice_number (unique, immutable — kept even when cancelled).
@@ -817,7 +1056,7 @@ function ensureReportViews(db: Database.Database): void {
       GROUP BY invoice_id
     ) t ON t.invoice_id = i.id
     LEFT JOIN (
-      SELECT invoice_id, SUM(amount_cents) AS paid_cents FROM payments GROUP BY invoice_id
+      SELECT invoice_id, SUM(amount_cents) AS paid_cents FROM (${PAYMENT_MOVEMENTS_SQL}) GROUP BY invoice_id
     ) p ON p.invoice_id = i.id
     LEFT JOIN (
       SELECT i2.id AS invoice_id, SUM(r.gross_cents) AS credited_cents
@@ -851,6 +1090,8 @@ function ensureReportViews(db: Database.Database): void {
     -- The invoice's cancellation state is named invoice_* here: this view
     -- already carries payment-level fields, so an unqualified "status" would
     -- read as the payment's own.
+    -- reversed_cents is what of the payment was taken back (recorded wrongly,
+    -- or the money returned); received and kept is amount_cents - reversed_cents.
     CREATE VIEW report_payments AS
     SELECT
       pay.id                                            AS payment_id,
@@ -861,7 +1102,8 @@ function ensureReportViews(db: Database.Database): void {
       pay.amount_cents                                  AS amount_cents,
       pay.note                                          AS note,
       i.status                                          AS invoice_status,
-      CASE WHEN i.status = 'cancelled' THEN 1 ELSE 0 END AS invoice_is_cancelled
+      CASE WHEN i.status = 'cancelled' THEN 1 ELSE 0 END AS invoice_is_cancelled,
+      COALESCE((SELECT SUM(r.amount_cents) FROM payment_reversals r WHERE r.payment_id = pay.id), 0) AS reversed_cents
     FROM payments pay
     JOIN invoices i ON i.id = pay.invoice_id
     JOIN customers c ON c.id = i.customer_id

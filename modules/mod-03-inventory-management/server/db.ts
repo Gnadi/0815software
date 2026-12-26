@@ -1,4 +1,7 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
+import { bringUp } from './schema.js';
+import { SCHEMA_VERSION } from './schema-version.js';
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -14,8 +17,15 @@ import Database from 'better-sqlite3';
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
+  bringUp(db, SCHEMA_VERSION, schema);
+  return db;
+}
 
+function schema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS warehouses (
       id   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -120,6 +130,10 @@ export function openDb(path: string): Database.Database {
   // Which order a goods issue delivers, so it draws down that order's reservation.
   const issueColumns = (db.prepare('PRAGMA table_info(goods_issues)').all() as { name: string }[]).map((c) => c.name);
   if (!issueColumns.includes('order_reference')) db.exec('ALTER TABLE goods_issues ADD COLUMN order_reference TEXT');
+  // The delivery note was cancelled: the goods are back, and when, by whom.
+  if (!issueColumns.includes('cancelled_at')) {
+    db.exec('ALTER TABLE goods_issues ADD COLUMN cancelled_at TEXT; ALTER TABLE goods_issues ADD COLUMN cancelled_by TEXT');
+  }
   // What an order's issues took is looked up by (source, order_reference) —
   // UNIQUE (source, reference) cannot serve that, so every reservation read
   // scanned all goods issues.
@@ -137,7 +151,6 @@ export function openDb(path: string): Database.Database {
   // transaction, rows and ids unchanged — the ledger is copied, not rewritten.
   const movements = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'movements'").get() as { sql: string };
   if (!movements.sql.includes("'goods_issue'")) {
-    db.pragma('foreign_keys = OFF');
     db.transaction(() => {
       db.exec(`
         CREATE TABLE movements_next (
@@ -158,8 +171,31 @@ export function openDb(path: string): Database.Database {
       `);
       // Its index is (re)created below, with every other database's.
     })();
-    db.pragma('foreign_keys = ON');
   }
+
+  // An order whose rest will not come is closed by a person, with a reason.
+  // Beside the stored progress, not one more value of it: `status` keeps saying
+  // how far the deliveries got (purchase-orders.ts derives the one shown).
+  const poColumns = (db.prepare('PRAGMA table_info(purchase_orders)').all() as { name: string }[]).map((c) => c.name);
+  if (!poColumns.includes('closed_at')) {
+    db.transaction(() => {
+      db.exec(`
+        ALTER TABLE purchase_orders ADD COLUMN closed_at TEXT;
+        ALTER TABLE purchase_orders ADD COLUMN closed_by TEXT;
+        ALTER TABLE purchase_orders ADD COLUMN close_reason TEXT;
+        -- Receipts used to be added up unrounded: 0.7 + 0.1 of 0.8 kg came to
+        -- 0.7999999999999999, and the order was never complete.
+        UPDATE purchase_order_lines SET qty_received = MIN(ROUND(qty_received, 3), qty_ordered);
+        UPDATE purchase_orders SET status = 'received' WHERE status = 'partially_received'
+           AND NOT EXISTS (SELECT 1 FROM purchase_order_lines l WHERE l.po_id = purchase_orders.id AND l.qty_received < l.qty_ordered);
+      `);
+    })();
+  }
+
+  // Who booked it (rule 4). Nobody wrote it down before this column, so older
+  // lines stay NULL rather than naming someone.
+  const movementColumns = (db.prepare('PRAGMA table_info(movements)').all() as { name: string }[]).map((c) => c.name);
+  if (!movementColumns.includes('actor')) db.exec('ALTER TABLE movements ADD COLUMN actor TEXT');
 
   // Stock levels are SUM(quantity) per product and warehouse (ledger.ts).
   // With quantity in the index that sum never touches the table — about five
@@ -169,6 +205,9 @@ export function openDb(path: string): Database.Database {
     CREATE INDEX IF NOT EXISTS idx_movements_product_qty ON movements (product_id, warehouse_id, quantity);
     DROP INDEX IF EXISTS idx_movements_product;
   `);
-
-  return db;
+  appendOnly(db, {
+    movements: {},
+    goods_receipts: {},
+    goods_issues: { mayChange: ['cancelled_at', 'cancelled_by'] },
+  });
 }

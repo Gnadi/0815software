@@ -60,3 +60,15 @@ describe('overlapping ticks', () => {
     expect(rows.n).toBe(3);
   });
 });
+
+describe('what a provider is told about the body', () => {
+  it('is text when a caller wrote it, HTML when a mail template did', async () => {
+    for (const templateKey of [null, 'welcome-email']) {
+      enqueue(db, { channelId: 1, templateKey, to: 'a@example.test', subject: 's', body: 'b', variables: {}, idempotencyKey: null, now: T0 });
+    }
+    const plain: unknown[] = [];
+    const resolve: ProviderResolver = () => ({ name: 'p', send: async (m) => (plain.push(m.plain), { ok: true }) });
+    await tick(db, resolve, T0, 0);
+    expect(plain).toEqual([true, false]);
+  });
+});

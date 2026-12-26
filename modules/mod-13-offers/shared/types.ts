@@ -100,18 +100,40 @@ export interface OfferRow {
   gross_cents: number;
   /** The offer this one supersedes (revision chain, older). */
   supersedes_id: number | null;
-  /** The offer that supersedes this one, if any (revision chain, newer). */
+  /** The offer sent in place of this one, if any (revision chain, newer). */
   superseded_by_id: number | null;
   created_at: string;
 }
 
+/** What another module made of an accepted offer (server/offers.ts recordFollowup). */
+export interface OfferFollowup {
+  kind: 'ordered' | 'billed' | 'bill_withdrawn';
+  /** `<module>:<its document>`, e.g. `mod-17-orders-delivery:AB-2026-0003`. */
+  reference: string;
+  actor: string;
+  created_at: string;
+}
+
+/** Who an offer is addressed to: fixed when it is sent, the customer as they are until then. */
+export interface OfferRecipient {
+  name: string;
+  contact_person: string | null;
+  email: string | null;
+  vat_id: string | null;
+  address: string | null;
+}
+
 export interface OfferDetail extends OfferRow {
+  recipient: OfferRecipient;
+  /** A draft revision that is not sent yet: until then this offer stands. */
+  revision_draft_id: number | null;
   intro: string | null;
   terms: string | null;
   discount_cents: number;
   lines: OfferLine[];
   vat_breakdown: VatBreakdownRow[];
   events: OfferEvent[];
+  followups: OfferFollowup[];
   /** Number of the superseded (older) offer, for display. */
   supersedes_number: string | null;
   /** Number of the superseding (newer) offer, for display. */

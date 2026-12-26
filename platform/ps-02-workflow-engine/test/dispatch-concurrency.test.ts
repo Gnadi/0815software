@@ -63,6 +63,49 @@ describe('overlapping dispatch runs', () => {
   });
 });
 
+describe('a receiver that does not answer', () => {
+  it('is asked once a run, and holds nobody else up', async () => {
+    const hook = db.prepare("INSERT INTO webhooks (event_type, url, secret, active, created_at) VALUES ('order.paid', ?, 's', 1, '2026-01-01T00:00:00Z')");
+    hook.run('https://down.test/a');
+    hook.run('https://fine.test/a');
+    for (let i = 0; i < 5; i++) enqueueDeliveries(db, 'order.paid', { id: i }, T0);
+    let down = 0;
+    const order: string[] = [];
+    let release = () => {};
+    const others = new Promise<void>((r) => (release = r));
+    const send: FetchLike = async (url, init) => {
+      if (url.includes('down.test')) {
+        down += 1;
+        // It answers nothing until everybody else has theirs.
+        await others;
+        throw new Error('timed out');
+      }
+      if (url.includes('fine.test')) {
+        order.push(init.body);
+        if (order.length === 5) release();
+      }
+      return { ok: true, status: 200 };
+    };
+    await expect(dispatch(db, send, T0)).resolves.toMatchObject({ delivered: 15, failed: 5 });
+    expect(down).toBe(1);
+    // Each receiver still gets its own in the order they happened.
+    expect(order.map((b) => JSON.parse(b).payload.id)).toEqual([0, 1, 2, 3, 4]);
+    const errors = db.prepare("SELECT last_error, next_attempt_at FROM webhook_deliveries WHERE status = 'failed'").all() as { last_error: string; next_attempt_at: string }[];
+    expect(errors.filter((e) => /not sent: down\.test/.test(e.last_error))).toHaveLength(4);
+    // On the same backoff as the one that was tried, so the batch is free for others.
+    expect(new Set(errors.map((e) => e.next_attempt_at)).size).toBe(1);
+    expect(errors[0]!.next_attempt_at > new Date(T0).toISOString()).toBe(true);
+  });
+
+  it('an error it answers with concerns that delivery only', async () => {
+    enqueueDeliveries(db, 'order.paid', { id: 1 }, T0);
+    let calls = 0;
+    const refuses: FetchLike = async () => ({ ok: false, status: ++calls === 1 ? 500 : 200 });
+    await dispatch(db, refuses, T0);
+    expect(calls).toBe(2);
+  });
+});
+
 describe('dispatch batch size', () => {
   it('attempts at most one batch per run and leaves the rest for the next', async () => {
     enqueueDeliveries(db, 'order.paid', { id: 1 }, T0);

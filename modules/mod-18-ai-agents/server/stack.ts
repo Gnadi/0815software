@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
 import type { Express, NextFunction, Request, Response } from 'express';
 import { accessLevelFor, isAccessLevel, type AccessLevel, type AccessRule, type AccessTokenVerdict, type OAuthGrant } from '@0815software/platform-clients';
 import { MCP_PROTOCOL_VERSIONS, ROLES_META, validate, type JsonSchema } from './mcp.js';
@@ -100,6 +101,7 @@ export function stackSchema(db: Database.Database): void {
       created_at     TEXT NOT NULL
     );
   `);
+  appendOnly(db, { stack_settings_history: {} });
 }
 
 export function readStackSettings(db: Database.Database): StackSettings {

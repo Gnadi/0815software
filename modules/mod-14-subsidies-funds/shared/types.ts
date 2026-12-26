@@ -111,15 +111,22 @@ export interface ApplicationRow {
   status: ApplicationStatus;
   eligible_costs_cents: number;
   requested_amount_cents: number;
-  /** Derived: floor(eligible_costs × program.funding_rate / 100). Never stored. */
+  /** The program's terms: as they were at submission; a draft follows the program. */
+  funding_rate: number;
+  max_grant_cents: number;
+  /** Derived: min(floor(eligible_costs × funding_rate / 100), max_grant). Never stored. */
   funding_cap_cents: number;
-  /** Set only once the application is approved. */
+  /** What the decision said. Set only once the application is approved. */
   approved_amount_cents: number | null;
-  /** Derived: SUM of tranche amounts. Never stored. */
+  /** Derived: approved_amount − reductions since. null while not approved. */
+  granted_cents: number | null;
+  /** Derived: tranches received (without cancelled ones) − repayments. Never stored. */
   disbursed_cents: number;
-  /** Derived: approved_amount − disbursed. null while not approved. */
+  /** Derived: what of the grant is still to come. null while not approved. */
   remaining_cents: number | null;
-  /** True once disbursed_cents === approved_amount_cents (approved apps). */
+  /** Derived: what was received beyond the grant as it stands now, and is owed back. */
+  repayable_cents: number;
+  /** True once disbursed_cents === granted_cents (approved apps). */
   fully_disbursed: boolean;
   submission_date: string | null;
   reference: string | null;
@@ -139,7 +146,34 @@ export interface ApplicationEvent {
   created_at: string;
 }
 
+export const CORRECTION_KINDS = ['reduction', 'repayment', 'tranche_cancelled', 'cancelled'] as const;
+export type CorrectionKind = (typeof CORRECTION_KINDS)[number];
+
+/** What became of an award after it was granted. Append-only. */
+export interface AwardCorrection {
+  id: number;
+  /**
+   * reduction          the funding body grants less than it approved
+   * repayment          we paid money back
+   * tranche_cancelled  a tranche was entered wrongly
+   * cancelled          a correction was entered wrongly (correction_id)
+   */
+  kind: CorrectionKind;
+  amount_cents: number;
+  disbursement_id: number | null;
+  correction_id: number | null;
+  /** ISO date (YYYY-MM-DD). */
+  effective_on: string;
+  reason: string;
+  actor: string;
+  /** Taken back by a later 'cancelled' row: it counts for nothing. */
+  cancelled: boolean;
+  created_at: string;
+}
+
 export interface Tranche {
+  /** Entered wrongly and taken back; it stays readable and counts for nothing. */
+  cancelled: boolean;
   id: number;
   application_id: number;
   disbursed_on: string;
@@ -163,12 +197,10 @@ export interface Obligation {
 
 export interface ApplicationDetail extends ApplicationRow {
   notes: string | null;
-  /** The program's rate and grant ceiling, for the approve/tranche forms. */
-  program_funding_rate: number;
-  program_max_grant_cents: number;
   program_status: ProgramStatus;
   events: ApplicationEvent[];
   tranches: Tranche[];
+  corrections: AwardCorrection[];
   obligations: Obligation[];
   allowed_transitions: ApplicationStatus[];
 }
@@ -197,9 +229,11 @@ export interface ObligationDeadlineItem {
 
 export interface PortfolioTotals {
   requested_cents: number;
+  /** Approved less the reductions since. */
   approved_cents: number;
   disbursed_cents: number;
   remaining_cents: number;
+  repayable_cents: number;
   program_count: number;
   application_count: number;
   counts_by_status: Record<ApplicationStatus, number>;

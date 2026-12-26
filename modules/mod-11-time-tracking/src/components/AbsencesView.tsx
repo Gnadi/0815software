@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CalendarDay, CalendarRow, Employee, LeaveBalance, LeaveRequest, LeaveType, ShownLeaveType } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Can, useCan } from '../access';
@@ -13,6 +13,8 @@ import { LeaveSettingsPanel } from './LeaveSettingsPanel';
  */
 
 interface Props {
+  /** From a link: whose absences, and of which year. */
+  link?: { employee?: number; year?: number };
   /** The employee the signed-in identity is (`GET /api/me`), or null. */
   ownEmployeeId: number | null;
   onAuthLost: () => void;
@@ -44,11 +46,11 @@ function shiftMonth(month: string, by: number): string {
   return new Date(Date.UTC(y, m - 1 + by, 1)).toISOString().slice(0, 7);
 }
 
-export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
+export function AbsencesView({ link, ownEmployeeId, onAuthLost }: Props) {
   const canManage = useCan('manage');
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [employeeId, setEmployeeId] = useState<number | null>(ownEmployeeId);
-  const [year, setYear] = useState(thisYear());
+  const [employeeId, setEmployeeId] = useState<number | null>((canManage ? link?.employee : undefined) ?? ownEmployeeId);
+  const [year, setYear] = useState(link?.year ?? thisYear());
   const [balance, setBalance] = useState<LeaveBalance | null>(null);
   const [requests, setRequests] = useState<LeaveRequest[]>([]);
   const [toDecide, setToDecide] = useState<LeaveRequest[]>([]);
@@ -82,23 +84,33 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
     );
   }, [handle, canManage]);
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
       if (employeeId !== null) {
         const [b, r] = await Promise.all([api.leaveBalance(employeeId, year), api.leaveRequests({ employee_id: employeeId, year })]);
+        if (asked !== latest.current) return;
         setBalance(b);
         setRequests(r.requests);
       }
       if (canManage) setToDecide((await api.leaveRequests({ to_decide: true })).requests);
     } catch (err) {
+      if (asked !== latest.current) return;
       handle(err);
     }
   }, [employeeId, year, canManage, handle]);
 
+  const latestMonth = useRef(0);
   const loadCalendar = useCallback(async () => {
+    const asked = ++latestMonth.current;
     try {
-      setCalendar(await api.leaveCalendar(month));
+      const found = await api.leaveCalendar(month);
+      if (asked !== latestMonth.current) return;
+      setCalendar(found);
     } catch (err) {
+      if (asked !== latestMonth.current) return;
       handle(err);
     }
   }, [month, handle]);
@@ -151,13 +163,13 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
           <div className="resource__eyebrow mono">§ TT.06 · ABSENCES</div>
           <h1 className="resource__title">Absences</h1>
           <p className="resource__desc">
-            Vacation is requested and approved by a manager — never by the person themselves. Sick leave is recorded, not asked for, and only the person and managers see
-            that it is sickness; everyone else sees “absent”. Days are counted from work days and the holiday calendar.
+            Vacation is requested and approved by a manager — never by the person themselves. Sick leave is recorded, not asked for. Only the person and managers see
+            what kind of absence it is; everyone else sees “absent”, once it is approved. Days are counted from work days and the holiday calendar.
           </p>
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {employeeId === null && !canManage && (
         <div className="lockbar mono">NO EMPLOYEE RECORD CARRIES YOUR LOGIN — ASK A MANAGER TO ADD YOUR EMAIL TO ONE.</div>
@@ -165,7 +177,7 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
 
       <div className="toolbar">
         {canManage && (
-          <select className="field__input field__input--narrow" value={employeeId ?? ''} onChange={(e) => setEmployeeId(Number(e.target.value))}>
+          <select aria-label="Person" className="field__input field__input--narrow" value={employeeId ?? ''} onChange={(e) => setEmployeeId(Number(e.target.value))}>
             {employees.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.name}
@@ -174,8 +186,8 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
             ))}
           </select>
         )}
-        <select className="field__input field__input--narrow" value={year} onChange={(e) => setYear(Number(e.target.value))}>
-          {[thisYear() - 1, thisYear(), thisYear() + 1].map((y) => (
+        <select aria-label="Year" className="field__input field__input--narrow" value={year} onChange={(e) => setYear(Number(e.target.value))}>
+          {[...new Set([thisYear() - 1, thisYear(), thisYear() + 1, year])].map((y) => (
             <option key={y} value={y}>
               {y}
             </option>
@@ -208,7 +220,7 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
       {employeeId !== null && (own || canManage) && (
         <Can>
           <form className="editbar" onSubmit={submit}>
-            <select className="field__input field__input--narrow" value={type} onChange={(e) => setType(e.target.value as LeaveType)}>
+            <select aria-label="Kind of absence" className="field__input field__input--narrow" value={type} onChange={(e) => setType(e.target.value as LeaveType)}>
               {(Object.keys(LEAVE_LABEL) as ShownLeaveType[])
                 .filter((t): t is LeaveType => t !== 'absent')
                 .map((t) => (
@@ -217,12 +229,16 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
                   </option>
                 ))}
             </select>
-            <input className="field__input field__input--narrow" type="date" required value={start} onChange={(e) => setStart(e.target.value)} title="First day" />
-            {!halfDay && <input className="field__input field__input--narrow" type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} title="Last day — empty for one day" />}
+            <input aria-label="First day" className="field__input field__input--narrow" type="date" required value={start} onChange={(e) => setStart(e.target.value)} title="First day" />
+            {!halfDay && <input aria-label="Last day — empty for one day" className="field__input field__input--narrow" type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} title="Last day — empty for one day" />}
             <label className="inline-check mono">
               <input type="checkbox" checked={halfDay} onChange={(e) => setHalfDay(e.target.checked)} /> HALF DAY
             </label>
-            <input className="field__input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+            {type === 'sick' ? (
+              <span className="field__hint">The dates are enough — no reason, no diagnosis. Also during vacation.</span>
+            ) : (
+              <input aria-label="Note (optional)" className="field__input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+            )}
             <button className="btn btn--primary" type="submit" disabled={busy || start === ''}>
               {type === 'sick' ? 'RECORD' : 'REQUEST'}
               {!own && person ? ` FOR ${person.name.toUpperCase()}` : ''} →
@@ -280,6 +296,7 @@ function RequestTable({
   empty: string;
 }) {
   const cols = showPerson ? 7 : 6;
+  const [correcting, setCorrecting] = useState<number | null>(null);
   return (
     <div className="table-wrap">
       <table className="table">
@@ -303,7 +320,8 @@ function RequestTable({
             </tr>
           )}
           {requests.map((r) => (
-            <tr key={r.id}>
+            <Fragment key={r.id}>
+            <tr>
               {showPerson && <td>{r.employee_name}</td>}
               <td>{LEAVE_LABEL[r.type]}</td>
               <td className="mono">
@@ -319,6 +337,8 @@ function RequestTable({
               <td className="cell-note">
                 {r.note}
                 {r.decision_note && <> — {r.decision_note}</>}
+                {r.certificate === 'missing' && 'During vacation — the days come back once a certificate is seen'}
+                {r.certificate === 'seen' && 'Certificate seen'}
               </td>
               <td>
                 <div className="table__rowactions">
@@ -350,13 +370,70 @@ function RequestTable({
                       WITHDRAW
                     </button>
                   )}
+                  {r.can_certify && (
+                    <button
+                      className="rowbtn"
+                      disabled={busy}
+                      title="A medical certificate was presented: the proven days no longer count as vacation"
+                      onClick={() => void run(() => api.certifyLeave(r.id))}
+                    >
+                      CERTIFICATE SEEN
+                    </button>
+                  )}
+                  {r.can_correct && (
+                    <button className="rowbtn" disabled={busy} aria-expanded={correcting === r.id} onClick={() => setCorrecting(correcting === r.id ? null : r.id)}>
+                      CORRECT
+                    </button>
+                  )}
                 </div>
               </td>
             </tr>
+            {correcting === r.id && (
+              <tr>
+                <td colSpan={cols}>
+                  <CorrectionForm request={r} busy={busy} run={run} onDone={() => setCorrecting(null)} />
+                </td>
+              </tr>
+            )}
+            </Fragment>
           ))}
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** What really happened: the person was back earlier, or was not away at all. */
+function CorrectionForm({ request: r, busy, run, onDone }: { request: LeaveRequest; busy: boolean; run: (action: () => Promise<unknown>) => Promise<void>; onDone: () => void }) {
+  const single = r.start_date === r.end_date;
+  const [cancel, setCancel] = useState(single);
+  const [end, setEnd] = useState('');
+  const [why, setWhy] = useState('');
+  const sick = r.type === 'sick';
+  return (
+    <form
+      className="editbar"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void run(async () => {
+          await api.correctLeave(r.id, cancel ? null : end, sick ? null : why.trim());
+          onDone();
+        });
+      }}
+    >
+      {!cancel && (
+        <label className="inline-check mono">
+          NEW LAST DAY <input className="field__input field__input--narrow" type="date" required min={r.start_date} max={r.end_date} value={end} onChange={(e) => setEnd(e.target.value)} />
+        </label>
+      )}
+      <label className="inline-check mono">
+        <input type="checkbox" checked={cancel} disabled={single} onChange={(e) => setCancel(e.target.checked)} /> NOT AWAY AT ALL
+      </label>
+      {!sick && <input className="field__input" required maxLength={300} placeholder="Why — the person sees this" aria-label="Why" value={why} onChange={(e) => setWhy(e.target.value)} />}
+      <button className="btn btn--primary" type="submit" disabled={busy}>
+        {cancel ? 'CANCEL THIS ABSENCE' : 'SAVE CORRECTION'}
+      </button>
+    </form>
   );
 }
 

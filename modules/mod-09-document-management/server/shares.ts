@@ -124,19 +124,23 @@ export async function createShare(db: Database.Database, user: AuthUser, documen
   const token = randomBytes(32).toString('base64url');
   const expiresAt = isoAt(now + days * 86_400_000);
   const passwordHash = password ? await hashPassword(password) : null;
-  const id = db
-    .prepare(
-      `INSERT INTO share_links (document_id, version_no, token_hash, password_hash, max_downloads, expires_at, note, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(documentId, versionNo, tokenHash(token), passwordHash, maxDownloads, expiresAt, note, user.id, isoAt(now)).lastInsertRowid as number;
-  recordEvent(
-    db,
-    documentId,
-    'share_created',
-    `Link #${id}: ${versionNo === null ? 'current version' : `version ${versionNo}`}, until ${expiresAt.slice(0, 10)}${passwordHash ? ', password' : ''}${maxDownloads ? `, ${maxDownloads} downloads` : ''}${note ? ` — ${note}` : ''}`,
-    user,
-  );
+  // A link nobody can see was made would be a document given out without a trace.
+  const id = db.transaction(() => {
+    const made = db
+      .prepare(
+        `INSERT INTO share_links (document_id, version_no, token_hash, password_hash, max_downloads, expires_at, note, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(documentId, versionNo, tokenHash(token), passwordHash, maxDownloads, expiresAt, note, user.id, isoAt(now)).lastInsertRowid as number;
+    recordEvent(
+      db,
+      documentId,
+      'share_created',
+      `Link #${made}: ${versionNo === null ? 'current version' : `version ${versionNo}`}, until ${expiresAt.slice(0, 10)}${passwordHash ? ', password' : ''}${maxDownloads ? `, ${maxDownloads} downloads` : ''}${note ? ` — ${note}` : ''}`,
+      user,
+    );
+    return made;
+  })();
   const link = db.prepare(`SELECT ${LINK_FIELDS} ${LINK_FROM} WHERE l.id = ?`).get(id) as LinkRow;
   return { link: view(link, user, role, now), token };
 }
@@ -155,8 +159,10 @@ export function revokeShare(db: Database.Database, user: AuthUser, linkId: numbe
   }
   if (link.created_by !== user.id && role !== 'owner') throw new DomainError(403, 'Only the person who made the link or an owner of the matter may revoke it');
   if (link.revoked_at) throw new DomainError(409, 'The link is already revoked');
-  db.prepare('UPDATE share_links SET revoked_at = ?, revoked_by = ? WHERE id = ?').run(isoAt(now), user.id, linkId);
-  recordEvent(db, link.document_id, 'share_revoked', `Link #${linkId}`, user);
+  db.transaction(() => {
+    db.prepare('UPDATE share_links SET revoked_at = ?, revoked_by = ? WHERE id = ?').run(isoAt(now), user.id, linkId);
+    recordEvent(db, link.document_id, 'share_revoked', `Link #${linkId}`, user);
+  })();
   return view(db.prepare(`SELECT ${LINK_FIELDS} ${LINK_FROM} WHERE l.id = ?`).get(linkId) as LinkRow, user, role, now);
 }
 
@@ -221,6 +227,13 @@ const grantMac = (secret: string, linkId: number, expires: number): string =>
   createHmac('sha256', secret).update(`share-grant:${linkId}:${expires}`).digest('base64url');
 
 /**
+ * Passwords being checked right now, per link. A wrong one is written down
+ * only after its hash is computed, so tries sent at once would all be counted
+ * against the same old number — sixty in a burst instead of ten.
+ */
+const checking = new Map<number, number>();
+
+/**
  * Check a password and hand back a short-lived grant for this link — what
  * the download and preview requests carry instead of the password itself.
  */
@@ -228,10 +241,18 @@ export async function unlockShare(db: Database.Database, share: ResolvedShare, p
   if (share.passwordHash !== null) {
     const since = isoAt(now - LOCK_WINDOW_MS);
     const failures = (db.prepare("SELECT COUNT(*) AS n FROM share_events WHERE link_id = ? AND kind = 'password_failed' AND at > ?").get(share.linkId, since) as { n: number }).n;
-    if (failures >= LOCK_AFTER) throw new DomainError(429, 'Too many wrong passwords — try again later');
-    if (typeof password !== 'string' || !(await verifyPassword(password, share.passwordHash))) {
-      recordShareEvent(db, share.linkId, 'password_failed', now);
-      throw new DomainError(401, 'Wrong password');
+    const underway = checking.get(share.linkId) ?? 0;
+    if (failures + underway >= LOCK_AFTER) throw new DomainError(429, 'Too many wrong passwords — try again later');
+    checking.set(share.linkId, underway + 1);
+    try {
+      if (typeof password !== 'string' || !(await verifyPassword(password, share.passwordHash))) {
+        recordShareEvent(db, share.linkId, 'password_failed', now);
+        throw new DomainError(401, 'Wrong password');
+      }
+    } finally {
+      const left = checking.get(share.linkId)! - 1;
+      if (left > 0) checking.set(share.linkId, left);
+      else checking.delete(share.linkId);
     }
   }
   const expires = now + GRANT_TTL_MS;

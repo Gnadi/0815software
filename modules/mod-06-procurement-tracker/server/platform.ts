@@ -60,6 +60,14 @@ export interface PlatformHooks {
    * the local suppliers table is the record either way.
    */
   resolveParty(info: PartyInfo): Promise<number | null>;
+  /** Whether PS-11 is wired at all. */
+  partiesConfigured: boolean;
+  /**
+   * Whether PS-11 holds a contact person or email for this party. Only asked:
+   * other modules use the same party, and clearing it is not this module's to
+   * decide (nor within its grants).
+   */
+  partyContact(partyId: number): Promise<'held' | 'none' | 'unknown'>;
   /** Whether MOD-03 is wired at all — decided by configuration, not by asking it. */
   inventoryConfigured: boolean;
   /** MOD-03's warehouses, for the settings screen. Throws `PeerError` when it does not answer. */
@@ -104,6 +112,10 @@ export const noopPlatform: PlatformHooks = {
   async resolveParty() {
     /* standalone — the local suppliers table is the only record */
     return null;
+  },
+  partiesConfigured: false,
+  async partyContact() {
+    return 'unknown';
   },
   inventoryConfigured: false,
   async inventoryWarehouses() {
@@ -184,6 +196,17 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       } catch (err) {
         console.warn('[mod-06] supplier resolve failed:', err);
         return null;
+      }
+    },
+    partiesConfigured: customers !== null,
+    async partyContact(partyId: number) {
+      if (!customers) return 'unknown';
+      try {
+        const { party } = await customers.get(partyId);
+        return party.contact_person || party.email ? 'held' : 'none';
+      } catch (err) {
+        console.warn('[mod-06] asking PS-11 for a contact failed:', err);
+        return 'unknown';
       }
     },
     inventoryConfigured: Boolean(inventoryUrl),

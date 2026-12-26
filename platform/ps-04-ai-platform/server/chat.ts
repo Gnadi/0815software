@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import type { ChatMessage, ChatResponse, ProviderName } from '../shared/types.js';
 import { nowIso } from './auth.js';
 import { DomainError } from './errors.js';
+import { assertSameRequest, hashOf } from './idempotency.js';
 import { anthropicProvider } from './providers/anthropic.js';
 import { openaiProvider } from './providers/openai.js';
 import { geminiProvider } from './providers/gemini.js';
@@ -11,6 +12,7 @@ import { mockProvider } from './providers/mock.js';
 import { DEFAULT_PROVIDER_TIMEOUT_MS, timedFetch, type ChatProvider, type FetchLike } from './providers/index.js';
 import { withRetry } from './retry-fetch.js';
 import { activeTemplate, renderMessages } from './prompts.js';
+import { assertStillKept, contentUntil } from './retention.js';
 
 export interface ChatConfig {
   anthropicApiKey: string | null;
@@ -42,7 +44,7 @@ export function resolveChatProvider(
   requested: ProviderName | undefined,
   config: ChatConfig,
 ): { provider: ChatProvider; model: string } {
-  const fetchImpl = config.fetchImpl ?? withRetry(timedFetch(config.providerTimeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS));
+  const fetchImpl = config.fetchImpl ?? withRetry(timedFetch(config.providerTimeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS), { repeatable: true });
   switch (requested) {
     case 'anthropic':
       if (config.anthropicApiKey) return { provider: anthropicProvider(config.anthropicApiKey, fetchImpl), model: config.anthropicModel };
@@ -72,11 +74,23 @@ export interface RunChatOptions {
   provider?: ProviderName;
   model?: string;
   idempotencyKey?: string | null;
+  /** What is sent names people: only a model on this side, never a vendor. */
+  personalData?: boolean;
+  /** False: the caller keeps its own record (server/retention.ts). */
+  keepContent?: boolean;
+  /** Who asks, and for whom: a key answers only them (server/idempotency.ts). */
+  caller?: string | null;
   now?: number;
 }
 
+/** Providers that keep what they are sent in the house: the demo and the company's own Ollama. */
+const IN_HOUSE: readonly string[] = ['mock', 'ollama'];
+
 interface CompletionRow {
   id: number;
+  caller: string | null;
+  request_hash: string | null;
+  content_erased_at: string | null;
   provider: string;
   model: string;
   response: string;
@@ -88,12 +102,15 @@ interface CompletionRow {
 export async function runChat(db: Database.Database, config: ChatConfig, opts: RunChatOptions): Promise<ChatResponse> {
   const now = opts.now ?? Date.now();
   const idempotencyKey = opts.idempotencyKey ?? null;
+  const requestHash = hashOf({ promptKey: opts.promptKey, variables: opts.variables, messages: opts.messages, provider: opts.provider, model: opts.model });
 
   if (idempotencyKey !== null) {
     const existing = db
       .prepare('SELECT * FROM completions WHERE idempotency_key = ?')
       .get(idempotencyKey) as CompletionRow | undefined;
     if (existing) {
+      assertSameRequest(existing, opts.caller ?? null, requestHash);
+      assertStillKept(existing);
       return {
         id: existing.id,
         provider: existing.provider as ProviderName,
@@ -114,6 +131,11 @@ export async function runChat(db: Database.Database, config: ChatConfig, opts: R
   }
 
   const { provider, model } = resolveChatProvider(opts.provider, config);
+  // A vendor named by environment variable was never approved for anything:
+  // the admin's yes to personal data is on the approved models (models.ts).
+  if (opts.personalData && !IN_HOUSE.includes(provider.name)) {
+    throw new DomainError(409, `${provider.name} is not approved for personal data — approve a model for it and call that`);
+  }
   // A caller-supplied model overrides the default for any real vendor; the
   // mock provider always reports its own fixed model id.
   const usedModel = opts.model && provider.name !== 'mock' ? opts.model : model;
@@ -142,8 +164,8 @@ export async function runChat(db: Database.Database, config: ChatConfig, opts: R
     info = db
       .prepare(
         `INSERT INTO completions
-           (provider, model, prompt_key, request, response, prompt_tokens, completion_tokens, latency_ms, idempotency_key, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (provider, model, prompt_key, request, response, prompt_tokens, completion_tokens, latency_ms, idempotency_key, created_at, content_until, caller, request_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         provider.name,
@@ -156,6 +178,9 @@ export async function runChat(db: Database.Database, config: ChatConfig, opts: R
         latency,
         idempotencyKey,
         nowIso(now),
+        contentUntil(opts.keepContent !== false, now),
+        opts.caller ?? null,
+        idempotencyKey === null ? null : requestHash,
       );
   } catch (err) {
     const raced =
@@ -164,6 +189,7 @@ export async function runChat(db: Database.Database, config: ChatConfig, opts: R
         | CompletionRow
         | undefined);
     if (!raced) throw err;
+    assertSameRequest(raced, opts.caller ?? null, requestHash);
     return {
       id: raced.id,
       provider: raced.provider as ProviderName,

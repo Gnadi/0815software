@@ -53,7 +53,7 @@ export function QrScanner({ onCode, onClose }: { onCode: (text: string) => void;
 
   return (
     <div className="scanner">
-      {problem ? <div className="resource__error mono">{problem}</div> : <video ref={video} className="scanner__video" playsInline muted />}
+      {problem ? <div className="resource__error mono" role="alert">{problem}</div> : <video ref={video} className="scanner__video" playsInline muted />}
       <div className="scanner__hint mono">HOLD THE RECEIPT'S QR CODE IN THE FRAME</div>
       <button type="button" className="btn" onClick={onClose}>
         CLOSE
