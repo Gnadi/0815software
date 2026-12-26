@@ -152,7 +152,7 @@ describe('settings, set by the admin instead of only the environment', () => {
 
     const o = await order();
     const pdf = (await request(app).get(`/api/orders/${o.id}/pdf`).set('Cookie', as('view')).buffer(true).expect(200)).body as Buffer;
-    expect(pdf.toString('latin1')).toContain('NEU GMBH');
+    expect(pdf.toString('latin1')).toContain('Neu GmbH');
     expect(pdf.toString('latin1')).not.toContain('ENV GMBH');
 
     // Clearing a field restores the environment value, not a blank letterhead.

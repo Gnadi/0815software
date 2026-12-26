@@ -47,10 +47,14 @@ operator has to do. From 1.0, they need a major version.
   files from the whole stack, naming whatever could not be asked. `--out` is a
   folder now. See `docs/SUBJECT-EXPORT.md`.
 - Offboarding (MOD-05) asks for the last working day, today or ahead, and tells
-  time tracking (MOD-11), which ends reminders, flexitime and leave with it.
+  time tracking (MOD-11), which ends reminders, flexitime and leave with it. It
+  takes the level `manage` there; `edit` was enough before.
 
 ### Changed
 
+- Invoices, credit notes, dunning letters, offers, order confirmations and
+  delivery notes carry the seller's name at the top instead of "0815" and
+  "Standard business software". Documents already in the archive stay as sent.
 - The license is now the GNU AGPL, version 3 or later, instead of MIT, so that
   the software and every version derived from it stay open. Running it, also
   commercially, needs nothing new. Whoever passes on a changed version, or

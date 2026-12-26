@@ -102,7 +102,7 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
             </Can>
           )}
           {!erased && (
-            <Can>
+            <Can level="manage">
               <button className="btn btn--ghost" onClick={() => setLeaving(true)}>
                 {employee.last_day === null ? 'OFFBOARD' : 'CHANGE LAST DAY'}
               </button>

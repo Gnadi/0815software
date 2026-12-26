@@ -37,7 +37,7 @@ beforeEach(() => {
   dept = createDepartment(db, { name: 'Engineering', code: 'ENG', parentId: null });
   boss = person('Boss', null);
   anna = person('Anna', boss);
-  HR = as('edit', 'hr@example.com');
+  HR = as('manage', 'hr@example.com');
 });
 afterEach(() => vi.useRealTimers());
 
@@ -91,6 +91,24 @@ describe('whether somebody works here is read from their last day', () => {
   });
 });
 
+describe('who sets the last day', () => {
+  it('those who manage: whoever maintains records sees it and what became of it, and changes nothing', async () => {
+    await offboard(anna, '2026-10-31').expect(200);
+    const clerk = as('edit', 'clerk@example.com');
+    expect(await detail(anna, clerk)).toMatchObject({ last_day: '2026-10-31', leaving: { history: [{ actor: 'hr@example.com' }] } });
+    const base = `/api/employees/${anna}`;
+    for (const change of [
+      request(app).post(`${base}/offboard`).send({}),
+      request(app).put(`${base}/last-day`).send({ last_day: '2026-11-30' }),
+      request(app).post(`${base}/reactivate`),
+      request(app).post(`${base}/last-day/tell`),
+    ]) {
+      expect((await change.set('Cookie', clerk).expect(403)).body).toMatchObject({ required: 'manage', access: 'edit' });
+    }
+    expect((await detail(anna)).last_day).toBe('2026-10-31');
+  });
+});
+
 describe('a manager who leaves', () => {
   it('hands over first when it is today or past — but may still have reports when notice is only given', async () => {
     expect((await offboard(boss, '2026-10-20').expect(409)).body.error).toContain('reassign');
@@ -121,7 +139,7 @@ describe('correcting the day and taking it back', () => {
     await correct(anna, '2026-10-31').expect(409);
     await offboard(anna, '2026-10-31').expect(200);
     await offboard(anna, '2026-11-30').expect(409);
-    HR = as('edit', 'second@example.com');
+    HR = as('manage', 'second@example.com');
     await correct(anna, '2026-11-30').expect(200);
     await correct(anna, '2026-11-30').expect(200);
     const { body } = await reactivate(anna).expect(200);

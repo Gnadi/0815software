@@ -226,6 +226,18 @@ function tableHead(page: Page, y: number): number {
 }
 
 /**
+ * The top of a page: whose document it is, and which. The seller's name alone —
+ * their customer has no business with who wrote the software. A long name is set
+ * smaller rather than running into the title.
+ */
+export function letterhead(page: Page, sellerName: string, title: string): void {
+  const room = R - M - textWidth('F4', 13, title) - 16;
+  page.text('F2', Math.min(18, (18 * room) / Math.max(1, textWidth('F2', 18, sellerName))), M, 88, sellerName);
+  page.textRight('F4', 13, R, 88, title);
+  page.line(M, 106, R, 0.8, 0.2);
+}
+
+/**
  * The customer fields the letterhead prints, and the number the customer knows
  * us by — which the e-invoice carries as BT-29, so the picture names it too.
  */
@@ -298,10 +310,9 @@ export function layoutInvoice(
   const bodyEnd = BODY_END - lift;
 
   // ── Letterhead ──
-  page.text('F2', 26, M, 78, '0815');
-  page.text('F3', 6.5, M, 92, `${seller.name.toUpperCase()} · STANDARD BUSINESS SOFTWARE`, 0.45);
-  page.textRight(
-    'F4', 13, R, 78,
+  letterhead(
+    page,
+    seller.name,
     partial
       ? 'CREDIT NOTE'
       : cancellation
@@ -310,7 +321,6 @@ export function layoutInvoice(
           ? 'CANCELLED INVOICE'
           : 'INVOICE',
   );
-  page.line(M, 106, R, 0.8, 0.2);
 
   // ── Seller / bill-to / meta ──
   const sellerLine = [seller.name, ...seller.addressLines].join(' · ');

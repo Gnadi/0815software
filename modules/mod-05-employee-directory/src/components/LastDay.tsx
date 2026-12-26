@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { EmployeeDetail, LastDayReport } from '../../shared/types';
+import { Can } from '../access';
 import { api, ApiError } from '../api';
 import { fmtDate } from '../format';
 import { fmtDateTime } from '../when';
@@ -98,9 +99,11 @@ export function LastDayPanel({ employee, busy, onTell }: { employee: EmployeeDet
           <span className={`badge ${report?.state === 'refused' ? 'badge--warn' : ''} mono`}>TIME TRACKING</span>
           <span className="lastday__text" role="status">{reportText(report, employee)}</span>
           {report?.state !== 'told' && (
-            <button className="rowbtn mono" disabled={busy} onClick={onTell}>
-              {busy ? 'ASKING…' : report ? 'TRY AGAIN' : 'TELL IT'}
-            </button>
+            <Can level="manage">
+              <button className="rowbtn mono" disabled={busy} onClick={onTell}>
+                {busy ? 'ASKING…' : report ? 'TRY AGAIN' : 'TELL IT'}
+              </button>
+            </Can>
           )}
         </div>
       )}

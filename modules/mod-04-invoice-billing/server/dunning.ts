@@ -5,7 +5,7 @@ import type { DunningLevel, DunningNotice, DunningRow, DunningSettings } from '.
 import type { SellerConfig } from './config.js';
 import { buyerParty, invoiceParties, pdfParties, sellerParty } from './einvoice-data.js';
 import { addDays, DomainError, getCustomer, listInvoices, nowIso, todayIso } from './invoices.js';
-import { A4, buildPdf, Page, wrapText } from './pdf.js';
+import { A4, buildPdf, letterhead, Page, wrapText } from './pdf.js';
 
 /**
  * Mahnwesen — reminding customers of invoices they have not paid.
@@ -277,10 +277,7 @@ export function renderDunningLetter(
   );
   const page = new Page();
 
-  page.text('F2', 26, M, 78, '0815');
-  page.text('F3', 6.5, M, 92, `${seller.name.toUpperCase()} · STANDARD BUSINESS SOFTWARE`, 0.45);
-  page.textRight('F4', 13, R, 78, notice.level_name.toUpperCase());
-  page.line(M, 106, R, 0.8, 0.2);
+  letterhead(page, seller.name, notice.level_name.toUpperCase());
   page.text('F1', 7, M, 122, [seller.name, ...seller.addressLines].join(' · '), 0.45);
 
   let y = 150;

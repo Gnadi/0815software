@@ -158,6 +158,19 @@ function tableHead(page: Page, y: number): number {
   return y + 22;
 }
 
+/**
+ * The top of a page: whose document it is, and which. The seller's name alone —
+ * their customer has no business with who wrote the software. A long name is set
+ * smaller rather than running into the title; 0.72 em a letter is what capitals
+ * take in Helvetica Bold, whose widths this file does not carry.
+ */
+function letterhead(page: Page, sellerName: string, title: string): void {
+  const room = R - M - title.length * COURIER_EM * 13 - 16;
+  page.text('F2', Math.min(18, room / (0.72 * Math.max(1, sellerName.length))), M, 88, sellerName);
+  page.textRight('F4', 13, R, 88, title);
+  page.line(M, 106, R, 0.8, 0.2);
+}
+
 /** Render an offer as a letterhead-style PDF. */
 export function renderOfferPdf(offer: OfferDetail, seller: SellerConfig): Buffer {
   const customer = offer.recipient;
@@ -179,10 +192,7 @@ export function renderOfferPdf(offer: OfferDetail, seller: SellerConfig): Buffer
               : 'OFFER';
 
   // ── Letterhead ──
-  page.text('F2', 26, M, 78, '0815');
-  page.text('F3', 6.5, M, 92, `${seller.name.toUpperCase()} · STANDARD BUSINESS SOFTWARE`, 0.45);
-  page.textRight('F4', 13, R, 78, heading);
-  page.line(M, 106, R, 0.8, 0.2);
+  letterhead(page, seller.name, heading);
 
   const sellerLine = [seller.name, ...seller.addressLines].join(' · ');
   page.text('F1', 7, M, 122, sellerLine, 0.45);
