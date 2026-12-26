@@ -133,7 +133,8 @@ last_day_reports       employee → what MOD-11 knows of the newest event
 *Offboard* asks for the last working day (`server/leaving.ts`): today unless
 said otherwise, earlier when it is entered late, ahead when notice was given.
 It cannot be before the first day — except for somebody who never came. It can
-be corrected later and taken back (*They stay*, *Reactivate*). A day still
+be corrected later and taken back (*They stay*, *Reactivate*). All of it asks
+for `manage`, as MOD-11's own screen does. A day still
 ahead is seen by HR (`edit`) and the person only; to colleagues it appears once
 it has passed. *Erase person* waits until then, too.
 
@@ -151,10 +152,9 @@ HR what became of it:
 | unknown | nobody there carries the address | the same |
 
 The offboarding stands in every case and waits at most three seconds for the
-answer. MOD-11 records the change under the person who entered it here. Their
-`edit` here is enough for it, although MOD-11's own screen asks for `manage`:
-who has left is decided in the directory. Leave the variable unset if that is
-not what you want.
+answer. MOD-11 records the change under the person who entered it here, who
+needs `manage` in the directory, not in MOD-11 as well. Leave the variable unset
+if that is not what you want.
 
 ## Onboarding view
 
@@ -243,10 +243,10 @@ POST   /api/employees                    {name, email, job_title, department_id,
                                           manager_id?, phone?, location?, start_date}
 GET    /api/employees/:id                detail + manager_chain + reports + onboarding
 PUT    /api/employees/:id                manager cycle → 422, duplicate email → 422
-POST   /api/employees/:id/offboard       {last_day?}  default today; today or past with active reports → 409
-PUT    /api/employees/:id/last-day       {last_day}  correct it
-POST   /api/employees/:id/last-day/tell  ask MOD-11 again now; 501 when it is not wired
-POST   /api/employees/:id/reactivate     takes the last day back, passed or not; stale manager link is cleared
+POST   /api/employees/:id/offboard       {last_day?}  default today; today or past with active reports → 409  (manage)
+PUT    /api/employees/:id/last-day       {last_day}  correct it  (manage)
+POST   /api/employees/:id/last-day/tell  ask MOD-11 again now; 501 when it is not wired  (manage)
+POST   /api/employees/:id/reactivate     takes the last day back, passed or not; stale manager link is cleared  (manage)
 PATCH  /api/employees/:id/onboarding     {account_created?, hardware_issued?,
                                           intro_meeting_booked?} — partial
 
@@ -412,7 +412,7 @@ person signs in as themselves and gets the level PS-01 grants them here:
 | `module:employee-directory:manage` or `platform:admin` | `manage` | also what `server/access.ts` reserves |
 
 `module:*:<level>` grants a level in every module. Reads need `view`, any other
-method needs `edit`. Beyond the method default, [`server/access.ts`](./server/access.ts) lets every level change its *own* record (`/api/me/profile…`) and reserves the change-request queue and private data for `edit`; whose record and who may decide are [`server/profile.ts`](./server/profile.ts). A refused request answers **403**
+method needs `edit`. Beyond the method default, [`server/access.ts`](./server/access.ts) lets every level change its *own* record (`/api/me/profile…`) and reserves the change-request queue and private data for `edit`, the last working day and erasing a person for `manage`; whose record and who may decide are [`server/profile.ts`](./server/profile.ts). A refused request answers **403**
 `{ error, required, access }`; `GET /api/me` reports the caller's `access`.
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).

@@ -37,6 +37,9 @@ describe('a sent offer', () => {
     const pdf = renderOfferPdf(offerDetail(db, sent), SELLER, await writerIn('en')).toString('latin1');
     expect(pdf).toContain('Alt GmbH');
     expect(pdf).not.toContain('Neu');
+    // Our name at the top, not that of the software.
+    expect(pdf).toContain('(Alt & Sohn) Tj');
+    expect(pdf).not.toMatch(/\(0815\) Tj|BUSINESS SOFTWARE/);
     // Found under the name it was sent to, and under today's.
     expect(listOffers(db, { search: 'Alt GmbH' }).map((o) => o.id)).toEqual([sent]);
     expect(listOffers(db, { search: 'Neu GmbH' })).toHaveLength(2);

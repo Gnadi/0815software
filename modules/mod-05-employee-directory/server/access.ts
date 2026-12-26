@@ -39,6 +39,12 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/me/profile/requests/:id/withdraw', access: 'view' },
   // Taking a person out of the records cannot be undone.
   { method: 'POST', path: '/api/employees/:id/erase', access: 'manage' },
+  // The last working day ends leave, flexitime and reminders in MOD-11 as well,
+  // whose own screen asks for `manage` too: no way around it through here.
+  { method: 'POST', path: '/api/employees/:id/offboard', access: 'manage' },
+  { method: 'PUT', path: '/api/employees/:id/last-day', access: 'manage' },
+  { method: 'POST', path: '/api/employees/:id/reactivate', access: 'manage' },
+  { method: 'POST', path: '/api/employees/:id/last-day/tell', access: 'manage' },
   // Private data and the change requests are HR's to see and decide (`edit`,
   // the level that maintains records); nobody decides their own request
   // (server/profile.ts, mayDecide).

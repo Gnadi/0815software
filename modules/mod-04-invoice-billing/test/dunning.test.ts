@@ -145,6 +145,7 @@ describe('a notice is a stored fact', () => {
     expect(Buffer.compare(first.body as Buffer, second.body as Buffer)).toBe(0);
     const text = (first.body as Buffer).toString('latin1');
     expect(text).toContain('ZAHLUNGSERINNERUNG');
+    expect(text).not.toMatch(/\(0815\) Tj|BUSINESS SOFTWARE/);
     expect(text).toContain('Offener Gesamtbetrag');
     // A business letter names the company as the law asks (§ 35a GmbHG), as the invoice does.
     expect(text).toContain('(Sitz Wien \\267 Firmenbuchgericht Handelsgericht Wien) Tj'); // · is WinAnsi 0xB7
