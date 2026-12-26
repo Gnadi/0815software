@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { accountApi, setBadge, type Inbox as InboxModel } from '../account-api';
 import { Sheet } from './Sheet';
 import { fmtDate } from '../when';
+import { t } from '../i18n';
 
 /**
  * "Waiting for you" — copy-in for both shells. Every module's inbox for this
@@ -19,7 +20,7 @@ export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string, path: st
       setBadge(next.count);
       setProblem('');
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : 'Could not load what waits for you');
+      setProblem(err instanceof Error ? err.message : t('Could not load what waits for you'));
     }
   }, []);
 
@@ -28,19 +29,19 @@ export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string, path: st
   }, [load]);
 
   return (
-    <Sheet className="sheet" label="Waiting for you" onClose={onClose}>
+    <Sheet className="sheet" label={t('Waiting for you')} onClose={onClose}>
       <div className="sheet__head">
-        <h2 className="sheet__title mono">WAITING FOR YOU{inbox ? ` · ${inbox.count}` : ''}</h2>
+        <h2 className="sheet__title mono">{inbox ? t('WAITING FOR YOU · {count}', { count: inbox.count }) : t('WAITING FOR YOU')}</h2>
         <button className="btn mono" onClick={() => void load()}>
-          REFRESH
+          {t('REFRESH')}
         </button>
-        <button className="btn mono" onClick={onClose} aria-label="Close">
+        <button className="btn mono" onClick={onClose} aria-label={t('Close')}>
           ✕
         </button>
       </div>
       {problem && <p className="sheet__problem mono">{problem}</p>}
       {inbox && inbox.items.length === 0 && inbox.unavailable.length === 0 && (
-        <p className="sheet__empty mono">NOTHING WAITS FOR YOU RIGHT NOW.</p>
+        <p className="sheet__empty mono">{t('NOTHING WAITS FOR YOU RIGHT NOW.')}</p>
       )}
       {inbox && (
         <ul className="inbox">
@@ -57,11 +58,11 @@ export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string, path: st
         </ul>
       )}
       {inbox && inbox.count > inbox.items.length && (
-        <p className="sheet__empty mono">AND {inbox.count - inbox.items.length} MORE IN THE MODULES THEMSELVES.</p>
+        <p className="sheet__empty mono">{t('AND {number} MORE IN THE MODULES THEMSELVES.', { number: inbox.count - inbox.items.length })}</p>
       )}
       {inbox && inbox.unavailable.length > 0 && (
         <p className="sheet__problem mono">
-          NOT ANSWERING: {inbox.unavailable.map((u) => u.module).join(', ')} — THIS LIST MAY BE SHORT.
+          {t('NOT ANSWERING: {modules} — THIS LIST MAY BE SHORT.', { modules: inbox.unavailable.map((u) => u.module).join(', ') })}
         </p>
       )}
     </Sheet>

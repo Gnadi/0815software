@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 import type { ParamValues, ReportParam } from '../../shared/types';
 import { RELATIVE_DATES } from '../../shared/types';
 import { localToday } from '../format';
+import { t, tn } from '../i18n';
+import { fmtDate } from '../when';
 
 /**
  * Values for a report's parameters. An empty field means "the default"; a
@@ -11,16 +13,16 @@ import { localToday } from '../format';
  */
 
 const RELATIVE_LABELS: Record<(typeof RELATIVE_DATES)[number], string> = {
-  today: 'Today',
-  yesterday: 'Yesterday',
-  week_start: 'Start of this week',
-  month_start: 'Start of this month',
-  month_end: 'End of this month',
-  prev_month_start: 'Start of last month',
-  prev_month_end: 'End of last month',
-  year_start: 'Start of this year',
-  prev_year_start: 'Start of last year',
-  prev_year_end: 'End of last year',
+  today: t('Today'),
+  yesterday: t('Yesterday'),
+  week_start: t('Start of this week'),
+  month_start: t('Start of this month'),
+  month_end: t('End of this month'),
+  prev_month_start: t('Start of last month'),
+  prev_month_end: t('End of last month'),
+  year_start: t('Start of this year'),
+  prev_year_start: t('Start of last year'),
+  prev_year_end: t('End of last year'),
 };
 
 const OFFSET = /^today([+-])(\d{1,4})$/;
@@ -30,8 +32,11 @@ export function describeValue(value: string | null | undefined): string {
   if (!value) return '';
   if (value in RELATIVE_LABELS) return RELATIVE_LABELS[value as keyof typeof RELATIVE_LABELS];
   const offset = OFFSET.exec(value);
-  if (offset) return `${offset[2]} days ${offset[1] === '-' ? 'ago' : 'from today'}`;
-  return value;
+  if (offset) {
+    const days = Number(offset[2]);
+    return offset[1] === '-' ? tn(days, '{n} day ago', '{n} days ago') : tn(days, '{n} day from today', '{n} days from today');
+  }
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? fmtDate(value) : value;
 }
 
 /** A one-line summary of values, for lists and history. */
@@ -61,21 +66,21 @@ export function DateValueInput({ label, value, onChange, disabled }: { label: st
         }}
       >
         <option value="">—</option>
-        <option value="fixed">Fixed date…</option>
-        {RELATIVE_DATES.map((t) => (
-          <option key={t} value={t}>
-            {RELATIVE_LABELS[t]}
+        <option value="fixed">{t('Fixed date…')}</option>
+        {RELATIVE_DATES.map((day) => (
+          <option key={day} value={day}>
+            {RELATIVE_LABELS[day]}
           </option>
         ))}
-        <option value="offset">Days from today…</option>
+        <option value="offset">{t('Days from today…')}</option>
       </select>
-      {mode === 'fixed' && <input aria-label={`${label}: date`} className="field__input" type="date" style={{ minWidth: 150 }} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />}
+      {mode === 'fixed' && <input aria-label={t('{label}: date', { label })} className="field__input" type="date" style={{ minWidth: 150 }} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />}
       {mode === 'offset' && (
-        <input aria-label={`${label}: days from today, negative for days ago`}
+        <input aria-label={t('{label}: days from today, negative for days ago', { label })}
           className="field__input"
           type="number"
           style={{ width: 90 }}
-          title="Negative: days ago"
+          title={t('Negative: days ago')}
           value={`${offset![1] === '-' ? '-' : ''}${offset![2]}`}
           disabled={disabled}
           onChange={(e) => {
@@ -93,7 +98,7 @@ function ValueInput({ param, value, onChange, disabled }: { param: ReportParam; 
   if (param.type === 'choice') {
     return (
       <select aria-label={param.label} className="field__input" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
-        <option value="">{param.required ? '—' : '(all)'}</option>
+        <option value="">{param.required ? '—' : t('(all)')}</option>
         {param.choices.map((c) => (
           <option key={c} value={c}>
             {c}
@@ -134,7 +139,7 @@ export function ParamForm({
           <span className="field__label mono">
             {p.label.toUpperCase()}
             {p.required ? ' *' : ''}
-            {p.default ? ` · DEFAULT ${describeValue(p.default).toUpperCase()}` : ''}
+            {p.default ? ` · ${t('DEFAULT {value}', { value: describeValue(p.default).toUpperCase() })}` : ''}
           </span>
           <ValueInput param={p} value={values[p.name] ?? ''} disabled={disabled} onChange={(v) => onChange({ ...values, [p.name]: v })} />
         </label>

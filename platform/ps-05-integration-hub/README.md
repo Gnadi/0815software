@@ -195,6 +195,15 @@ days; the next session of that agent for that person starts with them. Every cli
 All `/api/gateway` routes take an admin session or a machine token granted
 **`connectors`**.
 
+## Language
+
+People read the names of the connectors' actions and the reason why one is not
+ready in the company's language, `DEFAULT_LANGUAGE` (`en`, `de`; an unknown code
+refuses to start). What is stored and hashed stays English, so an approval
+survives a change of the language; so does the text the model reads. Texts:
+`shared/locales/`, held complete by `test/i18n.test.ts`
+([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)).
+
 ## Stack
 
 | Layer   | Choice                                      |

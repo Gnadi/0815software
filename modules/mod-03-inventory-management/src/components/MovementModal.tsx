@@ -4,13 +4,14 @@ import { api, ApiError } from '../api';
 import { parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { Modal } from './Modal';
+import { t } from '../i18n';
 
 export type MovementMode = 'receipt' | 'adjustment' | 'transfer';
 
 const TITLES: Record<MovementMode, string> = {
-  receipt: 'Record receipt',
-  adjustment: 'Record adjustment',
-  transfer: 'Transfer stock',
+  receipt: t('Record receipt'),
+  adjustment: t('Record adjustment'),
+  transfer: t('Transfer stock'),
 };
 
 interface Props {
@@ -43,7 +44,7 @@ export function MovementModal({ mode, warehouses, productId, onClose, onDone, on
       },
       (err: unknown) => {
         if (err instanceof ApiError && err.status === 401) onAuthLost();
-        else setError('Failed to load products');
+        else setError(t('Failed to load products'));
       },
     );
   }, [onAuthLost]);
@@ -88,7 +89,7 @@ export function MovementModal({ mode, warehouses, productId, onClose, onDone, on
         setError(err.message);
         setFieldErrors(err.details);
       } else {
-        setError('Request failed');
+        setError(t('Request failed'));
       }
     } finally {
       setBusy(false);
@@ -98,13 +99,13 @@ export function MovementModal({ mode, warehouses, productId, onClose, onDone, on
   return (
     <Modal onClose={onClose}>
       <form className="modal__card" onSubmit={(e) => void submit(e)}>
-        <div className="modal__eyebrow mono">LEDGER MOVEMENT</div>
+        <div className="modal__eyebrow mono">{t('LEDGER MOVEMENT')}</div>
         <h2 className="modal__title">{TITLES[mode]}</h2>
         {error && <div className="modal__error mono" role="alert">{error}</div>}
         <div className="modal__fields">
           <label className="field" style={{ gridColumn: '1 / -1' }}>
             <span className="field__label mono">
-              PRODUCT <span className="field__req">*</span>
+              {t('PRODUCT')} <span className="field__req">*</span>
             </span>
             <select
               className="field__input"
@@ -121,7 +122,7 @@ export function MovementModal({ mode, warehouses, productId, onClose, onDone, on
           </label>
           <label className="field">
             <span className="field__label mono">
-              {mode === 'transfer' ? 'FROM WAREHOUSE' : 'WAREHOUSE'} <span className="field__req">*</span>
+              {mode === 'transfer' ? t('FROM WAREHOUSE') : t('WAREHOUSE')} <span className="field__req">*</span>
             </span>
             <select className="field__input" value={warehouse} onChange={(e) => setWarehouse(e.target.value)}>
               {warehouses.map((w) => (
@@ -134,7 +135,7 @@ export function MovementModal({ mode, warehouses, productId, onClose, onDone, on
           {mode === 'transfer' && (
             <label className="field">
               <span className="field__label mono">
-                TO WAREHOUSE <span className="field__req">*</span>
+                {t('TO WAREHOUSE')} <span className="field__req">*</span>
               </span>
               <select
                 className="field__input"
@@ -154,40 +155,40 @@ export function MovementModal({ mode, warehouses, productId, onClose, onDone, on
           )}
           <label className="field">
             <span className="field__label mono">
-              QUANTITY <span className="field__req">*</span>
-              {mode === 'adjustment' ? ' (± ALLOWED)' : ''}
+              {t('QUANTITY')} <span className="field__req">*</span>
+              {mode === 'adjustment' ? ` (${t('± ALLOWED')})` : ''}
             </span>
             <DecimalInput required signed={mode === 'adjustment'} value={quantityStr} onText={setQuantityStr} />
             {fieldError('quantity') && <span className="field__error mono" role="alert">{fieldError('quantity')}</span>}
           </label>
           <label className="field">
-            <span className="field__label mono">REFERENCE</span>
+            <span className="field__label mono">{t('REFERENCE')}</span>
             <input
               className="field__input"
               value={reference}
               onChange={(e) => setReference(e.target.value)}
-              placeholder={mode === 'transfer' ? 'auto: TRF-…' : 'e.g. DN-2026-0400'}
+              placeholder={mode === 'transfer' ? t('auto: TRF-…') : t('e.g. DN-2026-0400')}
             />
           </label>
           <label className="field" style={{ gridColumn: '1 / -1' }}>
             <span className="field__label mono">
-              NOTE {mode === 'adjustment' && <span className="field__req">* REQUIRED</span>}
+              {t('NOTE')} {mode === 'adjustment' && <span className="field__req">{t('* REQUIRED')}</span>}
             </span>
             <input
               className="field__input"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder={mode === 'adjustment' ? 'Why is the level being corrected?' : ''}
+              placeholder={mode === 'adjustment' ? t('Why is the level being corrected?') : ''}
             />
             {fieldError('note') && <span className="field__error mono" role="alert">{fieldError('note')}</span>}
           </label>
         </div>
         <div className="modal__actions">
           <button className="btn btn--ghost" type="button" onClick={onClose}>
-            CANCEL
+            {t('CANCEL')}
           </button>
           <button className="btn btn--primary" type="submit" disabled={busy || products.length === 0}>
-            {busy ? 'SAVING…' : 'SAVE →'}
+            {busy ? t('SAVING…') : t('SAVE →')}
           </button>
         </div>
       </form>

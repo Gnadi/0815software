@@ -1,4 +1,5 @@
 import { AiClient, AuditClient, ServiceError, FilesClient, IntegrationClient, NotificationClient, type MailFetchResult, type MailboxProbeResult } from '@0815software/platform-clients';
+import { t } from './language.js';
 
 /**
  * Optional integration with the Platform Services. Every hook is best-effort
@@ -136,8 +137,14 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
           notify.send({
             channel,
             to: info.requesterEmail,
-            subject: `We received your request [${info.ref}]`,
-            body: `Hi ${info.requesterName},\n\nyour request "${info.subject}" is logged as ${info.ref}. We'll be in touch.${info.statusUrl ? `\n\nFollow it here: ${info.statusUrl}` : ''}`,
+            subject: t('We received your request [{ref}]', { ref: info.ref }),
+            body: [
+              t('Hi {name},', { name: info.requesterName }),
+              t('your request "{subject}" is logged as {ref}. We\'ll be in touch.', { subject: info.subject, ref: info.ref }),
+              info.statusUrl ? t('Follow it here: {url}', { url: info.statusUrl }) : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
             idempotency_key: `mod-12:ack:${info.ref}`,
           }),
         );

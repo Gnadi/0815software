@@ -5,6 +5,7 @@ import { createApp } from './app.js';
 import { setBusinessTimeZone } from './business-date.js';
 import { hardeningFromEnv } from './hardening.js';
 import { assertProductionConfig, demoDataFromEnv } from './guard.js';
+import { languageFromEnv, speakAtHome } from './language.js';
 import { buildPlatform } from './platform.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
@@ -26,6 +27,8 @@ assertProductionConfig([
   { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
 setBusinessTimeZone(config.businessTimeZone);
+// Mails, documents and notifications are written in this language (server/language.ts).
+await speakAtHome(languageFromEnv());
 const db = openDb(config.databasePath);
 
 // First start on an empty database: load the example data so the shop is

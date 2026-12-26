@@ -1,3 +1,5 @@
+import { msg } from './i18n.js';
+
 /**
  * Units of measure a line is billed in (BT-130), as UN/ECE Recommendation 20
  * codes — the list EN 16931 prescribes (BR-CL-23). A choice for invoices of
@@ -10,24 +12,24 @@
  * line of pieces reads as it always did.
  */
 export const UNITS = {
-  C62: { name: 'piece', label: '' },
-  HUR: { name: 'hour', label: 'h' },
-  DAY: { name: 'day', label: 'd' },
-  WEE: { name: 'week', label: 'wk' },
-  MON: { name: 'month', label: 'mo' },
-  ANN: { name: 'year', label: 'yr' },
-  MIN: { name: 'minute', label: 'min' },
-  LS: { name: 'lump sum', label: 'LS' },
-  KMT: { name: 'kilometre', label: 'km' },
-  KGM: { name: 'kilogram', label: 'kg' },
-  TNE: { name: 'tonne', label: 't' },
-  MTR: { name: 'metre', label: 'm' },
-  MTK: { name: 'square metre', label: 'm²' },
-  MTQ: { name: 'cubic metre', label: 'm³' },
-  LTR: { name: 'litre', label: 'l' },
-  KWH: { name: 'kilowatt hour', label: 'kWh' },
-  SET: { name: 'set', label: 'set' },
-  PR: { name: 'pair', label: 'pr' },
+  C62: { name: msg('piece'), label: '' },
+  HUR: { name: msg('hour'), label: 'h' },
+  DAY: { name: msg('day'), label: msg('d') },
+  WEE: { name: msg('week'), label: msg('wk') },
+  MON: { name: msg('month'), label: msg('mo') },
+  ANN: { name: msg('year'), label: msg('yr') },
+  MIN: { name: msg('minute'), label: 'min' },
+  LS: { name: msg('lump sum'), label: msg('LS') },
+  KMT: { name: msg('kilometre'), label: 'km' },
+  KGM: { name: msg('kilogram'), label: 'kg' },
+  TNE: { name: msg('tonne'), label: 't' },
+  MTR: { name: msg('metre'), label: 'm' },
+  MTK: { name: msg('square metre'), label: 'm²' },
+  MTQ: { name: msg('cubic metre'), label: 'm³' },
+  LTR: { name: msg('litre'), label: 'l' },
+  KWH: { name: msg('kilowatt hour'), label: 'kWh' },
+  SET: { name: msg('set'), label: msg('set') },
+  PR: { name: msg('pair'), label: msg('pr') },
 } as const satisfies Record<string, { name: string; label: string }>;
 
 export type UnitCode = keyof typeof UNITS;
@@ -41,8 +43,8 @@ export function isUnitCode(value: unknown): value is UnitCode {
   return typeof value === 'string' && Object.hasOwn(UNITS, value);
 }
 
-/** The quantity with its unit, as the PDF and the screens show it: "7,5 h", "3". */
-export function withUnit(quantity: string, unit: string | null | undefined): string {
-  const label = isUnitCode(unit) ? UNITS[unit].label : '';
+/** The quantity with its unit, as the PDF and the screens show it: "7,5 h", "3"; `said` puts the short form into a language. */
+export function withUnit(quantity: string, unit: string | null | undefined, said = (label: string): string => label): string {
+  const label = isUnitCode(unit) ? said(UNITS[unit].label) : '';
   return label === '' ? quantity : `${quantity} ${label}`;
 }

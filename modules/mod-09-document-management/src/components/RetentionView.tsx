@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { formatBytes, type Disposal, type DueDocument, type RetentionClass } from '../../shared/types';
 import { api, ApiError, errorText } from '../api';
-import { formatDateTime } from '../format';
+import { formatDate, formatDateTime } from '../format';
+import { said, t, tn, verbatim } from '../i18n';
 
 interface Props {
   onOpenDocument: (id: number) => void;
@@ -31,7 +32,7 @@ export function RetentionView({ onOpenDocument, onAuthLost }: Props) {
       setDisposals(x.disposals);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(errorText(err, 'Failed to load'));
+      else setError(errorText(err, t('Failed to load')));
     }
   }, [onAuthLost]);
 
@@ -45,44 +46,52 @@ export function RetentionView({ onOpenDocument, onAuthLost }: Props) {
       await action();
       await load();
     } catch (err) {
-      setError(errorText(err, 'Failed'));
+      setError(errorText(err, t('Failed')));
     }
   }
 
   async function dispose(d: DueDocument) {
+    const word = t('DISPOSE');
     const typed = window.prompt(
-      `Dispose of "${d.title}" (${d.matter_key})?\n\nAll ${d.version_count} version(s) and their files are destroyed for good. Kept until ${d.retention_end} under ${d.class_name}.\n\nType DISPOSE to confirm.`,
+      tn(
+        d.version_count,
+        'Dispose of "{title}" ({matter_key})?\n\n{n} version and its files are destroyed for good. Kept until {retention_end} under {class_name}.\n\nType {word} to confirm.',
+        'Dispose of "{title}" ({matter_key})?\n\nAll {n} versions and their files are destroyed for good. Kept until {retention_end} under {class_name}.\n\nType {word} to confirm.',
+        { title: d.title, matter_key: d.matter_key, retention_end: formatDate(d.retention_end), class_name: d.class_name, word },
+      ),
     );
-    if (typed !== 'DISPOSE') return;
+    if (typed !== word) return;
     await run(() => api.dispose(d.id));
   }
 
-  const missing = presets.filter((p) => !classes.some((c) => c.name === p.name));
+  // A preset is offered, and becomes a class, in the words its reader sees; one
+  // taken over in English (the seed) is recognised all the same.
+  const missing = presets
+    .filter((p) => !classes.some((c) => c.name === p.name || c.name === said(p.name)))
+    .map((p) => ({ ...p, name: said(p.name), basis: said(p.basis) }));
 
   return (
     <>
       <div className="page__head">
-        <div className="page__eyebrow mono">MOD-09 · ADMINISTRATION</div>
-        <h1 className="page__title">Retention</h1>
+        <div className="page__eyebrow mono">{verbatim('MOD-09')} · {t('ADMINISTRATION')}</div>
+        <h1 className="page__title">{t('Retention')}</h1>
         <p className="page__desc">
-          How long documents must be kept, and disposing of them once that has passed. A period starts at the end of the calendar
-          year of the document's date (BAO § 132, UGB § 212, HGB § 257, AO § 147). A legal hold keeps a document whatever the date
-          says. Nothing is disposed of automatically.
+          {t('How long documents must be kept, and disposing of them once that has passed. A period starts at the end of the calendar year of the document\'s date (BAO § 132, UGB § 212, HGB § 257, AO § 147). A legal hold keeps a document whatever the date says. Nothing is disposed of automatically.')}
         </p>
       </div>
 
       {error && <div className="page__error mono" role="alert">{error}</div>}
 
-      <h2 className="detail__heading mono">DUE FOR DISPOSAL ({due.length})</h2>
+      <h2 className="detail__heading mono">{t('DUE FOR DISPOSAL ({count})', { count: due.length })}</h2>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th>Document</th>
-              <th>Class</th>
-              <th>Dated</th>
-              <th>Kept until</th>
-              <th className="table__num">Versions</th>
+              <th>{t('Document')}</th>
+              <th>{t('Class')}</th>
+              <th>{t('Dated')}</th>
+              <th>{t('Kept until')}</th>
+              <th className="table__num">{t('Versions')}</th>
               <th />
             </tr>
           </thead>
@@ -90,7 +99,7 @@ export function RetentionView({ onOpenDocument, onAuthLost }: Props) {
             {due.length === 0 && (
               <tr>
                 <td className="table__empty" colSpan={6}>
-                  NOTHING IS DUE
+                  {t('NOTHING IS DUE')}
                 </td>
               </tr>
             )}
@@ -100,21 +109,21 @@ export function RetentionView({ onOpenDocument, onAuthLost }: Props) {
                   {d.deleted ? d.title : <button className="linklike" onClick={() => onOpenDocument(d.id)}>{d.title}</button>}
                   <div className="detail__hint">
                     {d.matter_key}
-                    {d.deleted && ` · deleted${d.deleted_by_name ? ` by ${d.deleted_by_name}` : ''}, bytes still kept`}
+                    {d.deleted && ` · ${d.deleted_by_name ? t('deleted by {name}, bytes still kept', { name: d.deleted_by_name }) : t('deleted, bytes still kept')}`}
                   </div>
                 </td>
                 <td className="table__wrap">
                   {d.class_name}
                   <div className="detail__hint">{d.basis}</div>
                 </td>
-                <td className="mono">{d.document_date}</td>
-                <td className="mono">{d.retention_end}</td>
+                <td className="mono">{formatDate(d.document_date)}</td>
+                <td className="mono">{formatDate(d.retention_end)}</td>
                 <td className="table__num">
                   {d.version_count} · {formatBytes(d.size_bytes)}
                 </td>
                 <td>
                   <button className="btn btn--danger" onClick={() => void dispose(d)}>
-                    DISPOSE
+                    {t('DISPOSE')}
                   </button>
                 </td>
               </tr>
@@ -123,15 +132,15 @@ export function RetentionView({ onOpenDocument, onAuthLost }: Props) {
         </table>
       </div>
 
-      <h2 className="detail__heading mono">CLASSES ({classes.length})</h2>
+      <h2 className="detail__heading mono">{t('CLASSES ({count})', { count: classes.length })}</h2>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th>Name</th>
-              <th className="table__num">Years</th>
-              <th>Legal basis</th>
-              <th className="table__num">Documents</th>
+              <th>{t('Name')}</th>
+              <th className="table__num">{t('Years')}</th>
+              <th>{t('Legal basis')}</th>
+              <th className="table__num">{t('Documents')}</th>
               <th />
             </tr>
           </thead>
@@ -145,39 +154,39 @@ export function RetentionView({ onOpenDocument, onAuthLost }: Props) {
       <NewClass onCreate={(input) => run(() => api.createRetentionClass(input))} />
       {missing.length > 0 && (
         <div className="card">
-          <span className="field__label mono">PRESETS — CHECK THEM AGAINST YOUR OWN OBLIGATIONS</span>
+          <span className="field__label mono">{t('PRESETS — CHECK THEM AGAINST YOUR OWN OBLIGATIONS')}</span>
           {missing.map((p) => (
             <div key={p.name} className="formrow">
               <span className="field--grow">
-                {p.name} · {p.years} years
+                {t('{name} · {years} years', { name: p.name, years: p.years })}
                 <div className="detail__hint">{p.basis}</div>
               </span>
               <button className="btn btn--ghost" onClick={() => void run(() => api.createRetentionClass(p))}>
-                ADD
+                {t('ADD')}
               </button>
             </div>
           ))}
         </div>
       )}
 
-      <h2 className="detail__heading mono">DISPOSED ({disposals.length})</h2>
+      <h2 className="detail__heading mono">{t('DISPOSED ({count})', { count: disposals.length })}</h2>
       <div className="table-wrap">
         <table className="table table--tight">
           <thead>
             <tr>
-              <th>When</th>
-              <th>By</th>
-              <th>Document</th>
-              <th>Under</th>
-              <th className="table__num">Versions</th>
-              <th>Copies elsewhere</th>
+              <th>{t('When')}</th>
+              <th>{t('By')}</th>
+              <th>{t('Document')}</th>
+              <th>{t('Under')}</th>
+              <th className="table__num">{t('Versions')}</th>
+              <th>{t('Copies elsewhere')}</th>
             </tr>
           </thead>
           <tbody>
             {disposals.length === 0 && (
               <tr>
                 <td className="table__empty" colSpan={6}>
-                  NOTHING DISPOSED YET
+                  {t('NOTHING DISPOSED YET')}
                 </td>
               </tr>
             )}
@@ -189,14 +198,14 @@ export function RetentionView({ onOpenDocument, onAuthLost }: Props) {
                   #{x.document_id} · {x.matter_key}
                 </td>
                 <td>
-                  {x.retention_class} · kept until {x.retention_end}
+                  {t('{retention_class} · kept until {retention_end}', { retention_class: x.retention_class, retention_end: formatDate(x.retention_end) })}
                 </td>
                 <td className="table__num">
                   {x.versions} · {formatBytes(x.bytes)}
                 </td>
                 <td className="mono">
                   {Object.entries(x.mirrors)
-                    .map(([k, v]) => `${k}: ${v}`)
+                    .map(([k, v]) => `${COPY_OF[k] ?? k}: ${COPY_IS[v] ?? v}`)
                     .join(' · ') || '—'}
                 </td>
               </tr>
@@ -207,6 +216,10 @@ export function RetentionView({ onOpenDocument, onAuthLost }: Props) {
     </>
   );
 }
+
+// The copies PS-09 and PS-06 hold, and what became of them (server/mirror.ts).
+const COPY_OF: Record<string, string> = { search: t('search'), files: t('files') };
+const COPY_IS: Record<string, string> = { removed: t('removed'), failed: t('failed{#to delete}'), 'not configured': t('not configured') };
 
 function ClassRow({ cls, onSave, onDelete }: { cls: RetentionClass; onSave: (input: Record<string, unknown>) => Promise<void>; onDelete: () => Promise<void> }) {
   const [editing, setEditing] = useState(false);
@@ -222,11 +235,11 @@ function ClassRow({ cls, onSave, onDelete }: { cls: RetentionClass; onSave: (inp
         <td className="table__num">{cls.document_count}</td>
         <td className="table__actions">
           <button className="rowbtn" onClick={() => setEditing(true)}>
-            EDIT
+            {t('EDIT')}
           </button>
           {cls.document_count === 0 && (
             <button className="rowbtn" onClick={() => void onDelete()}>
-              DELETE
+              {t('DELETE')}
             </button>
           )}
         </td>
@@ -236,21 +249,21 @@ function ClassRow({ cls, onSave, onDelete }: { cls: RetentionClass; onSave: (inp
   return (
     <tr>
       <td>
-        <input aria-label="Name" className="field__input" value={name} onChange={(e) => setName(e.target.value)} />
+        <input aria-label={t('Name')} className="field__input" value={name} onChange={(e) => setName(e.target.value)} />
       </td>
       <td>
-        <input aria-label="Years" className="field__input" type="number" min={1} max={100} value={years} onChange={(e) => setYears(e.target.value)} />
+        <input aria-label={t('Years')} className="field__input" type="number" min={1} max={100} value={years} onChange={(e) => setYears(e.target.value)} />
       </td>
       <td>
-        <input aria-label="Legal basis" className="field__input" value={basis} onChange={(e) => setBasis(e.target.value)} />
+        <input aria-label={t('Legal basis')} className="field__input" value={basis} onChange={(e) => setBasis(e.target.value)} />
       </td>
       <td className="table__num">{cls.document_count}</td>
       <td className="table__actions">
         <button className="rowbtn" onClick={() => void onSave({ name, years: Number(years), basis }).then(() => setEditing(false))}>
-          SAVE
+          {t('SAVE')}
         </button>
         <button className="rowbtn" onClick={() => setEditing(false)}>
-          CANCEL
+          {t('CANCEL')}
         </button>
       </td>
     </tr>
@@ -271,19 +284,19 @@ function NewClass({ onCreate }: { onCreate: (input: Record<string, unknown>) => 
   return (
     <form className="card card--form formrow" onSubmit={(e) => void submit(e)}>
       <label className="field field--grow">
-        <span className="field__label mono">NEW CLASS</span>
-        <input className="field__input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Employment records" />
+        <span className="field__label mono">{t('NEW CLASS')}</span>
+        <input className="field__input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('e.g. Employment records')} />
       </label>
       <label className="field">
-        <span className="field__label mono">YEARS</span>
+        <span className="field__label mono">{t('YEARS')}</span>
         <input className="field__input" type="number" min={1} max={100} value={years} onChange={(e) => setYears(e.target.value)} />
       </label>
       <label className="field field--grow">
-        <span className="field__label mono">LEGAL BASIS</span>
-        <input className="field__input" value={basis} onChange={(e) => setBasis(e.target.value)} placeholder="the law that requires it" />
+        <span className="field__label mono">{t('LEGAL BASIS')}</span>
+        <input className="field__input" value={basis} onChange={(e) => setBasis(e.target.value)} placeholder={t('the law that requires it')} />
       </label>
       <button className="btn btn--primary" type="submit" disabled={!name.trim() || !years}>
-        ADD
+        {t('ADD')}
       </button>
     </form>
   );

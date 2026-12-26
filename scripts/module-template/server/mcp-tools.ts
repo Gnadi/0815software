@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import type { McpServerInfo, McpTool } from './mcp.js';
 import { MODULE_SLUG } from './access.js';
 
@@ -22,7 +23,7 @@ export const MCP_SERVER: McpServerInfo = {
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'items_find',
-    title: 'Einträge suchen',
+    title: msg('Search entries'),
     description: 'List the items, newest first, with their status. Archived items only when asked for.',
     route: 'GET /api/items',
     inputSchema: {
@@ -36,7 +37,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'items_get',
-    title: 'Eintrag mit Verlauf',
+    title: msg('Entry with its history'),
     description: 'One item with its full history of changes, by id from items_find.',
     route: 'GET /api/items/:id',
     inputSchema: {

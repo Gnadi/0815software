@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { inReadersLanguage } from './language.js';
 import { requestError } from './request-errors.js';
 import { peerMay, type PeerTokens } from './peer-callers.js';
 import { mountSubjectExport } from './subject-export.js';
@@ -183,6 +184,8 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
   // (docs/PLATFORM-READINESS.md, item C1).
 
   mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(documentsDir), secret: session.secret, audit: platform.audit });
+
+  app.use(['/api/summary', '/api/inbox'], inReadersLanguage);
 
   app.get('/api/summary', (req, res, next) => {
   // Only ours when a machine token is actually presented.

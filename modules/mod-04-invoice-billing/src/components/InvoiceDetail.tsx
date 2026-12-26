@@ -3,14 +3,18 @@ import { computeTotals, creditVatRounding, withVatRounding } from '../../shared/
 import type { CreditNote, InvoiceDetail as Detail, Payment, PaymentReversalKind } from '../../shared/types';
 import { api, ApiError, creditNotePdfUrl, ebInterfaceUrl, invoiceAccountPdfUrl, invoicePdfUrl, xrechnungUrl, zugferdUrl, type EInvoiceStatus } from '../api';
 import { centsToInput, fmtDate, fmtEur, fmtQty, parseEurToCents } from '../format';
+import { fieldName } from '../field-names';
 import { decimalText, parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
-import { UNITS, withUnit, type UnitCode } from '../../shared/units';
+import type { UnitCode } from '../../shared/units';
+import { saidAbout } from '../server-texts';
+import { UNIT_NAME, withUnitLabel } from '../units';
 import { PaymentBadge, StatusBadge } from './StatusBadge';
 import { Can } from '../access';
 import { OnlinePayments } from './OnlinePayments';
 import { fmtRate } from '../../shared/vat';
 import { Modal } from './Modal';
+import { t, verbatim } from '../i18n';
 
 interface Props {
   id: number;
@@ -43,7 +47,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load invoice');
+      else setError(err instanceof Error ? err.message : t('Failed to load invoice'));
     }
   }, [id, onAuthLost]);
 
@@ -63,7 +67,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
         onAuthLost();
         return;
       }
-      setActionError(err instanceof Error ? err.message : 'Request failed');
+      setActionError(err instanceof Error ? err.message : t('Request failed'));
     } finally {
       setBusy(false);
     }
@@ -89,7 +93,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
   }
 
   if (error) return <div className="resource__error mono" role="alert">{error}</div>;
-  if (!invoice) return <div className="boot mono">LOADING…</div>;
+  if (!invoice) return <div className="boot mono">{t('LOADING…')}</div>;
 
   const isDraft = invoice.status === 'draft';
   const canPay = invoice.status === 'sent';
@@ -101,31 +105,31 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
   return (
     <div>
       <button className="backlink mono" onClick={onBack}>
-        ← ALL INVOICES
+        {t('← ALL INVOICES')}
       </button>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ INV.01 · BILLING</div>
-          <h1 className="resource__title">{invoice.number ?? `Draft #${invoice.id}`}</h1>
+          <div className="resource__eyebrow mono">{t('§ INV.01 · BILLING')}</div>
+          <h1 className="resource__title">{invoice.number ?? t('Draft #{id}', { id: invoice.id })}</h1>
           <p className="resource__desc">
             <button className="linklike" onClick={() => onOpenLedger(invoice.customer_id)}>
               {invoice.customer_name}
             </button>
-            {invoice.issue_date && <> · issued {fmtDate(invoice.issue_date)}</>}
-            {invoice.due_date && <> · due {fmtDate(invoice.due_date)}</>}
+            {invoice.issue_date && <> {t('· issued {date}', { date: fmtDate(invoice.issue_date) })}</>}
+            {invoice.due_date && <> {t('· due {date}', { date: fmtDate(invoice.due_date) })}</>}
             {' · '}
             <StatusBadge status={invoice.status} overdue={invoice.overdue} />
-            {invoice.origin_reference && <> · bills {invoice.origin_reference.replace(/^mod-17-orders-delivery:/, '')}</>}
-            {invoice.replaces.length > 0 && <> · replaces {invoice.replaces.map((r) => r.number).join(', ')}</>}
+            {invoice.origin_reference && <> {t('· bills {document}', { document: invoice.origin_reference.replace(/^mod-17-orders-delivery:/, '') })}</>}
+            {invoice.replaces.length > 0 && <> {t('· replaces {numbers}', { numbers: invoice.replaces.map((r) => r.number).join(', ') })}</>}
           </p>
         </div>
         <div className="resource__actions">
           <a className="btn btn--ghost" href={invoicePdfUrl(invoice.id)} target="_blank" rel="noreferrer">
-            PDF ↓
+            {t('PDF ↓')}
           </a>
           {invoice.status === 'cancelled' && (
             <a className="btn btn--ghost" href={invoicePdfUrl(invoice.id, 'cancellation')} target="_blank" rel="noreferrer">
-              CANCELLATION PDF ↓
+              {t('CANCELLATION PDF ↓')}
             </a>
           )}
           {!isDraft && (invoice.status === 'cancelled' || invoice.paid_cents > 0) && (
@@ -134,16 +138,16 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
               href={invoiceAccountPdfUrl(invoice.id)}
               target="_blank"
               rel="noreferrer"
-              title="With what was paid, or the cancellation — for information; the PDF beside it is the invoice as it went out"
+              title={t('With what was paid, or the cancellation — for information; the PDF beside it is the invoice as it went out')}
             >
-              WITH ACCOUNT STATUS ↓
+              {t('WITH ACCOUNT STATUS ↓')}
             </a>
           )}
           {isDraft && (
             <>
               <Can>
                 <button className="btn btn--ghost" onClick={() => onEdit(invoice.id)}>
-                  EDIT
+                  {t('EDIT')}
                 </button>
               </Can>
               <Can>
@@ -151,12 +155,12 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
                   className="btn btn--ghost"
                   disabled={busy}
                   onClick={() => {
-                    if (window.confirm('Delete this draft? Drafts have no number, so nothing is lost.')) {
+                    if (window.confirm(t('Delete this draft? Drafts have no number, so nothing is lost.'))) {
                       void run(() => api.deleteDraft(invoice.id), onBack);
                     }
                   }}
                 >
-                  DELETE
+                  {t('DELETE')}
                 </button>
               </Can>
               <Can>
@@ -164,12 +168,12 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
                   className="btn btn--primary"
                   disabled={busy}
                   onClick={() => {
-                    if (window.confirm(`Send this invoice to ${invoice.customer_name} over ${fmtEur(invoice.gross_cents)}? It gets its number and can no longer be changed — only cancelled or credited.`)) {
+                    if (window.confirm(t('Send this invoice to {customer} over {amount}? It gets its number and can no longer be changed — only cancelled or credited.', { customer: invoice.customer_name, amount: fmtEur(invoice.gross_cents) }))) {
                       void run(() => api.finalize(invoice.id));
                     }
                   }}
                 >
-                  SEND — ASSIGN NUMBER →
+                  {t('SEND — ASSIGN NUMBER →')}
                 </button>
               </Can>
             </>
@@ -177,14 +181,14 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
           {canCredit && invoice.creditable.some((r) => r.base_cents > 0) && (
             <Can>
               <button className="btn btn--ghost" disabled={busy} onClick={() => setCrediting(true)}>
-                CREDIT NOTE
+                {t('CREDIT NOTE')}
               </button>
             </Can>
           )}
           {canCancel && (
             <Can>
               <button className="btn btn--ghost" disabled={busy} onClick={() => setCancelling(true)}>
-                CANCEL INVOICE
+                {t('CANCEL INVOICE')}
               </button>
             </Can>
           )}
@@ -195,53 +199,52 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
 
       {invoice.status === 'cancelled' && (
         <div className="resource__error mono" role="alert">
-          CANCELLED {invoice.cancelled_on ? fmtDate(invoice.cancelled_on) : ''} — {invoice.cancellation_reason}
-          {' · '}the number {invoice.number} is kept; issue a new invoice for corrections.
+          {t('CANCELLED {date} — {reason} · the number {number} is kept; issue a new invoice for corrections.', { date: invoice.cancelled_on ? fmtDate(invoice.cancelled_on) : '', reason: invoice.cancellation_reason, number: invoice.number })}
         </div>
       )}
 
       <div className="stat-row">
         <div className="stat">
-          <div className="stat__label mono">NET</div>
+          <div className="stat__label mono">{t('NET')}</div>
           <div className="stat__value">{fmtEur(invoice.net_cents)}</div>
         </div>
         <div className="stat">
-          <div className="stat__label mono">VAT</div>
+          <div className="stat__label mono">{t('VAT')}</div>
           <div className="stat__value">{fmtEur(invoice.vat_cents)}</div>
         </div>
         <div className="stat stat--total">
-          <div className="stat__label mono">GROSS</div>
+          <div className="stat__label mono">{t('GROSS')}</div>
           <div className="stat__value">{fmtEur(invoice.gross_cents)}</div>
         </div>
         {invoice.credited_cents > 0 && (
           <div className="stat">
-            <div className="stat__label mono">CREDITED</div>
+            <div className="stat__label mono">{t('CREDITED')}</div>
             <div className="stat__value">{fmtEur(-invoice.credited_cents)}</div>
           </div>
         )}
         <div className="stat">
-          <div className="stat__label mono">PAID</div>
+          <div className="stat__label mono">{t('PAID')}</div>
           <div className="stat__value">{fmtEur(invoice.paid_cents)}</div>
         </div>
         {canPay && (
           <div className="stat">
-            <div className="stat__label mono">OPEN</div>
+            <div className="stat__label mono">{t('OPEN')}</div>
             <div className="stat__value">{fmtEur(invoice.open_cents)}</div>
           </div>
         )}
       </div>
 
-      <div className="section-title mono">LINE ITEMS</div>
+      <div className="section-title mono">{t('LINE ITEMS')}</div>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">POS</th>
-              <th className="mono">DESCRIPTION</th>
-              <th className="mono" style={{ textAlign: 'right' }}>QTY</th>
-              <th className="mono" style={{ textAlign: 'right' }}>UNIT PRICE</th>
-              <th className="mono" style={{ textAlign: 'right' }}>VAT</th>
-              <th className="mono" style={{ textAlign: 'right' }}>NET</th>
+              <th className="mono">{t('POS')}</th>
+              <th className="mono">{t('DESCRIPTION')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('QTY')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('UNIT PRICE')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('VAT')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('NET')}</th>
             </tr>
           </thead>
           <tbody>
@@ -249,9 +252,9 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
               <tr key={line.id}>
                 <td className="mono table__id">{line.position}</td>
                 <td>{line.description}</td>
-                <td className="table__num mono" style={{ textAlign: 'right' }}>{withUnit(fmtQty(line.quantity), line.unit)}</td>
+                <td className="table__num mono" style={{ textAlign: 'right' }}>{withUnitLabel(fmtQty(line.quantity), line.unit)}</td>
                 <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(line.unit_price_cents)}</td>
-                <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtRate(line.vat_rate)}%</td>
+                <td className="table__num mono" style={{ textAlign: 'right' }}>{t('{rate}%', { rate: fmtRate(line.vat_rate) })}</td>
                 <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(line.net_cents)}</td>
               </tr>
             ))}
@@ -259,25 +262,25 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
         </table>
       </div>
 
-      <div className="section-title mono">VAT SUMMARY</div>
+      <div className="section-title mono">{t('VAT SUMMARY')}</div>
       <div className="totals">
         {invoice.vat_breakdown.map((r) => (
           <div key={r.rate} className="totals__row mono">
             <span>
-              {fmtRate(r.rate)}% OF {fmtEur(r.base_cents)}
+              {t('{rate}% OF {base}', { rate: fmtRate(r.rate), base: fmtEur(r.base_cents) })}
             </span>
             <span className="table__num">{fmtEur(r.vat_cents)}</span>
           </div>
         ))}
         <div className="totals__row totals__row--gross mono">
-          <span>GROSS</span>
+          <span>{t('GROSS')}</span>
           <span className="table__num">{fmtEur(invoice.gross_cents)}</span>
         </div>
       </div>
 
       {invoice.note && (
         <>
-          <div className="section-title mono">NOTE</div>
+          <div className="section-title mono">{t('NOTE')}</div>
           <p className="resource__desc">{invoice.note}</p>
         </>
       )}
@@ -285,41 +288,41 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
       {(invoice.delivery_date || invoice.period_start || invoice.buyer_reference || invoice.tax_exemption_category) && (
         <p className="resource__desc mono">
           {invoice.period_start && invoice.period_end && (
-            <>SERVICE PERIOD {fmtDate(invoice.period_start)} – {fmtDate(invoice.period_end)} · </>
+            <>{t('SERVICE PERIOD {from} – {to} ·', { from: fmtDate(invoice.period_start), to: fmtDate(invoice.period_end) })} </>
           )}
-          {invoice.delivery_date && <>SERVICE DATE {fmtDate(invoice.delivery_date)} · </>}
-          {invoice.buyer_reference && <>BUYER REF {invoice.buyer_reference} · </>}
+          {invoice.delivery_date && <>{t('SERVICE DATE {date} ·', { date: fmtDate(invoice.delivery_date) })} </>}
+          {invoice.buyer_reference && <>{t('BUYER REF {reference} ·', { reference: invoice.buyer_reference })} </>}
           {invoice.tax_exemption_category && (
-            <>0 % VAT: {invoice.tax_exemption_category}{invoice.tax_exemption_reason ? ` — ${invoice.tax_exemption_reason}` : ''}</>
+            <>{t('0 % VAT: {category}', { category: [invoice.tax_exemption_category, invoice.tax_exemption_reason].filter(Boolean).join(' — ') })}</>
           )}
         </p>
       )}
 
       {einvoice && !einvoice.available && (
         <>
-          <div className="section-title mono">E-INVOICE · BEFORE SENDING</div>
+          <div className="section-title mono">{t('E-INVOICE · BEFORE SENDING')}</div>
           <DraftEInvoicePanel status={einvoice} />
         </>
       )}
 
       {einvoice?.available && (
         <>
-          <div className="section-title mono">E-INVOICE · XRECHNUNG / ZUGFERD / EBINTERFACE</div>
+          <div className="section-title mono">{t('E-INVOICE · XRECHNUNG / ZUGFERD / EBINTERFACE')}</div>
           <EInvoicePanel id={invoice.id} status={einvoice} creditNotes={invoice.credit_notes} />
         </>
       )}
 
       {invoice.credit_notes.length > 0 && (
         <>
-          <div className="section-title mono">CREDIT NOTES</div>
+          <div className="section-title mono">{t('CREDIT NOTES')}</div>
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th className="mono">NUMBER</th>
-                  <th className="mono">DATE</th>
-                  <th className="mono">REASON</th>
-                  <th className="mono" style={{ textAlign: 'right' }}>GROSS</th>
+                  <th className="mono">{t('NUMBER')}</th>
+                  <th className="mono">{t('DATE')}</th>
+                  <th className="mono">{t('REASON')}</th>
+                  <th className="mono" style={{ textAlign: 'right' }}>{t('GROSS')}</th>
                   <th />
                 </tr>
               </thead>
@@ -334,7 +337,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
                     <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(n.gross_cents)}</td>
                     <td className="table__rowactions">
                       <a className="rowbtn mono" href={creditNotePdfUrl(invoice.id, n.id)} target="_blank" rel="noreferrer">
-                        PDF ↓
+                        {t('PDF ↓')}
                       </a>
                     </td>
                   </tr>
@@ -348,15 +351,15 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
       {!isDraft && (
         <>
           <div className="section-title mono">
-            PAYMENTS · <PaymentBadge status={invoice.payment_status} />
+            {t('PAYMENTS ·')} <PaymentBadge status={invoice.payment_status} />
           </div>
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th className="mono">DATE</th>
-                  <th className="mono" style={{ textAlign: 'right' }}>AMOUNT</th>
-                  <th className="mono">NOTE</th>
+                  <th className="mono">{t('DATE')}</th>
+                  <th className="mono" style={{ textAlign: 'right' }}>{t('AMOUNT')}</th>
+                  <th className="mono">{t('NOTE')}</th>
                   <th />
                 </tr>
               </thead>
@@ -364,14 +367,14 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
                 {invoice.payments.map((p) => (
                   <Fragment key={p.id}>
                     <tr>
-                      <td className="mono table__id">{p.date}</td>
+                      <td className="mono table__id">{fmtDate(p.date)}</td>
                       <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(p.amount_cents)}</td>
                       <td className="note-cell">{p.note}</td>
                       <td style={{ textAlign: 'right' }}>
                         {leftOf(p) > 0 && (
                           <Can level="manage">
                             <button className="linklike" type="button" onClick={() => setReversing(p)}>
-                              Take back
+                              {t('Take back')}
                             </button>
                           </Can>
                         )}
@@ -379,7 +382,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
                     </tr>
                     {p.reversals.map((r) => (
                       <tr key={`r${r.id}`}>
-                        <td className="mono table__id">{r.date}</td>
+                        <td className="mono table__id">{fmtDate(r.date)}</td>
                         <td className="table__num mono" style={{ textAlign: 'right' }}>−{fmtEur(r.amount_cents)}</td>
                         <td className="note-cell" colSpan={2}>
                           {REVERSAL_LABELS[r.kind]}: {r.reason} ({r.actor})
@@ -391,7 +394,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
                 {invoice.payments.length === 0 && (
                   <tr>
                     <td className="table__empty mono" colSpan={4}>
-                      NO PAYMENTS RECORDED
+                      {t('NO PAYMENTS RECORDED')}
                     </td>
                   </tr>
                 )}
@@ -404,12 +407,12 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
               <form className="receive-bar" onSubmit={submitPayment}>
                 <label className="field">
                   <span className="field__label mono">
-                    AMOUNT € <span className="field__req">*</span>
+                    {t('AMOUNT €')} <span className="field__req">*</span>
                   </span>
                   <DecimalInput money required className="field__input receive-input" placeholder="0,00" value={payAmount} onText={setPayAmount} />
                 </label>
                 <label className="field">
-                  <span className="field__label mono">DATE</span>
+                  <span className="field__label mono">{t('DATE')}</span>
                   <input
                     className="field__input"
                     type="date"
@@ -418,13 +421,13 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
                   />
                 </label>
                 <label className="field" style={{ minWidth: 220 }}>
-                  <span className="field__label mono">NOTE</span>
+                  <span className="field__label mono">{t('NOTE')}</span>
                   <input className="field__input" value={payNote} onChange={(e) => setPayNote(e.target.value)} />
                 </label>
                 <button className="btn btn--primary" type="submit" disabled={busy || !payAmount}>
-                  RECORD PAYMENT →
+                  {t('RECORD PAYMENT →')}
                 </button>
-                <span className="receive-bar__hint mono">OVERPAYMENT IS REJECTED — {fmtEur(invoice.open_cents)} OPEN</span>
+                <span className="receive-bar__hint mono">{t('OVERPAYMENT IS REJECTED — {amount} OPEN', { amount: fmtEur(invoice.open_cents) })}</span>
               </form>
             </Can>
           )}
@@ -460,15 +463,14 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
               void run(() => api.cancel(invoice.id, cancelReason), () => setCancelling(false));
             }}
           >
-            <div className="modal__eyebrow mono">CANCEL {invoice.number}</div>
-            <h2 className="modal__title">Cancel invoice</h2>
+            <div className="modal__eyebrow mono">{t('CANCEL {number}{#void}', { number: invoice.number })}</div>
+            <h2 className="modal__title">{t('Cancel invoice')}</h2>
             <p className="resource__desc" style={{ marginBottom: 16 }}>
-              The number {invoice.number} is kept forever — cancellation is a status, not a deletion.
-              Issue a new invoice for a correction.
+              {t('The number {number} is kept forever — cancellation is a status, not a deletion. Issue a new invoice for a correction.', { number: invoice.number })}
             </p>
             <label className="field" style={{ marginBottom: 20 }}>
               <span className="field__label mono">
-                REASON <span className="field__req">*</span>
+                {t('REASON')} <span className="field__req">*</span>
               </span>
               <input
                 className="field__input"
@@ -479,10 +481,10 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
             </label>
             <div className="modal__actions">
               <button className="btn btn--ghost" type="button" onClick={() => setCancelling(false)}>
-                KEEP INVOICE
+                {t('KEEP INVOICE')}
               </button>
               <button className="btn btn--primary" type="submit" disabled={busy || !cancelReason.trim()}>
-                CANCEL INVOICE →
+                {t('CANCEL INVOICE →')}
               </button>
             </div>
           </form>
@@ -493,9 +495,9 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
 }
 
 const FORMAT_LABELS = {
-  xrechnung: 'XRECHNUNG (XML)',
-  zugferd: 'ZUGFERD (PDF/A-3)',
-  ebinterface: 'EBINTERFACE 6.1 (XML)',
+  xrechnung: t('XRECHNUNG (XML)'),
+  zugferd: t('ZUGFERD (PDF/A-3)'),
+  ebinterface: t('EBINTERFACE 6.1 (XML)'),
 } as const;
 
 function ProblemList({ problems }: { problems: { term: string; field: string; message: string }[] }) {
@@ -503,7 +505,7 @@ function ProblemList({ problems }: { problems: { term: string; field: string; me
     <ul className="note-cell" style={{ margin: '6px 0 0', paddingLeft: 18, textTransform: 'none' }}>
       {problems.map((p) => (
         <li key={`${p.term}-${p.field}`}>
-          {p.term}: {p.message} <span className="table__id">({p.field})</span>
+          {p.term}: {saidAbout(p.message)} <span className="table__id">({fieldName(p.field)})</span>
         </li>
       ))}
     </ul>
@@ -523,10 +525,10 @@ function DraftEInvoicePanel({ status }: { status: Extract<EInvoiceStatus, { avai
       <div className="totals__row mono">
         <span className="table__id" style={{ textTransform: 'none' }}>
           {required
-            ? `This customer receives ${FORMAT_LABELS[required]}: sending is refused until it is complete.`
+            ? t('This customer receives {format}: sending is refused until it is complete.', { format: FORMAT_LABELS[required] })
             : status.format === 'none'
-              ? 'This customer receives no e-invoice; nothing is checked when sending.'
-              : 'No e-invoice format is set for this customer, so nothing is checked when sending. Set one on the customer if they need an e-invoice.'}
+              ? t('This customer receives no e-invoice; nothing is checked when sending.')
+              : t('No e-invoice format is set for this customer, so nothing is checked when sending. Set one on the customer if they need an e-invoice.')}
         </span>
       </div>
       {(Object.keys(FORMAT_LABELS) as (keyof typeof FORMAT_LABELS)[]).map((key) => {
@@ -535,10 +537,10 @@ function DraftEInvoicePanel({ status }: { status: Extract<EInvoiceStatus, { avai
           <div key={key} className="totals__row mono" style={{ alignItems: 'flex-start', gap: 16 }}>
             <span>
               {FORMAT_LABELS[key]}
-              {key === required && ' · REQUIRED'}
+              {key === required && ` · ${t('REQUIRED')}`}
               {problems.length > 0 && <ProblemList problems={problems} />}
             </span>
-            <span className="table__id">{problems.length === 0 ? 'READY' : `${problems.length} MISSING`}</span>
+            <span className="table__id">{problems.length === 0 ? t('READY') : t('{count} MISSING', { count: problems.length })}</span>
           </div>
         );
       })}
@@ -576,17 +578,17 @@ function EInvoicePanel({
           <div key={key} className="totals__row mono" style={{ alignItems: 'flex-start', gap: 16 }}>
             <span>
               {FORMAT_LABELS[key]}
-              {key === status.format && ' · CUSTOMER FORMAT'}
+              {key === status.format && ` · ${t('CUSTOMER FORMAT')}`}
               {problems.length > 0 && !delivered && <ProblemList problems={problems} />}
             </span>
             {problems.length === 0 || delivered ? (
               <span style={{ display: 'flex', gap: 8 }}>
                 <a className="btn btn--ghost" href={url(id)}>
-                  INVOICE ↓
+                  {t('INVOICE ↓')}
                 </a>
                 {status.cancellation && (
                   <a className="btn btn--ghost" href={url(id, 'cancellation')}>
-                    CANCELLATION ↓
+                    {t('CANCELLATION ↓')}
                   </a>
                 )}
                 {creditNotes.map((n) => (
@@ -596,7 +598,7 @@ function EInvoicePanel({
                 ))}
               </span>
             ) : (
-              <span className="table__id">{problems.length} MISSING</span>
+              <span className="table__id">{t('{count} MISSING', { count: problems.length })}</span>
             )}
           </div>
         );
@@ -605,26 +607,25 @@ function EInvoicePanel({
         (Object.keys(FORMAT_LABELS) as (keyof typeof FORMAT_LABELS)[]).some((k) => status.problems[k].length > 0) && (
           <div className="totals__row mono">
             <span className="table__id" style={{ textTransform: 'none' }}>
-              Frozen at issue: the missing fields cannot be added to this invoice any more. If the customer needs that
-              format, cancel the invoice and send a new one once the master data is complete.
+              {t('Frozen at issue: the missing fields cannot be added to this invoice any more. If the customer needs that format, cancel the invoice and send a new one once the master data is complete.')}
             </span>
           </div>
         )}
       {!status.parties_frozen && (
         <div className="totals__row mono">
           <span className="table__id">
-            Issued before e-invoicing existed: seller and customer are read from today’s master data.
+            {t('Issued before e-invoicing existed: seller and customer are read from today’s master data.')}
           </span>
         </div>
       )}
       {status.issued.length > 0 && (
         <div className="totals__row mono" style={{ alignItems: 'flex-start' }}>
           <span className="table__id" style={{ textTransform: 'none' }}>
-            Sent as stored — each file is kept as first downloaded:
+            {t('Sent as stored — each file is kept as first downloaded:')}
             <ul className="note-cell" style={{ margin: '6px 0 0', paddingLeft: 18 }}>
               {status.issued.map((d) => (
                 <li key={`${d.document}-${d.format}`}>
-                  {d.filename} · {fmtDate(d.created_at)} · {d.created_by} · SHA-256 {d.sha256.slice(0, 16)}…
+                  {d.filename} · {fmtDate(d.created_at)} · {d.created_by} · {verbatim('SHA-256')} {d.sha256.slice(0, 16)}…
                 </li>
               ))}
             </ul>
@@ -646,8 +647,8 @@ interface CreditLine {
 }
 
 const REVERSAL_LABELS: Record<PaymentReversalKind, string> = {
-  correction: 'Recorded wrongly',
-  returned: 'Money went back',
+  correction: t('Recorded wrongly'),
+  returned: t('Money went back'),
 };
 
 /** What of a payment is not taken back yet. */
@@ -680,10 +681,10 @@ function ReversalForm({
           if (cents !== null) onSubmit({ kind, amount_cents: cents, date, reason: reason.trim() });
         }}
       >
-        <div className="modal__eyebrow mono">PAYMENT OF {payment.date}</div>
-        <h2 className="modal__title">Take payment back</h2>
+        <div className="modal__eyebrow mono">{t('PAYMENT OF {date}', { date: fmtDate(payment.date) })}</div>
+        <h2 className="modal__title">{t('Take payment back')}</h2>
         <p className="resource__desc" style={{ marginBottom: 16 }}>
-          The payment of {fmtEur(payment.amount_cents)} stays on record; what is taken back is written beside it and is open again.
+          {t('The payment of {amount} stays on record; what is taken back is written beside it and is open again.', { amount: fmtEur(payment.amount_cents) })}
         </p>
         {(['correction', 'returned'] as const).map((k) => (
           <label key={k} style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 8 }}>
@@ -696,33 +697,33 @@ function ReversalForm({
                 setDate(k === 'correction' ? payment.date : '');
               }}
             />
-            <span>{k === 'correction' ? 'Recorded wrongly — this money never arrived for this invoice' : 'The money went back — returned direct debit, refund'}</span>
+            <span>{k === 'correction' ? t('Recorded wrongly — this money never arrived for this invoice') : t('The money went back — returned direct debit, refund')}</span>
           </label>
         ))}
         <div className="editor__meta" style={{ marginTop: 12 }}>
           <label className="field">
             <span className="field__label mono">
-              AMOUNT € <span className="field__req">*</span>
+              {t('AMOUNT €')} <span className="field__req">*</span>
             </span>
             <DecimalInput money required value={amount} onText={setAmount} />
           </label>
           <label className="field">
-            <span className="field__label mono">DATE</span>
+            <span className="field__label mono">{t('DATE')}</span>
             <input className="field__input" type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
           </label>
         </div>
         <label className="field" style={{ margin: '12px 0 20px' }}>
           <span className="field__label mono">
-            REASON <span className="field__req">*</span>
+            {t('REASON')} <span className="field__req">*</span>
           </span>
           <input className="field__input" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} />
         </label>
         <div className="modal__actions">
           <button className="btn btn--ghost" type="button" onClick={onClose}>
-            KEEP PAYMENT
+            {t('KEEP PAYMENT')}
           </button>
           <button className="btn btn--primary" type="submit" disabled={busy || !reason.trim() || !amount}>
-            TAKE BACK →
+            {t('TAKE BACK →')}
           </button>
         </div>
       </form>
@@ -792,15 +793,13 @@ function CreditNoteForm({
           });
         }}
       >
-        <div className="modal__eyebrow mono">CREDIT NOTE ON {invoice.number}</div>
-        <h2 className="modal__title">Partial credit note</h2>
+        <div className="modal__eyebrow mono">{t('CREDIT NOTE ON {number}', { number: invoice.number })}</div>
+        <h2 className="modal__title">{t('Partial credit note')}</h2>
         <p className="resource__desc" style={{ marginBottom: 16 }}>
-          Its own document with its own number, issued at once and never changed. Still creditable:{' '}
-          {invoice.creditable
+          {t('Its own document with its own number, issued at once and never changed. Still creditable: {amounts}.', { amounts: invoice.creditable
             .filter((r) => r.base_cents > 0)
-            .map((r) => `${fmtEur(r.base_cents)} net at ${fmtRate(r.rate)} %`)
-            .join(' · ')}
-          .
+            .map((r) => t('{amount} net at {rate} %', { amount: fmtEur(r.base_cents), rate: fmtRate(r.rate) }))
+            .join(' · ') })}
         </p>
         {lines.map((line, i) => (
           <div key={i} className="inv-line">
@@ -809,39 +808,39 @@ function CreditNoteForm({
               <input className="field__input" value={line.description} disabled={!line.include} onChange={(e) => setLine(i, { description: e.target.value })} />
             </label>
             <label className="field">
-              <span className="field__label mono">QTY</span>
+              <span className="field__label mono">{t('QTY')}</span>
               <DecimalInput required value={line.quantity} disabled={!line.include} onText={(quantity) => setLine(i, { quantity })} />
             </label>
-            <span className="mono table__id">{UNITS[line.unit].name}</span>
+            <span className="mono table__id">{UNIT_NAME[line.unit]}</span>
             <label className="field">
-              <span className="field__label mono">UNIT PRICE €</span>
+              <span className="field__label mono">{t('UNIT PRICE €')}</span>
               <DecimalInput money required value={line.unitPrice} disabled={!line.include} onText={(unitPrice) => setLine(i, { unitPrice })} />
             </label>
-            <span className="mono table__id">{fmtRate(line.vatRate)}%</span>
+            <span className="mono table__id">{t('{rate}%', { rate: fmtRate(line.vatRate) })}</span>
           </div>
         ))}
         <div className="editor__meta" style={{ marginTop: 12 }}>
           <label className="field editor__note">
             <span className="field__label mono">
-              REASON <span className="field__req">*</span>
+              {t('REASON')} <span className="field__req">*</span>
             </span>
-            <input className="field__input" value={reason} placeholder="e.g. 2 units returned" onChange={(e) => setReason(e.target.value)} />
+            <input className="field__input" value={reason} placeholder={t('e.g. 2 units returned')} onChange={(e) => setReason(e.target.value)} />
           </label>
           <label className="field">
-            <span className="field__label mono">DATE</span>
-            <input className="field__input" type="date" value={date} title="Empty → today" onChange={(e) => setDate(e.target.value)} />
+            <span className="field__label mono">{t('DATE')}</span>
+            <input className="field__input" type="date" value={date} title={t('Empty → today')} onChange={(e) => setDate(e.target.value)} />
           </label>
         </div>
         <div className="totals__row totals__row--gross mono">
-          <span>CREDIT GROSS</span>
+          <span>{t('CREDIT GROSS')}</span>
           <span className="table__num">{fmtEur(totals.gross_cents)}</span>
         </div>
         <div className="modal__actions">
           <button className="btn btn--ghost" type="button" onClick={onClose}>
-            CANCEL
+            {t('CANCEL')}
           </button>
           <button className="btn btn--primary" type="submit" disabled={busy || !reason.trim() || chosen.length === 0}>
-            ISSUE CREDIT NOTE →
+            {t('ISSUE CREDIT NOTE →')}
           </button>
         </div>
       </form>

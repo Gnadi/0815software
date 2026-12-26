@@ -117,7 +117,8 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
         // check, and surfaced as an opaque 500 — pointing the operator at this
         // module when the problem is the one it was calling. 502 with the
         // reason is the same answer a non-OK response already produced.
-        throw new OfferFetchError(502, `The offer source is unreachable: ${err instanceof Error ? err.message : String(err)}`);
+        const reason = err instanceof Error ? err.message : String(err);
+        throw new OfferFetchError(502, `The offer source is unreachable: ${reason}`);
       }
       const text = await res.text();
       let parsed: unknown;

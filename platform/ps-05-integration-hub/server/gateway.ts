@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { nowIso } from './auth.js';
 import { decrypt, encrypt } from './crypto.js';
+import { said, t } from './language.js';
 import { DomainError, fail } from './errors.js';
 import type { FieldError } from '../shared/types.js';
 import type { FetchLike } from './proxy.js';
@@ -248,7 +249,7 @@ export const callbackUrl = (selfBaseUrl: string) => `${selfBaseUrl.replace(/\/$/
 export function clientDocument(selfBaseUrl: string): Record<string, unknown> {
   return {
     client_id: clientDocumentUrl(selfBaseUrl),
-    client_name: '0815software Integrationen',
+    client_name: t('0815software Integrations'),
     redirect_uris: [callbackUrl(selfBaseUrl)],
     grant_types: ['authorization_code', 'refresh_token'],
     response_types: ['code'],
@@ -294,6 +295,13 @@ function latestVersion(db: Database.Database, id: number): { version: number; de
 }
 
 /** For the screens: never a secret, never a token. */
+/**
+ * An action as people read it. The title is translated on the way out only:
+ * what is stored and hashed stays English, or a company that changes its
+ * language would find every approved connector locked as changed.
+ */
+export const shownAction = <A extends { title: string }>(action: A): A => ({ ...action, title: said(action.title) });
+
 export function mapConnector(db: Database.Database, row: ConnectorRow, now: number) {
   const settings = settingsOf(row);
   const version = latestVersion(db, row.id);
@@ -313,9 +321,9 @@ export function mapConnector(db: Database.Database, row: ConnectorRow, now: numb
     requested_by: row.requested_by,
     settings: { ...settings, auth_mode: settings.auth_mode ?? defaultAuthMode(row), daily_limit: settings.daily_limit ?? defaultDailyLimit(row) },
     has_secret: row.secret_encrypted !== null,
-    discovered: row.discovered ? (JSON.parse(row.discovered) as OfferedAction[]) : null,
+    discovered: row.discovered ? (JSON.parse(row.discovered) as OfferedAction[]).map(shownAction) : null,
     discovered_at: row.discovered_at,
-    version: version && { version: version.version, hash: version.hash, approved_by: version.approved_by, approved_at: version.approved_at, definition: version.definition },
+    version: version && { version: version.version, hash: version.hash, approved_by: version.approved_by, approved_at: version.approved_at, definition: { ...version.definition, actions: version.definition.actions.map(shownAction) } },
     accounts,
     calls_today: callsToday(db, row.id, now),
     created_at: row.created_at,
@@ -920,14 +928,14 @@ export function catalogue(deps: GatewayDeps, person: string | null) {
     const settings = settingsOf(row);
     const mode = settings.auth_mode ?? defaultAuthMode(row);
     let ready = row.status === 'active';
-    let reason = row.status === 'changed' ? 'Der Server hat sich geändert — die Freigabe wird geprüft.' : null;
+    let reason = row.status === 'changed' ? t('The server changed. Its approval is being checked.') : null;
     if (ready && person && mode === 'person' && !db.prepare('SELECT 1 FROM gateway_accounts WHERE connector_id = ? AND person = ?').get(row.id, person)) {
       ready = false;
-      reason = 'Eigenes Konto noch nicht verbunden.';
+      reason = t('Your own account is not connected yet.');
     }
     if (ready && person && mode === 'company' && !(settings.allowed_people ?? []).includes(person)) {
       ready = false;
-      reason = 'Für den Firmenzugang nicht freigegeben.';
+      reason = t('Not approved to use the company’s access.');
     }
     return version.definition.actions.map((a) => ({
       connector_id: row.id,
@@ -937,7 +945,7 @@ export function catalogue(deps: GatewayDeps, person: string | null) {
       version: version.version,
       action: `${row.prefix}.${a.name}`,
       name: a.name,
-      title: a.title,
+      title: said(a.title),
       // Only the approved text reaches a model.
       description: a.description,
       input_schema: a.input_schema,

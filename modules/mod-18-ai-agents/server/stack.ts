@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { appendOnly } from './append-only.js';
 import type { Express, NextFunction, Request, Response } from 'express';
 import { accessLevelFor, isAccessLevel, type AccessLevel, type AccessRule, type AccessTokenVerdict, type OAuthGrant } from '@0815software/platform-clients';
+import { msg } from '../shared/i18n.js';
 import { MCP_PROTOCOL_VERSIONS, ROLES_META, validate, type JsonSchema } from './mcp.js';
 import { ModuleError, rpc, seal, stackClient, unseal, type Delegator, type FetchLike, type McpTool, type ModuleLink } from './connectors.js';
 
@@ -172,14 +173,14 @@ class RpcError extends Error {
 const AGGREGATES = [
   {
     name: 'whats_waiting',
-    title: 'Was wartet auf mich?',
+    title: 'What waits for me?',
     description:
       'What waits for the calling person across all modules — approvals, assigned tickets, overdue items — module by module, soonest first. Start here when asked "what is on my plate" or "what do I have to do".',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     name: 'search',
-    title: 'Überall suchen',
+    title: 'Search everywhere',
     description:
       'Search every module at once for a word, number or name: products, customers, invoices, deals, tickets, offers. Returns hits grouped by module with ids to look up in detail with that module’s own tools.',
     inputSchema: {
@@ -191,7 +192,7 @@ const AGGREGATES = [
   },
   {
     name: 'customer_overview',
-    title: 'Alles zu einem Kunden',
+    title: 'Everything about a customer',
     description:
       'Everything about one customer across modules — open offers, invoices, deals, support tickets — by the customer’s name. Matches by name, so check that the hits are the customer you mean.',
     inputSchema: {
@@ -230,10 +231,10 @@ export function mountStack(app: Express, options: StackOptions): void {
   /** Why the address does not answer, in words for the admin; none when it does. */
   const blockers = (): string[] => {
     const out: string[] = [];
-    if (!options.allowed) out.push('Der Betrieb hat MCP für diese Installation abgeschaltet (MCP_ALLOWED=false).');
-    if (!mcpSettings().enabled) out.push('Der MCP-Server dieses Moduls ist aus — weiter unten mit „Switch MCP on“ einschalten.');
-    if (!options.publicUrl) out.push('MCP_PUBLIC_URL ist nicht gesetzt: die Adresse, unter der KI-Apps diesen Server erreichen.');
-    if (!options.verify || !delegator || !options.authorizationServer) out.push('PS-01 Identity ist nicht angebunden (IDENTITY_URL, IDENTITY_ORG, PLATFORM_SERVICE_TOKEN).');
+    if (!options.allowed) out.push(msg('The operator has switched MCP off for this installation (MCP_ALLOWED=false).'));
+    if (!mcpSettings().enabled) out.push(msg('This module’s MCP server is off — switch it on further down with “Switch MCP on”.'));
+    if (!options.publicUrl) out.push(msg('MCP_PUBLIC_URL is not set: the address at which AI apps reach this server.'));
+    if (!options.verify || !delegator || !options.authorizationServer) out.push(msg('PS-01 Identity is not connected (IDENTITY_URL, IDENTITY_ORG, PLATFORM_SERVICE_TOKEN).'));
     return out;
   };
 
@@ -446,7 +447,7 @@ export function mountStack(app: Express, options: StackOptions): void {
         case 'initialize': {
           const version = MCP_PROTOCOL_VERSIONS.find((v) => v === p.protocolVersion) ?? MCP_PROTOCOL_VERSIONS[0];
           return reply(id, {
-            result: { protocolVersion: version, capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'stack', title: 'Firmensoftware', version: '1.0.0' }, instructions: INSTRUCTIONS },
+            result: { protocolVersion: version, capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'stack', title: 'Company software', version: '1.0.0' }, instructions: INSTRUCTIONS },
           });
         }
         case 'ping':
@@ -522,7 +523,7 @@ export function mountStack(app: Express, options: StackOptions): void {
       authorization_servers: [options.authorizationServer],
       scopes_supported: ['mcp:read'],
       bearer_methods_supported: ['header'],
-      resource_name: 'Firmensoftware',
+      resource_name: 'Company software',
     });
   });
   app.post(STACK_PATH, (req: Request, res: Response, next: NextFunction) => {

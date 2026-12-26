@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import type { InboxItem } from '../shared/summary.js';
 import type { People } from './people.js';
+import { said } from './language.js';
 import { consume } from './watch.js';
 import { watchProposals } from './proposals.js';
 
@@ -50,10 +51,10 @@ export function collectInbox(db: Database.Database, person: string, _level: Acce
     )
     .all(person) as { id: number; title: string; created_at: string; agent: string; status: 'proposed' | 'unknown' }[];
   const items: InboxItem[] = [
-    ...waiting.map((p) => ({ id: `proposal-${p.id}`, kind: 'proposal', title: `${p.status === 'unknown' ? 'Ausgang unbekannt — bitte prüfen' : 'Vorschlag wartet'}: ${p.title}`, detail: p.agent, at: p.created_at, href: `/#proposal?id=${p.id}`, tone: 'warn' as const })),
-    ...paused.map((r) => ({ id: `paused-${r.id}`, kind: 'paused', title: `Lauf pausiert: ${r.title}`, detail: 'Wartet auf dich im Browser — zurückgeben oder fortsetzen', at: r.created_at, href: `/#run?id=${r.id}`, tone: 'warn' as const })),
-    ...failed.map((r) => ({ id: `run-${r.id}`, kind: 'failed', title: `Lauf fehlgeschlagen: ${r.title}`, detail: r.reason, at: r.created_at, href: `/#run?id=${r.id}`, tone: 'bad' as const })),
-    ...newer.map((e) => ({ id: `version-${e.id}`, kind: 'new_version', title: `Neue Fassung verfügbar: ${e.title}`, detail: `Version ${e.version}`, at: e.updated_at, href: '/#mine', tone: 'warn' as const })),
+    ...waiting.map((p) => ({ id: `proposal-${p.id}`, kind: 'proposal', title: p.status === 'unknown' ? `Outcome unknown, please check: ${p.title}` : `Proposal waiting: ${p.title}`, detail: p.agent, at: p.created_at, href: `/#proposal?id=${p.id}`, tone: 'warn' as const })),
+    ...paused.map((r) => ({ id: `paused-${r.id}`, kind: 'paused', title: `Run paused: ${r.title}`, detail: 'Waits for you in the browser — give it back or resume the run', at: r.created_at, href: `/#run?id=${r.id}`, tone: 'warn' as const })),
+    ...failed.map((r) => ({ id: `run-${r.id}`, kind: 'failed', title: `Run failed: ${r.title}`, detail: r.reason, at: r.created_at, href: `/#run?id=${r.id}`, tone: 'bad' as const })),
+    ...newer.map((e) => ({ id: `version-${e.id}`, kind: 'new_version', title: `New version available: ${e.title}`, detail: `Version ${e.version}`, at: e.updated_at, href: '/#mine', tone: 'warn' as const })),
   ];
   return { count: items.length, items };
 }
@@ -95,9 +96,25 @@ export function watchModule(db: Database.Database, people: People): void {
       recipients: [run.person],
       // Lock-screen safe: the agent's title can name a customer.
       title: failed ? 'An agent run failed' : 'An agent wrote a report',
-      detail: failed ? `${run.title}: ${e.reason ?? 'failed'}` : run.title,
+      // The reason in the company's language here: behind the agent's title nothing would recognise it.
+      detail: failed ? `${run.title}: ${said(e.reason ?? 'failed')}` : run.title,
       href: failed || run.report === null ? `/#run?id=${e.run_id}` : `/#report?id=${run.report}`,
       key: `run-${e.run_id}-${e.type}`,
     });
+  });
+}
+
+/** The browser waits for its person: told at once — a run is held up, and a sign-in or a yes cannot wait for the evening digest. */
+export function notifyBrowserWaits(people: People, person: string, wait: { session: number; wait: number; reason: string; text: string }): void {
+  people.notify({
+    kind: 'browser-waiting',
+    category: 'approvals',
+    urgency: 'now',
+    recipients: [person],
+    // Lock-screen safe: the page can name a customer.
+    title: wait.reason === 'confirm' ? 'Your agent asks for a yes' : 'Your agent’s browser needs you',
+    detail: wait.text,
+    href: `/#screen?id=${wait.session}`,
+    key: `browser-${wait.session}-${wait.wait}`,
   });
 }

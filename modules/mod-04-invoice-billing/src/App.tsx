@@ -12,6 +12,8 @@ import { InvoiceDetail } from './components/InvoiceDetail';
 import { InvoiceEditor } from './components/InvoiceEditor';
 import { IncomingPaymentsView } from './components/IncomingPaymentsView';
 import { InvoicesView } from './components/InvoicesView';
+import { LanguagePicker } from './components/LanguagePicker';
+import { t, verbatim } from './i18n';
 import { Login } from './components/Login';
 import { PaymentRunDetailView, PaymentRunsView } from './components/PaymentRunsView';
 import { RecurringView } from './components/RecurringView';
@@ -40,27 +42,27 @@ export type View =
   | { name: 'changes' };
 
 const NAV: { view: View; label: string; manage?: true }[] = [
-  { view: { name: 'invoices' }, label: 'Invoices' },
-  { view: { name: 'customers' }, label: 'Customers' },
+  { view: { name: 'invoices' }, label: t('Invoices') },
+  { view: { name: 'customers' }, label: t('Customers') },
   // The same invoice every period, as drafts to check and send.
-  { view: { name: 'recurring' }, label: 'Recurring' },
+  { view: { name: 'recurring' }, label: t('Recurring') },
   // Money coming in. Present in every deployment: without a bank connection
   // the screen says so and points back at the invoice, which is where a
   // payment has always been recorded.
-  { view: { name: 'incoming' }, label: 'Incoming payments' },
+  { view: { name: 'incoming' }, label: t('Incoming payments') },
   // Money that should have come in: reminders, level by level.
-  { view: { name: 'dunning' }, label: 'Dunning' },
+  { view: { name: 'dunning' }, label: t('Dunning') },
   // Money going out. The same module, the other direction.
-  { view: { name: 'bills' }, label: 'Bills' },
-  { view: { name: 'runs' }, label: 'Payment runs' },
-  { view: { name: 'creditors' }, label: 'Creditors' },
+  { view: { name: 'bills' }, label: t('Bills') },
+  { view: { name: 'runs' }, label: t('Payment runs') },
+  { view: { name: 'creditors' }, label: t('Creditors') },
   // For the tax adviser: DATEV / BMD, and the e-invoicing self-check.
-  { view: { name: 'exports' }, label: 'Exports' },
+  { view: { name: 'exports' }, label: t('Exports') },
   // The admin's: the seller (letterhead, e-invoice data) and the DATEV / BMD settings.
-  { view: { name: 'settings' }, label: 'Settings' },
+  { view: { name: 'settings' }, label: t('Settings') },
   // Connect an AI assistant over MCP (server/mcp.ts).
-  { view: { name: 'ai' }, label: 'AI apps' },
-  { view: { name: 'changes' }, label: 'Change log', manage: true },
+  { view: { name: 'ai' }, label: t('AI apps') },
+  { view: { name: 'changes' }, label: t('Change log'), manage: true },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
@@ -127,8 +129,8 @@ export function App() {
         </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
-            <span className="sidebar__num">MOD-04</span>
-            <span>INVOICE &amp; BILLING</span>
+            <span className="sidebar__num">{verbatim('MOD-04')}</span>
+            <span>{t('INVOICE & BILLING')}</span>
           </div>
           <nav className="sidebar__nav">
             {NAV.filter((n) => !n.manage || access === 'manage').map(({ view: target, label }) => (
@@ -142,14 +144,15 @@ export function App() {
             ))}
           </nav>
           <div className="sidebar__foot mono">
-            <span>0815SOFTWARE · AGPL-3.0</span>
+            <span>{verbatim('0815SOFTWARE · AGPL-3.0')}</span>
+            <LanguagePicker />
             <button
               className="sidebar__logout mono"
               onClick={() => {
                 void session.signOut(api.logout);
               }}
             >
-              LOG OUT ↗
+              {t('LOG OUT ↗')}
             </button>
           </div>
         </aside>

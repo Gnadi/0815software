@@ -187,6 +187,14 @@ Three consequences worth stating, all covered by tests:
   records nothing at all — nothing happened, so there is nothing to recover
   from.
 
+## Language
+
+The INI and HIA letters are in the company's language, `DEFAULT_LANGUAGE`
+(`en`, `de`; an unknown code refuses to start): somebody signs them by hand and
+must understand what they confirm. Everything else here stays English. Texts:
+`shared/locales/`, held complete by `test/i18n.test.ts`
+([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)).
+
 ## Submitting a payment file
 
 ```

@@ -14,7 +14,7 @@ export function subjectRules(): SubjectRules {
         heading: 'Offers',
         via: { customer_id: 'customers' },
         text: 'intro',
-        show: 'id number customer_id title status valid_until intro terms sent_at supersedes_id created_at origin_reference recipient sender',
+        show: 'id number customer_id title status valid_until intro terms sent_at supersedes_id created_at origin_reference recipient sender language',
       },
       offer_lines: { heading: 'What was offered', via: { offer_id: 'offers' }, show: 'id offer_id position description quantity unit_price_cents vat_rate discount_percent' },
       offer_events: { heading: 'What happened to the offers', via: { offer_id: 'offers' }, by: 'actor', text: 'note', show: 'id offer_id event actor note created_at' },

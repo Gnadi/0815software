@@ -9,6 +9,8 @@
  * flows TOWARD us; we never distribute it to third parties.
  */
 
+import { msg } from './i18n.js';
+
 // ── Application lifecycle ──────────────────────────────────────────────
 /**
  * The status of one of OUR applications. Stored on the application row as
@@ -45,12 +47,12 @@ export function isProgramStatus(x: unknown): x is ProgramStatus {
 
 // ── Funding categories ─────────────────────────────────────────────────
 export const CATEGORIES = [
-  { value: 'rd', label: 'Research & Development' },
-  { value: 'digitalisation', label: 'Digitalisation' },
-  { value: 'environment', label: 'Environment & Energy' },
-  { value: 'hiring', label: 'Hiring & Training' },
-  { value: 'export', label: 'Export & Internationalisation' },
-  { value: 'startup', label: 'Startup & Innovation' },
+  { value: 'rd', label: msg('Research & Development') },
+  { value: 'digitalisation', label: msg('Digitalisation') },
+  { value: 'environment', label: msg('Environment & Energy') },
+  { value: 'hiring', label: msg('Hiring & Training') },
+  { value: 'export', label: msg('Export & Internationalisation') },
+  { value: 'startup', label: msg('Startup & Innovation') },
 ] as const;
 export type Category = (typeof CATEGORIES)[number]['value'];
 

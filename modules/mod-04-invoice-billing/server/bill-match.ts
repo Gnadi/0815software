@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { BillMatch, BillMatchCheck, BillMatchRelease, MatchVerdict } from '../shared/types.js';
+import { msg } from '../shared/i18n.js';
 import { DomainError } from './invoices.js';
 import { OfferFetchError, type InvoicedLine, type PlatformHooks } from './platform.js';
 
@@ -176,6 +177,23 @@ function differs(db: Database.Database, creditor: { id: number; name: string }, 
     .get(creditor.id, supplier);
 }
 
+/**
+ * What MOD-06 answers (its server/receiving.ts). Kept on the check as it came;
+ * the Bills screen takes it apart (`saidMatch`, src/server-texts.ts) and knows
+ * the sentences by these.
+ */
+export const MATCH_ANSWERS = [
+  msg('{number} has not been ordered ({status}) — nothing is owed on it'),
+  msg('{invoiced} invoiced against {received} received'),
+  msg('{invoiced} invoiced but only {received} received so far — pay once the goods have arrived'),
+  msg('{invoiced} invoiced against {ordered} ordered'),
+  msg('{name}: not on {number}'),
+  msg('{name}: not on {number} — {net} is more than the {cap} a line may add'),
+  msg('{name}: {quantity} invoiced, {ordered} ordered (PO line {position})'),
+  msg('{name}: {quantity} invoiced, {received} received so far (PO line {position})'),
+  msg('{name}: {price} a unit invoiced, {ordered} on the PO (PO line {position})'),
+];
+
 function record(db: Database.Database, billId: number, invoiced: number, actor: string, verdict: MatchVerdict | { result: 'unknown_po' | 'error'; message: string }): void {
   const v = verdict as Partial<MatchVerdict>;
   const lines = v.lines ?? [];
@@ -188,7 +206,7 @@ function record(db: Database.Database, billId: number, invoiced: number, actor: 
   ).run(
     billId,
     verdict.result,
-    other ? `The order is ${supplier}'s, the bill would pay ${creditor.name} · ${verdict.message}` : verdict.message,
+    other ? `${msg(`The order is ${supplier}'s, the bill would pay ${creditor.name}`)} · ${verdict.message}` : verdict.message,
     v.ordered_cents ?? null,
     v.received_cents ?? null,
     invoiced,

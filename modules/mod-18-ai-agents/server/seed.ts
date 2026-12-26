@@ -18,9 +18,9 @@ export function seed(db: Database.Database, owner = 'admin'): void {
   const morning = createAgent(
     db,
     {
-      title: 'Morgenüberblick',
-      goal: 'Was ist seit gestern in Support, Beschaffung und Lager liegen geblieben? Drei Sätze, an mich.',
-      instructions: 'Zuerst offene Tickets mit gefährdeter Frist, dann überfällige Bestellungen, dann Artikel unter Mindestbestand. Keine Aufzählung ohne Zahl.',
+      title: 'Morning overview',
+      goal: 'What has been left lying in support, purchasing and stock since yesterday? Three sentences, for me.',
+      instructions: 'First open tickets whose deadline is at risk, then overdue purchase orders, then products below their reorder point. No list without a number.',
       model_id: DEMO_MODEL_ID,
       tools: [],
       run_budget_cents: 50,
@@ -32,8 +32,8 @@ export function seed(db: Database.Database, owner = 'admin'): void {
   createAgent(
     db,
     {
-      title: 'Überfällige Rechnungen',
-      goal: 'Am 5. jedes Monats: Fasse die überfälligen Rechnungen zusammen, nach Kunde, mit Betrag und Tagen über Fälligkeit.',
+      title: 'Overdue invoices',
+      goal: 'On the 5th of every month: summarize the overdue invoices by customer, with the amount and the days past due.',
       instructions: '',
       model_id: DEMO_MODEL_ID,
       tools: [],

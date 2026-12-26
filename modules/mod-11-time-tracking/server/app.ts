@@ -1,6 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { day, inReadersLanguage, t } from './language.js';
 import { isCalendarDay, requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { weekStartOf } from '../shared/time.js';
@@ -82,7 +83,9 @@ import {
   clientId,
 } from './expenses.js';
 import type { Employee } from '../shared/types.js';
-import { fmtEuro, sendExpenseMail, tellEmployee } from './expense-platform.js';
+import { fmtEuro, letter, sendExpenseMail, tellEmployee } from './expense-platform.js';
+import { claimTitle } from '../shared/claim-title.js';
+import { msg } from '../shared/i18n.js';
 import { CLAIM_STATUSES, type ClaimStatus } from '../shared/expense-types.js';
 import { maskIban } from '../shared/iban.js';
 import { localDateOf } from '../shared/expenses.js';
@@ -409,6 +412,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
   // Subject access for the operator's token alone, never for a session (subject-export.ts).
   mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
+
+  app.use(['/api/summary', '/api/inbox'], inReadersLanguage);
 
   app.get('/api/inbox', inboxHandler(serviceToken, INBOX_MODULE, (person, level) => collectInbox(db, person, level)));
 
@@ -884,7 +889,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const note = optText(input.note, 'note', errors, 300);
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
-    assertNotSelf(db, actor, Number(req.params.id), 'books their own leave days');
+    assertNotSelf(db, actor, Number(req.params.id), msg('Nobody books their own leave days — somebody else with manage access has to'));
     const entry = addEntitlement(db, Number(req.params.id), { year, kind: kind as 'allowance', days, note }, actor);
     void platform.audit({ actor, action: 'leave.entitlement', resource: `employee:${req.params.id}`, metadata: { year, kind, days } });
     res.status(201).json(entry);
@@ -939,7 +944,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const note = optText(input.note, 'note', errors, 300);
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
-    assertNotSelf(db, actor, Number(req.params.id), 'sets their own contract hours');
+    assertNotSelf(db, actor, Number(req.params.id), msg('Nobody sets their own contract hours — somebody else with manage access has to'));
     const schedule = addSchedule(db, Number(req.params.id), { validFrom, weeklyMinutes, workDays: [...raw].sort().join(''), note, correct: input.correct === true }, actor);
     void platform.audit({ actor, action: 'worktime.schedule', resource: `employee:${req.params.id}`, metadata: { valid_from: validFrom, weekly_minutes: weeklyMinutes, corrected: input.correct === true } });
     res.status(201).json(schedule);
@@ -954,7 +959,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
     const id = Number(req.params.id);
-    assertNotSelf(db, actor, id, 'sets their own contract hours');
+    assertNotSelf(db, actor, id, msg('Nobody sets their own contract hours — somebody else with manage access has to'));
     removeSchedule(db, id, validFrom, note, actor);
     void platform.audit({ actor, action: 'worktime.schedule_removed', resource: `employee:${id}`, metadata: { valid_from: validFrom } });
     res.json({ schedules: listSchedules(db, id), corrections: scheduleCorrections(db, id) });
@@ -1002,7 +1007,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (kind === 'adjustment' && !note) errors.push({ field: 'note', message: 'A correction says why' });
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
-    assertNotSelf(db, actor, Number(req.params.id), 'books their own flexitime');
+    assertNotSelf(db, actor, Number(req.params.id), msg('Nobody books their own flexitime — somebody else with manage access has to'));
     const entry = addFlexEntry(db, Number(req.params.id), { kind, minutes, effectiveDate, note }, actor);
     void platform.audit({ actor, action: `worktime.${kind}`, resource: `employee:${req.params.id}`, metadata: { minutes: entry.minutes, effective_date: effectiveDate } });
     res.status(201).json(entry);
@@ -1192,7 +1197,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       if (errors.length > 0) fail(errors);
       // As with leave and expense claims: a manager's own week is decided by
       // somebody else, or the approval vouches for nothing.
-      assertNotSelf(db, actorOf(res, auth), employeeId, 'decides their own timesheet');
+      assertNotSelf(db, actorOf(res, auth), employeeId, msg('Nobody decides their own timesheet — somebody else with manage access has to'));
       res.json(fn(db, employeeId, weekStartOf(weekStart), actorOf(res, auth), note));
     };
   }
@@ -1411,8 +1416,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       await sendExpenseMail(db,
         platform,
         person.email,
-        'The account your expenses are paid to has changed',
-        `Hello ${person.name},\n\nfrom now on your expenses are paid to ${maskIban(account.iban)} (${account.holder}), as entered by ${viewer.actor}. If this was not you or your office, tell them at once.`,
+        t('The account your expenses are paid to has changed'),
+        letter(person.name, t('from now on your expenses are paid to {iban} ({holder}), as entered by {person}. If this was not you or your office, tell them at once.', { iban: maskIban(account.iban), holder: account.holder, person: viewer.actor })),
         `mod-11:expense-bank:${employeeId}:${account.created_at}`,
       );
     }
@@ -1436,8 +1441,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
         await sendExpenseMail(db,
           platform,
           to,
-          `Expense claim ${claim.claim.number} to decide`,
-          `${claim.claim.employee_name} submitted "${claim.claim.title}" (${fmtEuro(claim.claim.totals.total_cents)}). Open MOD-11 → Expenses to decide it.`,
+          t('Expense claim {number} to decide', { number: claim.claim.number }),
+          t('{name} submitted "{title}" ({amount}). Open MOD-11 → Expenses to decide it.', { name: claim.claim.employee_name, title: claimTitle(claim.claim.title, t, day), amount: fmtEuro(claim.claim.totals.total_cents) }),
           `mod-11:expense-claim:${claim.claim.number}:submitted:${to}`,
         );
       }

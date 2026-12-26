@@ -3,7 +3,7 @@ import express, { type Express } from 'express';
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { mountChangeLog } from '../server/change-log.js';
-import { describeRoute } from '../src/components/ChangeLog';
+import { describeRoute } from '../shared/route-words.js';
 
 /** Copy-in, like server/change-log.ts and its screen: who changed what, whichever route did it. */
 

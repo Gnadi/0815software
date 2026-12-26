@@ -19,6 +19,8 @@ export interface PlatformServiceEntry {
   secrets: string[];
   /** True when the service calls back into the stack's modules (webhooks). */
   callsModules: boolean;
+  /** Writes something a person reads itself, so it needs the company's DEFAULT_LANGUAGE. */
+  writesToPeople?: boolean;
   /** Scopes this service holds on the services it calls (PS-01 -> PS-03). */
   grants?: Grants;
   /** Services this one brings into a stack because it calls them (PS-15 -> PS-04). */

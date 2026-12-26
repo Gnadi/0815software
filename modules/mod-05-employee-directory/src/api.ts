@@ -13,6 +13,35 @@ import type {
   ProfileChange,
   ProfileRequest,
 } from '../shared/types';
+import { said, t } from './i18n';
+import { fmtDate } from './when';
+
+/** What the server says, in the reader's language, and a day in it as they write days: "their last day is 2026-08-31". */
+export const spoken = (text: string): string => said(text).replace(/\b\d{4}-\d{2}-\d{2}\b/g, (day) => fmtDate(day));
+
+const FIELD_NAME: Record<string, string> = {
+  name: t('Name'),
+  email: t('Email'),
+  code: t('Code'),
+  job_title: t('Job title'),
+  department_id: t('Department'),
+  phone: t('Phone'),
+  location: t('Location'),
+  start_date: t('Start date'),
+  last_day: t('Last working day'),
+  private_phone: t('Private phone'),
+  address: t('Private address'),
+  emergency_name: t('Emergency contact'),
+  emergency_relation: t('Emergency contact relation'),
+  emergency_phone: t('Emergency contact phone'),
+};
+
+/** "job_title is required", with the name the field has on the form. */
+export function fieldMessage({ field, message }: FieldError): string {
+  const text = spoken(message);
+  const name = FIELD_NAME[field];
+  return name !== undefined && text.startsWith(`${field} `) ? name + text.slice(field.length) : text;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -32,12 +61,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
+    let message = t('Request failed ({status})', { status: res.status });
     let details: FieldError[] = [];
     try {
       const body = (await res.json()) as { error?: string; details?: FieldError[] };
-      if (body.error) message = body.error;
-      if (body.details) details = body.details;
+      if (body.error) message = spoken(body.error);
+      if (body.details) details = body.details.map((d) => ({ ...d, message: fieldMessage(d) }));
     } catch {
       /* non-JSON error body */
     }

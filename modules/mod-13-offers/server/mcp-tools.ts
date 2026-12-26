@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import { money, MONEY_SCHEMA, nextCursor, PAGE_PROPERTIES, pageQuery, type JsonSchema, type McpServerInfo, type McpTool } from './mcp.js';
 import { MODULE_SLUG } from './access.js';
 import { STATUSES, type OfferDetail, type OfferRow } from '../shared/types.js';
@@ -56,7 +57,7 @@ const OFFER_ROW: JsonSchema = {
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'offers_find',
-    title: 'Angebote suchen',
+    title: msg('Search offers'),
     description: 'Search offers by number, title or customer name, optionally only one status. Newest first, with validity and totals.',
     route: 'GET /api/offers',
     roles: ['search', 'customer'],
@@ -83,7 +84,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'offers_get',
-    title: 'Angebot ansehen',
+    title: msg('Look at an offer'),
     description: 'One offer with its lines, discount, intro and terms, the revision it replaces or that replaced it, and its history (created, sent, accepted…).',
     route: 'GET /api/offers/:id',
     inputSchema: {

@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { MailAttachment, MailMessage } from '@0815software/platform-clients';
 import type { BillMailboxPoll, BillMailboxSettings, BillMailboxStatus, FieldError } from '../shared/types.js';
+import { msg } from '../shared/i18n.js';
 import { MAX_DOCUMENT_BYTES, readIncomingDocument, type IncomingDocument } from './bill-documents.js';
 import { pruneIncoming } from './incoming-documents.js';
 import { DomainError, nowIso } from './invoices.js';
@@ -72,8 +73,8 @@ const megabytes = (bytes: number) => `${Math.round((bytes / 1024 / 1024) * 10) /
 /** The file, or why it cannot be an invoice. */
 function usable(f: MailAttachment): IncomingDocument | string {
   // An embedded image is the signature's logo far more often than a scan.
-  if (f.inline && f.content_type.startsWith('image/')) return 'a picture inside the text';
-  if (f.size > MAX_DOCUMENT_BYTES) return `${megabytes(f.size)}, more than ${megabytes(MAX_DOCUMENT_BYTES)}`;
+  if (f.inline && f.content_type.startsWith('image/')) return msg('a picture inside the text');
+  if (f.size > MAX_DOCUMENT_BYTES) return msg(`${megabytes(f.size)}, more than ${megabytes(MAX_DOCUMENT_BYTES)}`);
   let document: IncomingDocument;
   try {
     document = readIncomingDocument({ content_base64: f.content_base64, filename: f.filename });
@@ -86,18 +87,18 @@ function usable(f: MailAttachment): IncomingDocument | string {
   const head = document.content.subarray(0, 512).toString('latin1').replaceAll('\0', '');
   const saysXml = /<\?xml/i.test(head) || /\.xml$/i.test(f.filename) || /\bxml$/i.test(f.content_type);
   const isPage = /<(!doctype\s+html|html|svg)\b/i.test(head);
-  if (document.contentType === 'text/plain' || (document.contentType === 'application/xml' && (!saysXml || isPage))) return 'not a PDF, an XML e-invoice or a scan (PNG, JPEG)';
+  if (document.contentType === 'text/plain' || (document.contentType === 'application/xml' && (!saysXml || isPage))) return msg('not a PDF, an XML e-invoice or a scan (PNG, JPEG)');
   return document;
 }
 
 function takeFiles(m: MailMessage): { files: IncomingDocument[]; leftOut: string | null } {
-  if (m.body_omitted) return { files: [], leftOut: `The message (${megabytes(m.size)}) is too large, or could not be read` };
-  if (m.attachments.length === 0) return { files: [], leftOut: 'No attachment' };
+  if (m.body_omitted) return { files: [], leftOut: msg(`The message (${megabytes(m.size)}) is too large, or could not be read`) };
+  if (m.attachments.length === 0) return { files: [], leftOut: msg('No attachment') };
   const files: IncomingDocument[] = [];
   const notes: string[] = [];
   for (const f of m.attachments) {
-    const result = files.length >= FILES_PER_MAIL ? `more than ${FILES_PER_MAIL} files` : usable(f);
-    if (typeof result === 'string') notes.push(`${f.filename || 'unnamed file'} (${result})`);
+    const result = files.length >= FILES_PER_MAIL ? msg(`more than ${FILES_PER_MAIL} files`) : usable(f);
+    if (typeof result === 'string') notes.push(`${f.filename || msg('unnamed file')} (${result})`);
     // The same file twice in one mail is one document.
     else if (!files.some((x) => x.sha256 === result.sha256)) files.push(result);
   }
@@ -152,7 +153,7 @@ export function ingestMail(db: Database.Database, connectionId: number, uidvalid
   } catch (err) {
     // Recorded and acknowledged, so that it does not come back for ever. Should
     // even this fail, the database is what is broken: the message stays unread.
-    return store([], `Could not be taken over: ${err instanceof Error ? err.message : String(err)}`.slice(0, 1000));
+    return store([], `${msg('Could not be taken over')}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 1000));
   }
 }
 

@@ -8,9 +8,11 @@ import { CheckoutView, EMPTY_CHECKOUT } from './CheckoutView';
 import { OrderStatusView } from './OrderStatusView';
 import { footerPages, LEGAL_PAGES, legalHref, type LegalPageName } from '../legal';
 import { LegalPage } from './LegalPage';
+import { LanguagePicker } from './LanguagePicker';
 import { ProductView } from './ProductView';
 import { WithdrawView } from './WithdrawView';
 import { useView, type Screens } from '../view';
+import { t, verbatim } from '../i18n';
 
 export type ShopView =
   | { name: 'catalogue' }
@@ -39,16 +41,16 @@ const EMPTY_CART: Cart = {
 function titleOf(view: ShopView, product: string): string {
   switch (view.name) {
     case 'catalogue':
-      return 'Shop';
+      return t('Shop');
     case 'product':
       return product;
     case 'cart':
-      return 'Cart';
+      return t('Cart');
     case 'checkout':
-      return 'Checkout';
+      return t('Checkout');
     case 'confirmation':
     case 'status':
-      return `Order ${view.name === 'status' ? view.ref : view.result.ref}`;
+      return t('Order {ref}{#shop}', { ref: view.name === 'status' ? view.ref : view.result.ref });
     case 'legal':
       return LEGAL_PAGES[view.page].title;
     case 'withdraw':
@@ -68,6 +70,8 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
   const [config, setConfig] = useState<ShopConfig | null>(null);
   const [configFailed, setConfigFailed] = useState(false);
   const [cart, setCart] = useState<Cart>(EMPTY_CART);
+  /** Something was typed into the withdrawal, or it was sent. */
+  const [withdrawing, setWithdrawing] = useState(false);
 
   /** The name of the product on screen; its page loads it. */
   const [product, setProduct] = useState('');
@@ -106,32 +110,41 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
   }, [view]);
 
   const browse = () => setView({ name: 'catalogue' });
+  // Another language is a reload (src/i18n.tsx), and some pages do not come back
+  // from one: the confirmation and the withdrawal's receipt hold the only copy,
+  // and an address typed in would have to be typed again.
+  const lostOnReload = view.name === 'confirmation' || (view.name === 'withdraw' && withdrawing) || (form !== EMPTY_CHECKOUT && (view.name === 'cart' || view.name === 'checkout'));
   const needsConfig = view.name === 'checkout' || view.name === 'legal' || view.name === 'withdraw';
 
   return (
     <div className="shop">
       <header className="shopbar">
         <button className="shopbar__brand mono" onClick={() => setView({ name: 'catalogue' })}>
-          <span className="shopbar__num">MOD-07</span>
-          <span>{settings.seller_name || 'STOREFRONT'}</span>
+          <span className="shopbar__num">{verbatim('MOD-07')}</span>
+          <span>{settings.seller_name || t('STOREFRONT')}</span>
         </button>
         <nav className="shopbar__nav mono">
           <button
             className={`shopbar__item ${view.name === 'catalogue' || view.name === 'product' ? 'is-active' : ''}`}
             onClick={() => setView({ name: 'catalogue' })}
           >
-            SHOP
+            {t('SHOP')}
           </button>
           <button
             className={`shopbar__item ${view.name === 'cart' ? 'is-active' : ''}`}
             onClick={() => setView({ name: 'cart' })}
           >
-            CART{cart.item_count > 0 ? ` (${cart.item_count})` : ''}
+            {t('CART')}{cart.item_count > 0 ? ` (${cart.item_count})` : ''}
           </button>
           <a className="shopbar__item shopbar__item--dim" href="/admin">
-            ADMIN ↗
+            {t('ADMIN ↗')}
           </a>
         </nav>
+        {!lostOnReload && (
+          <div className="shopbar__lang mono">
+            <LanguagePicker />
+          </div>
+        )}
       </header>
       <main className="shop__main" ref={main} tabIndex={-1}>
         {view.name === 'catalogue' && (
@@ -159,11 +172,11 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
         )}
         {needsConfig && !config && (
           <div className="boot mono" role={configFailed ? 'alert' : undefined}>
-            {configFailed ? 'THE SHOP DOES NOT ANSWER — PLEASE RELOAD THE PAGE' : 'LOADING…'}
+            {configFailed ? t('THE SHOP DOES NOT ANSWER — PLEASE RELOAD THE PAGE') : t('LOADING…')}
           </div>
         )}
         {view.name === 'legal' && config && <LegalPage page={view.page} settings={settings} onBrowse={browse} />}
-        {view.name === 'withdraw' && config && <WithdrawView config={config} orderRef={view.ref} onBrowse={browse} />}
+        {view.name === 'withdraw' && config && <WithdrawView config={config} orderRef={view.ref} onTyped={() => setWithdrawing(true)} onBrowse={browse} />}
         {view.name === 'checkout' && config && (
           <CheckoutView
             cart={cart}
@@ -203,7 +216,7 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
         )}
       </main>
       <footer className="shop__foot mono">
-        <nav className="shop__legal" aria-label="Legal">
+        <nav className="shop__legal" aria-label={t('Legal')}>
           {footerPages(settings).map((page) => (
             <a key={page} href={legalHref(page, settings)}>
               {LEGAL_PAGES[page].title.toUpperCase()}
@@ -215,7 +228,7 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
             </a>
           )}
         </nav>
-        0815SOFTWARE · MOD-07 STOREFRONT · AGPL-3.0 — NO SAAS FEES, NO REVENUE CUT
+        {t('0815SOFTWARE · MOD-07 STOREFRONT · AGPL-3.0 — NO SAAS FEES, NO REVENUE CUT')}
       </footer>
     </div>
   );

@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import type { DeliveryNote } from '../shared/types.js';
 import { getDeliveryNote, getOrderStored, orderDetail, recordReservation, recordStock, recordStockReturn } from './orders.js';
 import { PeerError, type PlatformHooks } from './platform.js';
@@ -118,7 +119,8 @@ export async function reserveForOrder(
       lines: [...bySku].map(([sku, quantity]) => ({ sku, quantity })),
     });
     if (short.length > 0) {
-      recordReservation(db, orderId, 'short', `missing ${short.map((s) => `${s.missing} × ${s.sku}`).join(', ')} in ${settings.stock_warehouse}`, actor);
+      const missing = short.map((s) => `${s.missing} × ${s.sku}`).join(', ');
+      recordReservation(db, orderId, 'short', msg(`missing ${missing} in ${settings.stock_warehouse}`), actor);
     } else {
       recordReservation(db, orderId, 'reserved', `in ${settings.stock_warehouse}`, actor);
     }

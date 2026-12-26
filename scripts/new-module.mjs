@@ -79,6 +79,19 @@ export const COPY_IN = [
   'server/people.ts',
   'server/inbox.ts',
   'server/watch.ts',
+  // The languages (docs/LANGUAGES.md): the layer, the texts every module
+  // shares, and the tool that finds what is not translated.
+  'shared/i18n.ts',
+  'shared/route-words.ts',
+  'shared/locales/index.ts',
+  'shared/locales/de.common.ts',
+  'server/language.ts',
+  'src/i18n.tsx',
+  'src/components/LanguagePicker.tsx',
+  'scripts/messages.mjs',
+  'scripts/messages.d.mts',
+  'test/i18n.test.ts',
+  'test/language.test.ts',
   // AI assistants over MCP (docs/MCP-CONTRACT.md): the protocol, its screen
   // and its suite; the tools are the module's own server/mcp-tools.ts.
   'server/mcp.ts',
@@ -144,6 +157,19 @@ export const GUARDED = [
   'server/schema.ts',
   'test/schema-version.test.ts',
   'server/guard.ts',
+  // The languages (docs/LANGUAGES.md): the layer, the texts every module
+  // shares, and the tool that finds what is not translated.
+  'shared/i18n.ts',
+  'shared/route-words.ts',
+  'shared/locales/index.ts',
+  'shared/locales/de.common.ts',
+  'server/language.ts',
+  'src/i18n.tsx',
+  'src/components/LanguagePicker.tsx',
+  'scripts/messages.mjs',
+  'scripts/messages.d.mts',
+  'test/i18n.test.ts',
+  'test/language.test.ts',
   'server/mcp.ts',
   'server/change-log.ts',
   'server/peer-callers.ts',
@@ -333,6 +359,8 @@ export function tokensFor({ n, slug, title, label, description, port, justificat
     TITLE: title,
     TITLE_UPPER: title.toUpperCase(),
     TITLE_LOWER: title.toLowerCase(),
+    // Inside t('…'), in every kind of file.
+    TITLE_QUOTED: quotable(title.toUpperCase()),
     LABEL: label,
     DESCRIPTION: description,
     JUSTIFICATION: justification ?? 'No existing module covered this topic when it was generated (scripts/new-module.mjs checks the catalogue).',
@@ -340,6 +368,9 @@ export function tokensFor({ n, slug, title, label, description, port, justificat
     VITE_PORT: String(5170 + Number(n)),
   };
 }
+
+/** Inside a quote of a TypeScript file. */
+const quotable = (s) => s.replace(/[\\'`]|\$(?=\{)/g, '\\$&');
 
 function fill(text, tokens) {
   return text.replace(/\{\{([A-Z_]+)\}\}/g, (whole, key) => {
@@ -352,11 +383,11 @@ function fill(text, tokens) {
 function escapedFor(rel, tokens) {
   const by = {
     json: (s) => JSON.stringify(s).slice(1, -1),
-    ts: (s) => s.replace(/[\\'`]|\$(?=\{)/g, '\\$&'),
+    ts: quotable,
     tsx: (s) => s.replace(/[&<>{}]/g, (c) => `&#${c.charCodeAt(0)};`),
     html: (s) => s.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`),
   }[rel.split('.').pop()];
-  return by ? Object.fromEntries(Object.entries(tokens).map(([key, value]) => [key, by(value)])) : tokens;
+  return by ? Object.fromEntries(Object.entries(tokens).map(([key, value]) => [key, key.endsWith('_QUOTED') ? value : by(value)])) : tokens;
 }
 
 /** The tokens of a module already in the registry. */
@@ -404,7 +435,7 @@ export function syncCopyIns(rels = GUARDED) {
 export function renumber(text, tokens) {
   return text
     .replaceAll(REFERENCE_ID, tokens.ID)
-    .replaceAll('MOD-03 · INVENTORY MANAGEMENT', `${tokens.N} · ${tokens.TITLE_UPPER}`)
+    .replaceAll("t('INVENTORY MANAGEMENT')", () => `t('${tokens.TITLE_QUOTED}')`)
     .replaceAll('MOD-03 Inventory Management', `${tokens.N} ${tokens.TITLE}`)
     .replaceAll('mod-03', tokens.ID_SHORT)
     .replaceAll('mod03', `mod${tokens.NUM}`)
@@ -584,10 +615,12 @@ Next:
   3. Decide who may do what: server/access.ts (see docs/ACCESS-LEVELS.md).
   4. Say what each table holds about a person: server/subject-rows.ts (see
      docs/SUBJECT-EXPORT.md); npm test names every column without a decision.
-  5. Write the README: the invariants, the out-of-scope list, the API.${
+  5. Write texts in English through t() (docs/LANGUAGES.md); \`npm run messages\` lists
+     what is not translated, and the module's own name wants one in shared/locales/.
+  6. Write the README: the invariants, the out-of-scope list, the API.${
     values.register
       ? ''
-      : '\n  6. Register it: the same command again with --register, or add the registry entry and the\n     copy block in src/data/modules.ts by hand (docs/PROVISIONING.md).'
+      : '\n  7. Register it: the same command again with --register, or add the registry entry and the\n     copy block in src/data/modules.ts by hand (docs/PROVISIONING.md).'
   }
   Before CI is green, also: translate the catalogue copy (src/i18n) and give it
   a one-line task in src/components/Platform.astro (the site build refuses

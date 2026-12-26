@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import type { UserProfile } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { formatDate } from '../format';
+import { formatDate, globalRole } from '../format';
+import { said, t, verbatim } from '../i18n';
 
 interface Props {
   user: UserProfile;
@@ -26,11 +27,11 @@ export function Account({ user, onAuthLost }: Props) {
       setCurrentPassword('');
       setNewPassword('');
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401 && err.message.includes('Authentication')) {
+      if (err instanceof ApiError && err.status === 401 && err.message === said('Authentication required')) {
         onAuthLost();
         return;
       }
-      setError(err instanceof Error ? err.message : 'Failed');
+      setError(err instanceof Error ? err.message : t('Failed'));
     } finally {
       setBusy(false);
     }
@@ -39,25 +40,25 @@ export function Account({ user, onAuthLost }: Props) {
   return (
     <>
       <div className="page__head">
-        <div className="page__eyebrow mono">MOD-09 · ACCOUNT</div>
-        <h1 className="page__title">Account</h1>
+        <div className="page__eyebrow mono">{verbatim('MOD-09')} · {t('ACCOUNT')}</div>
+        <h1 className="page__title">{t('Account')}</h1>
       </div>
 
       <dl className="proplist">
-        <dt className="mono">NAME</dt>
+        <dt className="mono">{t('NAME')}</dt>
         <dd>{user.name}</dd>
-        <dt className="mono">USERNAME</dt>
+        <dt className="mono">{t('USERNAME')}</dt>
         <dd className="mono">{user.username}</dd>
-        <dt className="mono">GLOBAL ROLE</dt>
-        <dd>{user.role}</dd>
-        <dt className="mono">MEMBER SINCE</dt>
+        <dt className="mono">{t('GLOBAL ROLE')}</dt>
+        <dd>{globalRole(user.role)}</dd>
+        <dt className="mono">{t('MEMBER SINCE')}</dt>
         <dd className="mono">{formatDate(user.created_at)}</dd>
       </dl>
 
-      <h2 className="detail__heading mono">CHANGE PASSWORD</h2>
+      <h2 className="detail__heading mono">{t('CHANGE PASSWORD')}</h2>
       <form className="pwform" onSubmit={(e) => void submit(e)}>
         <label className="field">
-          <span className="field__label mono">CURRENT PASSWORD</span>
+          <span className="field__label mono">{t('CURRENT PASSWORD')}</span>
           <input
             className="field__input"
             type="password"
@@ -67,7 +68,7 @@ export function Account({ user, onAuthLost }: Props) {
           />
         </label>
         <label className="field">
-          <span className="field__label mono">NEW PASSWORD (MIN 8)</span>
+          <span className="field__label mono">{t('NEW PASSWORD (MIN 8)')}</span>
           <input
             className="field__input"
             type="password"
@@ -77,9 +78,9 @@ export function Account({ user, onAuthLost }: Props) {
           />
         </label>
         {error && <div className="login__error mono" role="alert">{error}</div>}
-        {ok && <div className="pwform__ok mono">PASSWORD CHANGED</div>}
+        {ok && <div className="pwform__ok mono">{t('PASSWORD CHANGED')}</div>}
         <button className="btn btn--primary" type="submit" disabled={busy}>
-          {busy ? 'SAVING…' : 'CHANGE PASSWORD'}
+          {busy ? t('SAVING…') : t('CHANGE PASSWORD')}
         </button>
       </form>
     </>

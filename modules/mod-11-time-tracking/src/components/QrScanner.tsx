@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { qrFromVideo } from '../pwa/image';
+import { t } from '../i18n';
 
 /**
  * The camera, looking for a QR code: four looks a second at the middle of the
@@ -26,14 +27,14 @@ export function QrScanner({ onCode, onClose }: { onCode: (text: string) => void;
       timer = window.setTimeout(look, 250);
     };
     if (!navigator.mediaDevices?.getUserMedia) {
-      setProblem('This browser offers no camera here — it needs HTTPS. Take a photo instead.');
+      setProblem(t('This browser offers no camera here — it needs HTTPS. Take a photo instead.'));
       return;
     }
     navigator.mediaDevices
       .getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false })
       .then((s) => {
         if (stopped) {
-          s.getTracks().forEach((t) => t.stop());
+          s.getTracks().forEach((track) => track.stop());
           return;
         }
         stream = s;
@@ -43,20 +44,20 @@ export function QrScanner({ onCode, onClose }: { onCode: (text: string) => void;
         }
         look();
       })
-      .catch(() => setProblem('No camera — permission was refused, or there is none. Take a photo instead.'));
+      .catch(() => setProblem(t('No camera — permission was refused, or there is none. Take a photo instead.')));
     return () => {
       stopped = true;
       window.clearTimeout(timer);
-      stream?.getTracks().forEach((t) => t.stop());
+      stream?.getTracks().forEach((track) => track.stop());
     };
   }, [onCode]);
 
   return (
     <div className="scanner">
       {problem ? <div className="resource__error mono" role="alert">{problem}</div> : <video ref={video} className="scanner__video" playsInline muted />}
-      <div className="scanner__hint mono">HOLD THE RECEIPT'S QR CODE IN THE FRAME</div>
+      <div className="scanner__hint mono">{t('HOLD THE RECEIPT\'S QR CODE IN THE FRAME')}</div>
       <button type="button" className="btn" onClick={onClose}>
-        CLOSE
+        {t('CLOSE')}
       </button>
     </div>
   );

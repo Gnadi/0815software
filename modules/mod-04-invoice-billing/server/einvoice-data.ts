@@ -381,7 +381,6 @@ export function eInvoiceReadiness(
 }
 
 const details = (problems: EInvoiceProblem[]) => problems.map((p) => ({ field: p.field, message: `${p.term}: ${p.message}` }));
-const fields = (n: number): string => `${n} field${n === 1 ? '' : 's'}`;
 
 /**
  * Refuse with every missing field at once, as a 422 the screen can list. A
@@ -394,10 +393,9 @@ export function assertRenderable(model: EInvoiceModel, format: EInvoiceFormat, f
   if (problems.length > 0) {
     throw new DomainError(
       422,
-      `This invoice cannot be issued as ${FORMAT_LABEL[format]} — ${fields(problems.length)} missing. ` +
-        (frozen
-          ? 'It was sent without them and keeps its data as issued: cancel it and send a new one once the master data is complete.'
-          : 'Complete the master data: this invoice predates frozen parties and reads them as they are today.'),
+      frozen
+        ? `This invoice cannot be issued as ${FORMAT_LABEL[format]} — fields missing: ${problems.length}. It was sent without them and keeps its data as issued: cancel it and send a new one once the master data is complete.`
+        : `This invoice cannot be issued as ${FORMAT_LABEL[format]} — fields missing: ${problems.length}. Complete the master data: this invoice predates frozen parties and reads them as they are today.`,
       details(problems),
     );
   }
@@ -459,7 +457,7 @@ export function assertIssuable(
   if (problems.length > 0) {
     throw new DomainError(
       422,
-      `${customer.name} receives ${FORMAT_LABEL[format]} e-invoices, and this draft would not be one — ${fields(problems.length)} missing. ` +
+      `${customer.name} receives ${FORMAT_LABEL[format]} e-invoices, and this draft would not be one — fields missing: ${problems.length}. ` +
         'Complete them before sending: once sent, the invoice keeps its data as issued.',
       details(problems),
     );

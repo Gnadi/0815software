@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import { money, MONEY_SCHEMA, nextCursor, PAGE_PROPERTIES, pageQuery, type JsonSchema, type McpServerInfo, type McpTool } from './mcp.js';
 import { MODULE_SLUG } from './access.js';
 import type { Activity, CompanyRow, ContactRow, DealDetail, DealRow, FollowUp } from '../shared/types.js';
@@ -83,7 +84,7 @@ const ACTIVITY: JsonSchema = {
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'crm_find_companies',
-    title: 'Firmen suchen',
+    title: msg('Search companies'),
     description: 'Search companies by name or domain, with how many contacts and deals each has.',
     route: 'GET /api/companies',
     roles: ['search', 'customer'],
@@ -116,7 +117,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'crm_find_contacts',
-    title: 'Kontakte suchen',
+    title: msg('Search contacts'),
     description: 'Search contacts by name, email or phone, optionally only those of one company. Returns their company, title and open follow-ups.',
     route: 'GET /api/contacts',
     roles: ['search'],
@@ -164,7 +165,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'crm_find_deals',
-    title: 'Deals suchen',
+    title: msg('Search deals'),
     description: 'Search deals by title or company, optionally only one pipeline stage (by its key). Returns stage, probability, value and expected value.',
     route: 'GET /api/deals',
     roles: ['search', 'customer'],
@@ -187,7 +188,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'crm_get_deal',
-    title: 'Deal ansehen',
+    title: msg('Look at a deal'),
     description: 'One deal with who looks after it, its stage history and its activities (calls, emails, meetings, notes).',
     route: 'GET /api/deals/:id',
     inputSchema: {
@@ -222,7 +223,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'crm_followups_due',
-    title: 'Fällige Wiedervorlagen',
+    title: msg('Follow-ups due'),
     description: 'Open follow-ups, soonest due first, with whether each is overdue and which contact or deal it belongs to.',
     route: 'GET /api/followups',
     inputSchema: { type: 'object', properties: { ...PAGE_PROPERTIES }, additionalProperties: false },

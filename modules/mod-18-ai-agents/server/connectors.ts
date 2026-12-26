@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import type Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import type { OfferedTool, RunContext, ToolHost } from './runs.js';
 import { enabledAgentModules } from './agent-modules.js';
 
@@ -231,7 +232,7 @@ export function createConnectors(opts: ConnectorOptions): Connectors {
         try {
           issued = await delegator.issue({ email: person, modules: links.map((m) => m.slug), label: 'MOD-18 list of actions' });
         } catch (err) {
-          return { actions: [], problems: [`PS-01 did not issue a delegation: ${(err as Error).message}`] };
+          return { actions: [], problems: [msg(`PS-01 did not issue a delegation: ${(err as Error).message}`)] };
         }
         try {
           const lists = await Promise.all(
@@ -290,7 +291,7 @@ export function createConnectors(opts: ConnectorOptions): Connectors {
       const match = ACTION_NAME.exec(name);
       const link = match ? bySlug.get(match[1]!) : undefined;
       if (!match || !link) throw new Error(`No module answers ${name}`);
-      if (!enabledAgentModules(db).has(link.slug)) throw new Error(`${link.label} is not switched on for agents — the admin switches it on under "Module für Agenten"`);
+      if (!enabledAgentModules(db).has(link.slug)) throw new Error(`${link.label} is not switched on for agents — the admin switches it on under “Modules for agents”`);
       const token = storedToken(run);
       if (!token) throw new Error('This run holds no delegation for the module');
       const result = await rpc(fetchImpl, link, token, 'tools/call', { name: match[2], arguments: args });

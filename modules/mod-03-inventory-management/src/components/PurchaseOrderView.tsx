@@ -7,6 +7,7 @@ import { DecimalInput } from './DecimalInput';
 import { StatusBadge } from './StatusBadge';
 import { ScanBox } from './ScanBox';
 import { Can, useCan } from '../access';
+import { t } from '../i18n';
 
 interface Props {
   id: number;
@@ -30,7 +31,7 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
       setPo(await api.purchaseOrderDetail(id));
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load purchase order');
+      else setError(err instanceof Error ? err.message : t('Failed to load purchase order'));
     }
   }, [id, onAuthLost]);
 
@@ -53,7 +54,7 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
       if (err instanceof ApiError) {
         setError(err.details.length > 0 ? err.details.map((d) => d.message).join(' · ') : err.message);
       } else {
-        setError('Request failed');
+        setError(t('Request failed'));
       }
     } finally {
       setBusy(false);
@@ -76,12 +77,12 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
     return error ? (
       <div>
         <button className="backlink mono" onClick={onBack}>
-          ← PURCHASE ORDERS
+          {t('← PURCHASE ORDERS')}
         </button>
         <div className="resource__error mono" role="alert">{error}</div>
       </div>
     ) : (
-      <div className="boot mono">LOADING…</div>
+      <div className="boot mono">{t('LOADING…')}</div>
     );
   }
 
@@ -90,16 +91,16 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
   return (
     <div>
       <button className="backlink mono" onClick={onBack}>
-        ← PURCHASE ORDERS
+        {t('← PURCHASE ORDERS')}
       </button>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ INV.03 · PURCHASE ORDER</div>
+          <div className="resource__eyebrow mono">{t('§ INV.03 · PURCHASE ORDER')}</div>
           <h1 className="resource__title">
             <span className="mono">{po.po_number}</span> · {po.supplier_name}
           </h1>
           <p className="resource__desc">
-            Created {fmtDateTime(po.created_at)} · <StatusBadge status={po.status} />
+            {t('Created {created_at}', { created_at: fmtDateTime(po.created_at) })} · <StatusBadge status={po.status} />
           </p>
         </div>
         {po.status === 'draft' && (
@@ -109,7 +110,7 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
                 className="btn btn--ghost"
                 disabled={busy}
                 onClick={() => {
-                  if (window.confirm(`Delete draft ${po.po_number}?`)) {
+                  if (window.confirm(t('Delete draft {po_number}?', { po_number: po.po_number }))) {
                     void run(async () => {
                       await api.deletePurchaseOrder(id);
                       onBack();
@@ -117,12 +118,12 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
                   }
                 }}
               >
-                DELETE DRAFT
+                {t('DELETE DRAFT')}
               </button>
             </Can>
             <Can>
               <button className="btn btn--primary" disabled={busy} onClick={() => void run(() => api.markOrdered(id))}>
-                MARK ORDERED →
+                {t('MARK ORDERED →')}
               </button>
             </Can>
           </div>
@@ -133,19 +134,19 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
 
       {po.status === 'closed' && (
         <p className="receive-bar__hint mono">
-          CLOSED {po.closed_at && fmtDateTime(po.closed_at)} BY {po.closed_by} — {po.close_reason}
+          {t('CLOSED {time} BY {person} — {reason}', { time: po.closed_at && fmtDateTime(po.closed_at), person: po.closed_by, reason: po.close_reason })}
         </p>
       )}
 
       {receivable && (
         <ScanBox
-          label="SCAN TO COUNT IN"
+          label={t('SCAN TO COUNT IN')}
           onAuthLost={onAuthLost}
           onFound={(product) => {
             // One scan, one unit: the line for that product counts up.
             const line = po.lines.find((l) => l.product_id === product.id);
             if (!line) {
-              setError(`${product.sku} is not on this purchase order`);
+              setError(t('{sku} is not on this purchase order', { sku: product.sku }));
               return;
             }
             setError('');
@@ -160,12 +161,12 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
           <table className="table">
             <thead>
               <tr>
-                <th className="mono">SKU</th>
-                <th className="mono">PRODUCT</th>
-                <th className="mono">ORDERED</th>
-                <th className="mono">RECEIVED</th>
-                <th className="mono">OPEN</th>
-                {receivable && <th className="mono">RECEIVE NOW</th>}
+                <th className="mono">{t('SKU')}</th>
+                <th className="mono">{t('PRODUCT')}</th>
+                <th className="mono">{t('ORDERED')}</th>
+                <th className="mono">{t('RECEIVED')}</th>
+                <th className="mono">{t('OPEN')}</th>
+                {receivable && <th className="mono">{t('RECEIVE NOW')}</th>}
               </tr>
             </thead>
             <tbody>
@@ -183,14 +184,14 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
                     {receivable && (
                       <td>
                         {open > 0 ? (
-                          <DecimalInput aria-label={`Receive now: ${line.sku}`}
+                          <DecimalInput aria-label={t('Receive now: {sku}', { sku: line.sku })}
                             className="field__input receive-input mono"
                             placeholder="0"
                             value={receiveQty[line.id] ?? ''}
                             onText={(qty) => setReceiveQty({ ...receiveQty, [line.id]: qty })}
                           />
                         ) : (
-                          <span className="mono table__id">COMPLETE</span>
+                          <span className="mono table__id">{t('COMPLETE')}</span>
                         )}
                       </td>
                     )}
@@ -204,7 +205,7 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
         {receivable && (
           <div className="receive-bar">
             <label className="field receive-bar__warehouse">
-              <span className="field__label mono">RECEIVE INTO</span>
+              <span className="field__label mono">{t('RECEIVE INTO')}</span>
               <select className="field__input" value={warehouse} onChange={(e) => setWarehouse(e.target.value)}>
                 {warehouses.map((w) => (
                   <option key={w.id} value={w.id}>
@@ -214,21 +215,21 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
               </select>
             </label>
             <button className="btn btn--primary" type="submit" disabled={busy}>
-              {busy ? 'RECEIVING…' : 'RECEIVE GOODS →'}
+              {busy ? t('RECEIVING…') : t('RECEIVE GOODS →')}
             </button>
             <span className="receive-bar__hint mono">
-              PARTIAL RECEIPTS ALLOWED · OVER-RECEIPT IS REJECTED
+              {t('PARTIAL RECEIPTS ALLOWED · OVER-RECEIPT IS REJECTED')}
             </span>
             {closing === null && (
               <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => setClosing('')}>
-                CLOSE WITHOUT THE REST
+                {t('CLOSE WITHOUT THE REST')}
               </button>
             )}
           </div>
         )}
         {po.status === 'draft' && (
           <p className="receive-bar__hint mono" style={{ marginTop: 14 }}>
-            DRAFT — MARK AS ORDERED BEFORE RECEIVING GOODS
+            {t('DRAFT — MARK AS ORDERED BEFORE RECEIVING GOODS')}
           </p>
         )}
       </form>
@@ -245,14 +246,14 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
           }}
         >
           <label className="field receive-bar__warehouse">
-            <span className="field__label mono">WHY THE REST WILL NOT COME</span>
+            <span className="field__label mono">{t('WHY THE REST WILL NOT COME')}</span>
             <input className="field__input" value={closing} onChange={(e) => setClosing(e.target.value)} maxLength={500} required autoFocus />
           </label>
           <button className="btn btn--primary" type="submit" disabled={busy}>
-            CLOSE ORDER →
+            {t('CLOSE ORDER →')}
           </button>
           <button className="btn btn--ghost" type="button" onClick={() => setClosing(null)}>
-            CANCEL
+            {t('CANCEL')}
           </button>
         </form>
       )}

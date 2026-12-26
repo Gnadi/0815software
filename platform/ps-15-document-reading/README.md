@@ -111,6 +111,13 @@ connect PS-04 (unset: e-invoices and labelled text only). `AI_TIMEOUT_SECONDS`
 `deploy/provision.mjs` sets 660, above PS-04's own 600, because a model
 loading from disk on a CPU takes minutes before its first word.
 
+## Language
+
+The warnings beside a read invoice are in the company's language,
+`DEFAULT_LANGUAGE` (`en`, `de`; an unknown code refuses to start), with its
+number and date format; errors stay English. Texts: `shared/locales/`, held
+complete by `test/i18n.test.ts` ([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)).
+
 ## Dependencies
 
 No runtime dependency beyond `express` and `better-sqlite3`:

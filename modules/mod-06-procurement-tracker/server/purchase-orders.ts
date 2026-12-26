@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { businessDate } from './business-date.js';
 import { computeTotalCents, lineNetCents } from '../shared/money.js';
+import { msg } from '../shared/i18n.js';
 import type {
   Approval,
   PoDetail,
@@ -37,6 +38,9 @@ export function nowIso(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
+/** The states as an answer names them ("status: draft"); the reader's language has its own words. */
+export const STATUS_WORDS = [msg('draft'), msg('submitted'), msg('approved'), msg('ordered'), msg('closed'), msg('quoted'), msg('awarded')];
+
 export function requireRow<T>(row: T | undefined, what: string): T {
   if (row === undefined) throw new DomainError(404, `${what} not found`);
   return row;
@@ -45,7 +49,7 @@ export function requireRow<T>(row: T | undefined, what: string): T {
 export function getSupplier(db: Database.Database, id: number): Supplier {
   return requireRow(
     db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id) as Supplier | undefined,
-    'Supplier',
+    msg('Supplier'),
   );
 }
 
@@ -65,7 +69,7 @@ interface PoStoredRow {
 function getPo(db: Database.Database, id: number): PoStoredRow {
   return requireRow(
     db.prepare('SELECT * FROM purchase_orders WHERE id = ?').get(id) as PoStoredRow | undefined,
-    'Purchase order',
+    msg('Purchase order'),
   );
 }
 
@@ -481,10 +485,12 @@ export function approvePo(db: Database.Database, id: number, input: DecisionInpu
     }
     const pendingBelow = required.filter((t) => t < input.tier && !approved.includes(t));
     if (pendingBelow.length > 0) {
+      const below = pendingBelow[0]!;
+      const label = tierLabel(below);
       throw new DomainError(422, 'Validation failed', [
         {
           field: 'tier',
-          message: `Approvals must happen in tier order — tier ${pendingBelow[0]} (${tierLabel(pendingBelow[0]!)}) has not approved yet`,
+          message: `Approvals must happen in tier order — tier ${below} (${label}) has not approved yet`,
         },
       ]);
     }
@@ -544,7 +550,7 @@ export function markOrdered(db: Database.Database, id: number, at?: string): voi
       throw new DomainError(422, 'Validation failed', [
         {
           field: 'status',
-          message: `Not fully approved — tier${pending.length > 1 ? 's' : ''} ${pending.join(', ')} still pending`,
+          message: pending.length === 1 ? `Not fully approved — tier ${pending[0]} still pending` : `Not fully approved — tiers ${pending.join(', ')} still pending`,
         },
       ]);
     }
@@ -609,6 +615,6 @@ export function setLineSku(db: Database.Database, poId: number, lineId: number, 
   const po = getPo(db, poId);
   if (po.status === 'closed') throw new DomainError(409, 'This PO is closed');
   const line = db.prepare('SELECT id FROM po_lines WHERE id = ? AND po_id = ?').get(lineId, poId);
-  requireRow(line, 'PO line');
+  requireRow(line, msg('PO line'));
   db.prepare('UPDATE po_lines SET sku = ? WHERE id = ?').run(sku, lineId);
 }

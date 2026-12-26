@@ -1,5 +1,6 @@
 import { useEffect, useRef, type InputHTMLAttributes } from 'react';
 import { parseDecimal, parseEurToCents, readBack } from '../numbers';
+import { t } from '../i18n';
 
 interface Props extends Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type' | 'min' | 'max'> {
   value: string;
@@ -22,8 +23,8 @@ export function DecimalInput({ value, onText, money = false, signed = false, cla
   const cents = money ? parseEurToCents(typed) : null;
   const read = money ? (cents === null ? null : cents / 100) : parseDecimal(typed);
   let problem = '';
-  if (typed !== '' && read === null) problem = money ? 'Not an amount — e.g. 1.250,00' : 'Not a number — e.g. 1.250,5';
-  else if (typed !== '' && !signed && read! < 0) problem = 'Not below zero';
+  if (typed !== '' && read === null) problem = money ? t('Not an amount — e.g. 1.250,00') : t('Not a number — e.g. 1.250,5');
+  else if (typed !== '' && !signed && read! < 0) problem = t('Not below zero');
 
   // The browser refuses to submit the form and names the field.
   useEffect(() => ref.current?.setCustomValidity(problem), [problem]);

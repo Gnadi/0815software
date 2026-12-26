@@ -1,3 +1,5 @@
+import { msg } from './i18n.js';
+
 /**
  * CROSS-MODULE ACTIONS — the buttons the board can put on a summary item.
  *
@@ -83,7 +85,7 @@ export const ACTIONS: readonly ActionDescriptor[] = [
     path: '/api/invoices/import-offer',
     method: 'POST',
     body: (offerNumber) => ({ offer_number: offerNumber }),
-    success: 'Billed {id} — draft invoice created',
+    success: msg('Billed {id} — draft invoice created'),
   },
   {
     id: 'quote-deal',
@@ -101,7 +103,7 @@ export const ACTIONS: readonly ActionDescriptor[] = [
     method: 'POST',
     // The item id of a deal in MOD-10's summary is its primary key.
     body: (dealId) => ({ deal_id: dealId }),
-    success: 'Quoted deal {id} — draft offer created',
+    success: msg('Quoted deal {id} — draft offer created'),
   },
   {
     id: 'plan-offer',
@@ -119,7 +121,7 @@ export const ACTIONS: readonly ActionDescriptor[] = [
     path: '/api/projects/import-offer',
     method: 'POST',
     body: (offerNumber) => ({ offer_number: offerNumber }),
-    success: 'Planned {id} — project created for time tracking',
+    success: msg('Planned {id} — project created for time tracking'),
   },
 ];
 

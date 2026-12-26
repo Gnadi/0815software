@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import { lineNetCents } from '../shared/money.js';
 import type {
   Invitation,
@@ -29,7 +30,7 @@ interface RfqStoredRow {
 function getRfq(db: Database.Database, id: number): RfqStoredRow {
   return requireRow(
     db.prepare('SELECT * FROM rfqs WHERE id = ?').get(id) as RfqStoredRow | undefined,
-    'RFQ',
+    msg('RFQ'),
   );
 }
 
@@ -295,10 +296,21 @@ export function upsertQuote(
   const missing = lines.filter((l) => !pricedIds.has(l.id));
   const unknown = input.prices.filter((p) => !lineIds.has(p.rfqLineId));
   if (missing.length > 0 || unknown.length > 0 || input.prices.length !== lines.length) {
+    const count = lines.length;
+    const absent = missing.map((l) => l.id).join(', ');
+    const strange = unknown.map((p) => p.rfqLineId).join(', ');
     throw new DomainError(422, 'Validation failed', [
       {
         field: 'prices',
-        message: `A quote must price every RFQ line exactly once (${lines.length} lines${missing.length > 0 ? `, missing: ${missing.map((l) => l.id).join(', ')}` : ''}${unknown.length > 0 ? `, unknown line ids: ${unknown.map((p) => p.rfqLineId).join(', ')}` : ''})`,
+        // Written out in full, each: a sentence put together from pieces has no translation.
+        message:
+          absent !== '' && strange !== ''
+            ? `A quote must price every RFQ line exactly once (${count} lines, missing: ${absent}, unknown line ids: ${strange})`
+            : absent !== ''
+              ? `A quote must price every RFQ line exactly once (${count} lines, missing: ${absent})`
+              : strange !== ''
+                ? `A quote must price every RFQ line exactly once (${count} lines, unknown line ids: ${strange})`
+                : `A quote must price every RFQ line exactly once (${count} lines)`,
       },
     ]);
   }

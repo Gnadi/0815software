@@ -8,7 +8,8 @@ import {
   type SummaryItem,
 } from '../shared/summary.js';
 import { openTickets } from './tickets.js';
-import type { TicketRow } from '../shared/types.js';
+import { msg } from '../shared/i18n.js';
+import type { Priority, TicketRow } from '../shared/types.js';
 
 /**
  * What MOD-12 tells a shell about itself.
@@ -36,12 +37,15 @@ function breached(ticket: TicketRow): boolean {
   return ticket.sla.first_response.breached || ticket.sla.resolution.breached;
 }
 
+/** `LOW` alone reads as low stock on a board of all modules, and is that in another language. */
+const PRIORITY_BADGES: Record<Priority, string> = { low: msg('LOW PRIORITY'), normal: msg('NORMAL'), high: msg('HIGH'), urgent: msg('URGENT') };
+
 function ticketItem(ticket: TicketRow): SummaryItem {
   return {
     id: ticket.ref,
     title: `${ticket.ref} · ${ticket.subject}`,
     subtitle: [ticket.requester_name, ticket.assignee_name ?? 'unassigned'].join(' · '),
-    badge: breached(ticket) ? 'SLA BREACHED' : ticket.priority.toUpperCase(),
+    badge: breached(ticket) ? 'SLA BREACHED' : PRIORITY_BADGES[ticket.priority],
     tone: breached(ticket) ? 'bad' : ticket.priority === 'urgent' || ticket.priority === 'high' ? 'warn' : 'neutral',
     at: ticket.created_at,
     href: `/agent#ticket?ref=${ticket.ref}`,

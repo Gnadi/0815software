@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { AiClient, type ModelChatInput, type ModelChatResult } from '@0815software/platform-clients';
 import type { ModelChoice, TierChoice } from '../shared/types.js';
+import { t } from './language.js';
 import { demoInterview } from './demo-interview.js';
 
 /**
@@ -15,7 +16,7 @@ import { demoInterview } from './demo-interview.js';
  */
 
 export const DEMO_MODEL_ID = 0;
-export const DEMO_MODEL: ModelChoice = { id: DEMO_MODEL_ID, label: 'Demo-Modell (ohne KI)', personal_data: true, supports_tools: true, demo: true };
+export const DEMO_MODEL: ModelChoice = { id: DEMO_MODEL_ID, label: 'Demo model (no AI)', personal_data: true, supports_tools: true, demo: true };
 
 /** A refusal the runner records as the run's reason. */
 export class ModelError extends Error {}
@@ -30,12 +31,12 @@ export interface ModelGateway {
 }
 
 function minimal(schema: Record<string, unknown>): unknown {
-  const t = Array.isArray(schema.type) ? (schema.type as string[]).find((x) => x !== 'null') : (schema.type as string | undefined);
+  const type = Array.isArray(schema.type) ? (schema.type as string[]).find((x) => x !== 'null') : (schema.type as string | undefined);
   if (Array.isArray(schema.enum) && schema.enum.length) return schema.enum[0];
-  if (t === 'string') return 'x';
-  if (t === 'integer' || t === 'number') return typeof schema.minimum === 'number' ? schema.minimum : 0;
-  if (t === 'boolean') return false;
-  if (t === 'array') return [];
+  if (type === 'string') return 'x';
+  if (type === 'integer' || type === 'number') return typeof schema.minimum === 'number' ? schema.minimum : 0;
+  if (type === 'boolean') return false;
+  if (type === 'array') return [];
   const props = (schema.properties ?? {}) as Record<string, Record<string, unknown>>;
   const out: Record<string, unknown> = {};
   for (const name of (schema.required ?? []) as string[]) out[name] = minimal(props[name] ?? {});
@@ -81,15 +82,16 @@ export const demoGateway: ModelGateway = {
     }
     const results = input.messages.filter((m) => m.role === 'tool').map((m) => m.content.slice(0, 400));
     const digest = createHash('sha256').update(JSON.stringify(input.messages)).digest('hex').slice(0, 8);
+    // A report like any other: in the company's language (server/language.ts).
     const text = [
-      `## Ergebnis (Demo-Modell)`,
+      `## ${t('Result (demo model)')}`,
       '',
-      `Dies ist eine Demo-Antwort ohne KI. Mit einem freigegebenen Modell in PS-04 schreibt hier der Agent.`,
+      t('This is a sample answer written without AI. With an approved model in PS-04, the agent writes here.'),
       '',
-      `**Auftrag:** ${goal.split('\n')[0]!.slice(0, 300)}`,
-      ...(results.length ? ['', '**Daten aus den Konnektoren:**', ...results.map((r) => `- ${r}`)] : []),
+      `**${t('Task:')}** ${goal.split('\n')[0]!.slice(0, 300)}`,
+      ...(results.length ? ['', `**${t('Data from the connectors:')}**`, ...results.map((r) => `- ${r}`)] : []),
       '',
-      `_Prüfsumme ${digest}_`,
+      `_${t('Checksum {digest}', { digest })}_`,
     ].join('\n');
     return { id: 0, model_id: DEMO_MODEL_ID, provider: 'mock', model: 'demo', text, tool_calls: [], stop_reason: 'end', usage, cost_microcents: 0 };
   },

@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import type { Aggregation, PivotConfig, PivotResult, QueryResult } from '../shared/types.js';
 import { AGGREGATIONS } from '../shared/types.js';
 
@@ -86,15 +87,15 @@ export function computePivot(result: QueryResult, config: PivotConfig): PivotRes
   if (!(AGGREGATIONS as readonly string[]).includes(config.aggregation)) {
     throw new PivotError(422, `aggregation must be one of: ${AGGREGATIONS.join(', ')}`);
   }
-  assertColumn(columns, config.row, 'row dimension');
-  if (config.col !== null) assertColumn(columns, config.col, 'column dimension');
+  assertColumn(columns, config.row, msg('row dimension'));
+  if (config.col !== null) assertColumn(columns, config.col, msg('column dimension'));
   if (config.aggregation !== 'count') {
     if (config.measure === '*') {
       throw new PivotError(422, "measure '*' is only valid with the count aggregation");
     }
-    assertColumn(columns, config.measure, 'measure');
+    assertColumn(columns, config.measure, msg('measure'));
   } else if (config.measure !== '*') {
-    assertColumn(columns, config.measure, 'measure');
+    assertColumn(columns, config.measure, msg('measure'));
   }
 
   const { rows } = result;
@@ -103,7 +104,7 @@ export function computePivot(result: QueryResult, config: PivotConfig): PivotRes
   // ── Flat pivot: no column dimension → a single value column. ─────────
   if (config.col === null) {
     const out: PivotResult = {
-      columns: ['Value'],
+      columns: ['Value'], // the screen has its own word for it
       rows: byRow.map(([key, subset]) => {
         const value = aggregate(subset, config.measure, config.aggregation);
         return { key, values: [value], total: value };

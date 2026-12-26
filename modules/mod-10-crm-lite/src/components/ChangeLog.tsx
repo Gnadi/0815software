@@ -1,124 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { describeRoute, type Done } from '../../shared/route-words';
+import { said, t } from '../i18n';
 import { fmtDateTime } from '../when';
 
 /**
  * Who changed what, and when (copy-in; server/change-log.ts).
  *
  * The log names a route, a record and the fields that were sent. This screen
- * says it in words made from the route itself, so a route written tomorrow
- * reads as well as today's; the route stands below them, for whoever needs it
- * exactly. The server answers `manage` only — the module shows the entry in its
+ * says it in words made from the route itself (shared/route-words.ts); the
+ * route stands below them, for whoever needs it exactly. The server answers `manage` only — the module shows the entry in its
  * menu to nobody else.
  */
 
 const PAGE = 50;
 
-const TEXT = {
-  en: {
-    eyebrow: 'WHO DID WHAT',
-    title: 'Change log',
-    about: 'Every change made in this module, newest first: the person, the record and which fields were sent. What was in them is not kept.',
-    person: 'Person',
-    everyone: 'Everyone',
-    from: 'From',
-    to: 'To',
-    when: 'When',
-    what: 'What',
-    record: 'Record',
-    fields: 'Fields',
-    loading: 'LOADING…',
-    none: 'No changes yet.',
-    noneFound: 'No changes for this choice.',
-    of: 'OF',
-    prev: '← PREV',
-    next: 'NEXT →',
-    pages: 'Pages',
-    created: 'created',
-    added: 'added',
-    changed: 'changed',
-    deleted: 'deleted',
-    failed: (status: number) => `Request failed (${status})`,
-  },
-  de: {
-    eyebrow: 'WER HAT WAS GETAN',
-    title: 'Änderungsprotokoll',
-    about: 'Jede Änderung in diesem Modul, die neueste zuerst: die Person, der Datensatz und welche Felder gesendet wurden. Ihr Inhalt wird nicht aufbewahrt.',
-    person: 'Person',
-    everyone: 'Alle',
-    from: 'Von',
-    to: 'Bis',
-    when: 'Wann',
-    what: 'Was',
-    record: 'Datensatz',
-    fields: 'Felder',
-    loading: 'LÄDT…',
-    none: 'Noch keine Änderungen.',
-    noneFound: 'Keine Änderungen für diese Auswahl.',
-    of: 'VON',
-    prev: '← ZURÜCK',
-    next: 'WEITER →',
-    pages: 'Seiten',
-    created: 'angelegt',
-    added: 'hinzugefügt',
-    changed: 'geändert',
-    deleted: 'gelöscht',
-    failed: (status: number) => `Anfrage fehlgeschlagen (${status})`,
-  },
+/** What a route did, for the table; `created` and its like stand after the record's name. */
+const DONE: Record<Done, string> = { created: t('created'), added: t('added'), changed: t('changed'), deleted: t('deleted') };
+
+/** A word of a route in the reader's language. */
+const inWords = (word: string): string => {
+  const key = `${word}{#log}`;
+  const known = t(key);
+  return known !== word ? known : said(word);
 };
-
-type Done = 'created' | 'added' | 'changed' | 'deleted';
-
-/** End in an s and name one thing, or have no singular worth saying. */
-const NOT_PLURAL = /(?:ss|us|is|goods|settings)$/;
-const isPlural = (word: string): boolean => /s$/.test(word) && !NOT_PLURAL.test(word);
-const singular = (word: string): string => (!isPlural(word) ? word : word.replace(/ies$|(ch|sh|x|ss)es$|s$/, (end, stem: string | undefined) => (end === 'ies' ? 'y' : (stem ?? ''))));
-const ACRONYM = /^(?:rfq|po|sla|sku|vat|id|ai|mfa)$/;
-const words = (segments: string[]): string =>
-  segments
-    .flatMap((s) => singular(s).split(/[-_]/))
-    .map((w) => (ACRONYM.test(w) ? w.toUpperCase() : w))
-    .join(' ');
-
-export interface Described {
-  /** What was touched: "Invoice". */
-  what: string;
-  /** Which part of it, or what was asked of it: "payment", "finalize". */
-  part: string;
-  done: Done | null;
-  /** The collection the route names (`invoices`, `leave/requests`) and the record in it. */
-  record: { of: string; id: string } | null;
-}
-
-/** `POST /api/invoices/:id/payments` on `12` → Invoice 12, payment, added. */
-export function describeRoute(route: string, subject: string | null, base = '/api'): Described {
-  const [method = '', path = ''] = route.split(' ', 2);
-  let segments = (path.startsWith(`${base}/`) ? path.slice(base.length) : path).split('/').filter(Boolean);
-  let ids = subject === null ? [] : subject.split('/');
-  // One route for many kinds (`/api/:resource/:id`): the first name is the kind.
-  if (segments[0]?.startsWith(':') && ids.length > 0) {
-    segments = [ids[0]!, ...segments.slice(1)];
-    ids = ids.slice(1);
-  }
-  const at = segments.findIndex((s) => s.startsWith(':'));
-  const named = at >= 0;
-  let of = named ? segments.slice(0, at) : segments;
-  let rest = named ? segments.slice(at + 1).filter((s) => !s.startsWith(':')) : [];
-  const endsInName = segments.at(-1)?.startsWith(':') ?? false;
-  const last = segments.at(-1) ?? '';
-  // `/timer/start`, `/goods-issues/cancel`: the last word is what was asked for.
-  if (!named && method === 'POST' && of.length > 1 && !isPlural(last)) [of, rest] = [of.slice(0, -1), [last]];
-
-  const adds = method === 'POST' && !endsInName && isPlural(last);
-  const done: Done | null = method === 'DELETE' ? 'deleted' : method !== 'POST' ? 'changed' : !adds ? null : named ? 'added' : 'created';
-  const what = words(of);
-  const known = ids[0] !== undefined && ids[0] !== '' && (named || rest.length === 0);
-  return {
-    what: what.charAt(0).toUpperCase() + what.slice(1),
-    part: words(rest),
-    done,
-    record: known ? { of: of.join('/'), id: ids[0]! } : null,
-  };
-}
 
 /** Tables keep a cell on one line; a route or thirty field names must wrap, or a phone cuts them off. */
 const WRAPS = { whiteSpace: 'normal', overflowWrap: 'anywhere' } as const;
@@ -156,7 +60,6 @@ interface Props<V> {
 }
 
 export function ChangeLog<V>({ onAuthLost, records = {}, onOpen, base = '/api' }: Props<V>) {
-  const text = TEXT[document.documentElement.lang === 'de' ? 'de' : 'en'];
   const [page, setPage] = useState<Page | null>(null);
   const [error, setError] = useState('');
   const [offset, setOffset] = useState(0);
@@ -176,7 +79,7 @@ export function ChangeLog<V>({ onAuthLost, records = {}, onOpen, base = '/api' }
       const res = await fetch(`${base}/change-log?${query.toString()}`, { credentials: 'same-origin' });
       if (res.status === 401) throw new Lost();
       const body = (await res.json().catch(() => ({}))) as Page & { error?: string };
-      if (!res.ok) throw new Error(body.error ?? text.failed(res.status));
+      if (!res.ok) throw new Error(body.error ? said(body.error) : t('Request failed ({status})', { status: res.status }));
       if (mine !== latest.current) return;
       setPage(body);
       setError('');
@@ -185,7 +88,7 @@ export function ChangeLog<V>({ onAuthLost, records = {}, onOpen, base = '/api' }
       if (err instanceof Lost) onAuthLost();
       else setError((err as Error).message);
     }
-  }, [actor, base, from, offset, onAuthLost, text, to]);
+  }, [actor, base, from, offset, onAuthLost, to]);
 
   useEffect(() => void load(), [load]);
 
@@ -199,16 +102,16 @@ export function ChangeLog<V>({ onAuthLost, records = {}, onOpen, base = '/api' }
     <section className="resource">
       <header className="resource__head">
         <div>
-          <p className="resource__eyebrow mono">{text.eyebrow}</p>
-          <h1 className="resource__title">{text.title}</h1>
-          <p className="resource__desc">{text.about}</p>
+          <p className="resource__eyebrow mono">{t('WHO DID WHAT')}</p>
+          <h1 className="resource__title">{t('Change log')}</h1>
+          <p className="resource__desc">{t('Every change made in this module, newest first: the person, the record and which fields were sent. What was in them is not kept.')}</p>
         </div>
       </header>
       <div className="toolbar">
         <label className="field">
-          <span className="field__label">{text.person}</span>
+          <span className="field__label">{t('Person')}</span>
           <select className="field__input" value={actor} onChange={choose(setActor)}>
-            <option value="">{text.everyone}</option>
+            <option value="">{t('Everyone')}</option>
             {(page?.actors ?? []).map((name) => (
               <option key={name} value={name}>
                 {name}
@@ -217,38 +120,39 @@ export function ChangeLog<V>({ onAuthLost, records = {}, onOpen, base = '/api' }
           </select>
         </label>
         <label className="field">
-          <span className="field__label">{text.from}</span>
+          <span className="field__label">{t('From')}</span>
           <input className="field__input" type="date" value={from} max={to || undefined} onChange={choose(setFrom)} />
         </label>
         <label className="field">
-          <span className="field__label">{text.to}</span>
+          <span className="field__label">{t('To')}</span>
           <input className="field__input" type="date" value={to} min={from || undefined} onChange={choose(setTo)} />
         </label>
       </div>
       {error && <p className="resource__error" role="alert">{error}</p>}
-      {!page && !error && <p className="mono">{text.loading}</p>}
+      {!page && !error && <p className="mono">{t('LOADING…')}</p>}
       {page && (
         <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
-                <th>{text.when}</th>
-                <th>{text.person}</th>
-                <th>{text.what}</th>
-                <th>{text.record}</th>
-                <th>{text.fields}</th>
+                <th>{t('When')}</th>
+                <th>{t('Person')}</th>
+                <th>{t('What')}</th>
+                <th>{t('Record')}</th>
+                <th>{t('Fields')}</th>
               </tr>
             </thead>
             <tbody>
               {page.changes.length === 0 && (
                 <tr>
                   <td className="table__empty" colSpan={5} data-label="">
-                    {actor || from || to ? text.noneFound : text.none}
+                    {actor || from || to ? t('No changes for this choice.') : t('No changes yet.')}
                   </td>
                 </tr>
               )}
               {page.changes.map((change) => {
-                const { what, part, done, record } = describeRoute(change.route, change.subject, base);
+                const { done, record, ...route } = describeRoute(change.route, change.subject, base);
+                const [what, part] = [inWords(route.what), route.part && inWords(route.part)];
                 const gone = done === 'deleted' && part === '';
                 const open = record && !gone && Object.hasOwn(records, record.of) ? records[record.of] : undefined;
                 return (
@@ -258,7 +162,7 @@ export function ChangeLog<V>({ onAuthLost, records = {}, onOpen, base = '/api' }
                     <td style={WRAPS}>
                       {/* One child, so the phone's card keeps the route below the words. */}
                       <div>
-                        {[part ? `${what}: ${part}` : what, done && text[done]].filter(Boolean).join(' ')}
+                        {[part ? `${what}: ${part}` : what, done && DONE[done]].filter(Boolean).join(' ')}
                         <br />
                         <small className="mono">{change.route}</small>
                       </div>
@@ -283,15 +187,15 @@ export function ChangeLog<V>({ onAuthLost, records = {}, onOpen, base = '/api' }
         </div>
       )}
       {page && page.total > PAGE && (
-        <nav className="toolbar" aria-label={text.pages}>
+        <nav className="toolbar" aria-label={t('Pages')}>
           <button type="button" className="btn btn--ghost" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>
-            {text.prev}
+            {t('← PREV')}
           </button>
           <span className="mono">
-            {offset + 1}–{last} {text.of} {page.total}
+            {offset + 1}–{last} {t('OF')} {page.total}
           </span>
           <button type="button" className="btn btn--ghost" disabled={last >= page.total} onClick={() => setOffset(offset + PAGE)}>
-            {text.next}
+            {t('NEXT →')}
           </button>
         </nav>
       )}

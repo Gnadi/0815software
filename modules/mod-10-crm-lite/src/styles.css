@@ -426,6 +426,13 @@ textarea.field__input {
   font-size: 12px;
 }
 
+/* Free text wraps, so that the columns after it stay on the screen with the longer words of another language. */
+.table .table__text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 110px;
+}
+
 .table__num {
   font-variant-numeric: tabular-nums;
 }
@@ -474,6 +481,7 @@ textarea.field__input {
 .linklike {
   color: var(--fg);
   font-size: inherit;
+  text-align: inherit;
   text-decoration: underline;
   text-decoration-color: var(--line-strong);
   text-underline-offset: 3px;
@@ -960,7 +968,6 @@ textarea.field__input {
 .badge--note {
   color: var(--fg-dim);
   border-color: var(--line);
-  text-transform: lowercase;
 }
 
 /* ── Pipeline kanban board ───────────────────────────────────────────── */
@@ -1072,10 +1079,16 @@ textarea.field__input {
 
 .card__row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
   gap: 8px;
   font-variant-numeric: tabular-nums;
+}
+
+.card__value,
+.card__expected {
+  white-space: nowrap;
 }
 
 .card__value {
@@ -1192,6 +1205,11 @@ textarea.field__input {
   grid-template-columns: minmax(0, 1fr) 340px;
   gap: 32px;
   align-items: start;
+}
+
+/* Beside the panel there is no room for a table's usual width. */
+.detail-grid .table {
+  min-width: 0;
 }
 
 .detail-side {
@@ -1362,6 +1380,27 @@ textarea.field__input {
 
   .funnel__row {
     grid-template-columns: 90px 1fr;
+  }
+}
+
+/* On a phone the value and the count stand below each other, and the bar is as high as they need. */
+@media (max-width: 600px) {
+  .funnel__bar {
+    height: auto;
+  }
+
+  .funnel__text {
+    position: relative;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 6px 12px;
+  }
+
+  .followup__due {
+    white-space: normal;
+    min-width: 0;
+    width: 80px;
   }
 }
 

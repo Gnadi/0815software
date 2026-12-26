@@ -5,6 +5,7 @@ import { api, ApiError, type ExpenseSettingsState, type RatesInForce } from '../
 import { fmtEur } from '../../format';
 import { parseEuro } from './common';
 import { fmtDate, fmtDateTime } from '../../when';
+import { said, t, verbatim } from '../../i18n';
 
 /**
  * The office's settings for expenses (manage): how claims are paid out, how
@@ -31,7 +32,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
   const handle = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof ApiError && err.details.length > 0 ? err.details.map((d) => `${d.field}: ${d.message}`).join(' · ') : err instanceof Error ? err.message : 'Failed');
+      else setError(err instanceof ApiError && err.details.length > 0 ? err.details.map((d) => `${d.field}: ${d.message}`).join(' · ') : err instanceof Error ? err.message : t('Failed'));
     },
     [onAuthLost],
   );
@@ -75,7 +76,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
       });
       setState(next);
       setForm(next.settings);
-      setMessage('Saved');
+      setMessage(t('Saved'));
     } catch (err) {
       handle(err);
     }
@@ -86,14 +87,14 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
     setError('');
     const cents = parseEuro(amount);
     if (cents === null) {
-      setError('The amount, e.g. 30,00 or 0,50');
+      setError(t('The amount, e.g. 30,00 or 0,50'));
       return;
     }
     try {
       await api.addExpenseRate({ kind, country: COUNTRY_RATE_KINDS.includes(kind) ? country : null, valid_from: from, amount_cents: cents, basis: basis || null });
       setAmount('');
       setBasis('');
-      setMessage('Rate added');
+      setMessage(t('Rate added'));
       await load();
     } catch (err) {
       handle(err);
@@ -106,59 +107,59 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
   return (
     <div>
       <form className="capture" onSubmit={save}>
-        <div className="section-title mono">PAYOUT AND RULES</div>
+        <div className="section-title mono">{t('PAYOUT AND RULES')}</div>
         <div className="capture__row">
-          <span className="mono field__label">APPROVED CLAIMS ARE PAID</span>
+          <span className="mono field__label">{t('APPROVED CLAIMS ARE PAID')}</span>
           {(['payroll', 'invoicing'] as const).map((m) => (
             <button key={m} type="button" className={`toggle mono ${form.payout_mode === m ? 'is-on' : ''}`} onClick={() => setForm({ ...form, payout_mode: m })}>
-              {m === 'payroll' ? 'WITH THE SALARY (CSV)' : 'BY TRANSFER (MOD-04)'}
+              {m === 'payroll' ? t('WITH THE SALARY (CSV)') : t('BY TRANSFER (MOD-04)')}
             </button>
           ))}
         </div>
         <div className="capture__row">
-          <span className="mono field__label">PER DIEM COUNTED</span>
+          <span className="mono field__label">{t('PER DIEM COUNTED')}</span>
           {(['24h', 'calendar'] as const).map((m) => (
             <button key={m} type="button" className={`toggle mono ${form.per_diem_mode === m ? 'is-on' : ''}`} onClick={() => setForm({ ...form, per_diem_mode: m })}>
-              {m === '24h' ? 'BY 24 HOURS FROM DEPARTURE' : 'BY CALENDAR DAY'}
+              {m === '24h' ? t('BY 24 HOURS FROM DEPARTURE') : t('BY CALENDAR DAY')}
             </button>
           ))}
         </div>
         <div className="form-grid">
           <label className="field">
-            <span className="field__label mono">PICTURE REQUIRED FROM (EMPTY: NEVER)</span>
+            <span className="field__label mono">{t('PICTURE REQUIRED FROM (EMPTY: NEVER)')}</span>
             <input className="field__input" inputMode="decimal" value={threshold} onChange={(e) => setThreshold(e.target.value)} placeholder="0,00" />
           </label>
           <label className="field">
-            <span className="field__label mono">TELL OF NEW CLAIMS (EMAILS)</span>
-            <input className="field__input" value={inbox} onChange={(e) => setInbox(e.target.value)} placeholder="office@example.com" />
+            <span className="field__label mono">{t('TELL OF NEW CLAIMS (EMAILS)')}</span>
+            <input className="field__input" value={inbox} onChange={(e) => setInbox(e.target.value)} placeholder={verbatim('office@example.com')} />
           </label>
           <label className="field">
-            <span className="field__label mono">PS-03 CHANNEL</span>
+            <span className="field__label mono">{t('PS-03 CHANNEL')}</span>
             <input className="field__input" value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })} />
           </label>
         </div>
         <label className="inline-check">
           <input type="checkbox" checked={form.notify_employee} onChange={(e) => setForm({ ...form, notify_employee: e.target.checked })} />
-          Email people when their claim is decided or paid, and when their payout account changes
+          {t('Email people when their claim is decided or paid, and when their payout account changes')}
         </label>
-        {!state.notifications && <div className="lockbar mono">NO NOTIFICATION HUB IS CONFIGURED (NOTIFICATION_URL) — NO MAIL GOES OUT</div>}
+        {!state.notifications && <div className="lockbar mono">{t('NO NOTIFICATION HUB IS CONFIGURED (NOTIFICATION_URL) — NO MAIL GOES OUT')}</div>}
         <div className="capture__row">
-          <button className="btn btn--primary">SAVE</button>
+          <button className="btn btn--primary">{t('SAVE')}</button>
           {state.updated_by && (
             <span className="mono item__meta">
-              LAST CHANGED {fmtDateTime(state.updated_at)} BY {state.updated_by}
+              {t('LAST CHANGED {updated_at} BY {updated_by}', { updated_at: fmtDateTime(state.updated_at), updated_by: state.updated_by })}
             </span>
           )}
         </div>
       </form>
 
-      <div className="section-title mono">RATES IN FORCE TODAY · {rates?.date}</div>
+      <div className="section-title mono">{t('RATES IN FORCE TODAY · {date}', { date: fmtDate(rates?.date) })}</div>
       <div className="table-wrap">
         <table className="table">
           <tbody>
             {rates?.domestic.map((r) => (
               <tr key={r.kind}>
-                <td>{r.label}</td>
+                <td>{said(r.label)}</td>
                 <td className="mono table__num">{r.amount_cents === null ? '—' : fmtEur(r.amount_cents)}</td>
               </tr>
             ))}
@@ -167,21 +168,21 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
       </div>
 
       <form className="capture" onSubmit={addRate}>
-        <div className="section-title mono">A NEW RATE, FROM A DATE</div>
+        <div className="section-title mono">{t('A NEW RATE, FROM A DATE')}</div>
         <div className="form-grid">
           <label className="field">
-            <span className="field__label mono">RATE</span>
+            <span className="field__label mono">{t('RATE')}</span>
             <select className="field__input" value={kind} onChange={(e) => setKind(e.target.value as RateKind)}>
               {RATE_KINDS.map((k) => (
                 <option key={k} value={k}>
-                  {RATE_LABELS[k]}
+                  {said(RATE_LABELS[k])}
                 </option>
               ))}
             </select>
           </label>
           {COUNTRY_RATE_KINDS.includes(kind) && (
             <label className="field">
-              <span className="field__label mono">COUNTRY</span>
+              <span className="field__label mono">{t('COUNTRY')}</span>
               <input className="field__input" list="expense-countries" value={country} onChange={(e) => setCountry(e.target.value)} required />
               <datalist id="expense-countries">
                 {rates?.countries.map((c) => <option key={c.country} value={c.country} />)}
@@ -189,49 +190,49 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
             </label>
           )}
           <label className="field">
-            <span className="field__label mono">FROM</span>
+            <span className="field__label mono">{t('FROM{#a day onwards}')}</span>
             <input className="field__input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} required />
           </label>
           <label className="field">
-            <span className="field__label mono">AMOUNT</span>
+            <span className="field__label mono">{t('AMOUNT')}</span>
             <input className="field__input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required />
           </label>
           <label className="field">
-            <span className="field__label mono">WHERE IT COMES FROM</span>
-            <input className="field__input" placeholder="Kollektivvertrag Handel § 12" value={basis} onChange={(e) => setBasis(e.target.value)} maxLength={200} />
+            <span className="field__label mono">{t('WHERE IT COMES FROM')}</span>
+            <input className="field__input" placeholder={verbatim('Kollektivvertrag Handel § 12')} value={basis} onChange={(e) => setBasis(e.target.value)} maxLength={200} />
           </label>
         </div>
-        <button className="btn">ADD RATE</button>
+        <button className="btn">{t('ADD RATE')}</button>
       </form>
 
-      <div className="section-title mono">HISTORY · {RATE_LABELS[kind].toUpperCase()}</div>
+      <div className="section-title mono">{t('HISTORY · {rate}', { rate: said(RATE_LABELS[kind]).toUpperCase() })}</div>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">FROM</th>
-              {COUNTRY_RATE_KINDS.includes(kind) && <th className="mono">COUNTRY</th>}
-              <th className="mono table__num">AMOUNT</th>
-              <th className="mono">BASIS</th>
-              <th className="mono">ENTERED</th>
+              <th className="mono">{t('FROM{#a day onwards}')}</th>
+              {COUNTRY_RATE_KINDS.includes(kind) && <th className="mono">{t('COUNTRY')}</th>}
+              <th className="mono table__num">{t('AMOUNT')}</th>
+              <th className="mono">{t('BASIS')}</th>
+              <th className="mono">{t('ENTERED')}</th>
             </tr>
           </thead>
           <tbody>
             {history.slice(0, 60).map((r) => (
               <tr key={r.id}>
-                <td className="mono">{r.valid_from}</td>
+                <td className="mono">{fmtDate(r.valid_from)}</td>
                 {COUNTRY_RATE_KINDS.includes(kind) && <td>{r.country}</td>}
                 <td className="mono table__num">{fmtEur(r.amount_cents)}</td>
                 <td className="cell-note">{r.basis}</td>
-                <td className="mono">{r.preset ? 'SHIPPED WITH THE LAW' : `${r.actor} · ${fmtDate(r.created_at)}`}</td>
+                <td className="mono">{r.preset ? t('SHIPPED WITH THE LAW') : `${r.actor} · ${fmtDate(r.created_at)}`}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
 
-      <div className="section-title mono">ABROAD · DAY AND NIGHT RATES TODAY</div>
-      <input aria-label="Find a country" className="field__input" placeholder="Find a country" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <div className="section-title mono">{t('ABROAD · DAY AND NIGHT RATES TODAY')}</div>
+      <input aria-label={t('Find a country')} className="field__input" placeholder={t('Find a country')} value={filter} onChange={(e) => setFilter(e.target.value)} />
       <div className="table-wrap">
         <table className="table">
           <tbody>

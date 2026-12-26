@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
 import Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
+import { speakAtHome } from '../server/language.js';
 import { serviceCaller } from '../server/callers.js';
 
 const auth = { username: 'admin', password: 'p', secret: 's', ttlHours: 1, secureCookie: false, callers: [serviceCaller('test', 'stack', ['*'])] };
@@ -56,4 +57,26 @@ describe('the stack telling its administrators about itself', () => {
   it('refuses ops recipients that are not addresses', async () => {
     expect((await request(app).put('/api/notify/settings').set('X-Service-Token', 'stack').send({ ops_recipients: ['nope'] })).status).toBe(422);
   });
+
+  it('writes what the stack reports in the company’s language, and anyone else’s alert as it came', async () => {
+    await speakAtHome('de');
+    await request(app).put('/api/notify/settings').set('X-Service-Token', 'stack').send({ ops_recipients: ['ops@acme.test'] });
+    const alert = (summary: string, description: string, status = 'firing') => ({ status, labels: { alertname: summary, instance: 'http://invoicing:3004/api/ready' }, annotations: { summary, description }, startsAt: '2026-11-09T01:55:00Z', fingerprint: summary });
+    await request(app).post('/api/alerts/alertmanager').set('Authorization', 'Bearer stack').send({
+      alerts: [
+        alert('http://invoicing:3004/api/ready is not ready', '/api/ready did not answer 200. A module or service is down, or its schema migrations have not finished.'),
+        alert('Less than 5 % free on /srv', 'The databases stop writing when it is full. Make room now.', 'resolved'),
+        alert('The coffee machine is empty', 'Refill it.'),
+      ],
+    });
+    await request(app).post('/api/ops/events').set('X-Service-Token', 'stack').send({ kind: 'backup-failed', title: 'Nightly backup failed', detail: 'ps07', key: 'b1' }).expect(201);
+    expect(db.prepare('SELECT title, detail FROM notify_events ORDER BY id').all()).toEqual([
+      { title: 'Störung: http://invoicing:3004/api/ready ist nicht bereit', detail: 'http://invoicing:3004/api/ready · /api/ready hat nicht mit 200 geantwortet. Ein Modul oder Dienst ist ausgefallen, oder seine Datenbank wird noch umgestellt.' },
+      { title: 'Behoben: Weniger als 5 % frei auf /srv', detail: 'http://invoicing:3004/api/ready · Ist der Speicher voll, schreiben die Datenbanken nicht mehr. Schaffen Sie jetzt Platz.' },
+      { title: 'Störung: The coffee machine is empty', detail: 'http://invoicing:3004/api/ready · Refill it.' },
+      { title: 'Die nächtliche Sicherung ist fehlgeschlagen', detail: 'ps07' },
+    ]);
+  });
 });
+
+afterEach(() => speakAtHome('en'));

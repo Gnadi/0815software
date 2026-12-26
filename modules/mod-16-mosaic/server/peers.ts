@@ -1,5 +1,6 @@
 import { INBOX_VERSION, validateInbox, type ModuleInbox } from '../shared/summary.js';
 import { CATALOGUE, catalogueEntry } from '../shared/catalogue.js';
+import { msg } from '../shared/i18n.js';
 import type { AccessLevel } from '@0815software/platform-clients';
 import type { PeerConfig, PeerMap } from './config.js';
 import type { PeerStatus } from '../shared/types.js';
@@ -103,10 +104,12 @@ async function readCapped(res: Response, controller: AbortController): Promise<s
  * "unavailable" is what makes a dashboard useless for diagnosis.
  */
 function describe(err: unknown): string {
-  if (err instanceof Error && err.name === 'TimeoutError') return 'timed out';
-  if (err instanceof Error && err.name === 'AbortError') return 'timed out';
+  if (err instanceof Error && err.name === 'TimeoutError') return msg('timed out');
+  if (err instanceof Error && err.name === 'AbortError') return msg('timed out');
+  // All Node's fetch says when nothing answers at that address.
+  if (err instanceof Error && err.message === 'fetch failed') return msg('did not answer');
   if (err instanceof Error) return err.message;
-  return 'unreachable';
+  return msg('unreachable');
 }
 
 export interface PeerClient {
@@ -124,9 +127,9 @@ export interface PeerClient {
   /**
    * What waits for `actor` in this module (shared/summary.ts, ModuleInbox),
    * asked with the stack's service token and the level PS-01 grants them
-   * there. Never throws.
+   * there, in the reader's language: the module writes the titles. Never throws.
    */
-  inbox(moduleId: string, actor: string, access: AccessLevel): Promise<{ ok: true; inbox: ModuleInbox } | { ok: false; problem: string }>;
+  inbox(moduleId: string, actor: string, access: AccessLevel, language?: string): Promise<{ ok: true; inbox: ModuleInbox } | { ok: false; problem: string }>;
 }
 
 export function createPeerClient(options: PeerClientOptions): PeerClient {
@@ -250,9 +253,9 @@ export function createPeerClient(options: PeerClientOptions): PeerClient {
     },
 
 
-    async inbox(moduleId: string, actor: string, access: AccessLevel) {
+    async inbox(moduleId: string, actor: string, access: AccessLevel, language = 'en') {
       if (!serviceToken) return { ok: false as const, problem: 'no PEER_TOKEN is configured for this stack' };
-      const query = new URLSearchParams({ for: actor, level: access });
+      const query = new URLSearchParams({ for: actor, level: access, lang: language });
       const res = await call(moduleId, `/api/inbox?${query.toString()}`, { headers: machineHeaders() });
       if (!res.ok) return res;
       // A module that predates the inbox answers 404: it has nothing that waits.

@@ -28,6 +28,8 @@ import type { EInvoiceFormat } from '../shared/ebinterface';
 import type { UnitCode } from '../shared/units';
 import type { DunningNotice, DunningRow, DunningRunSkip, DunningSettings, OnlinePaymentRow } from '../shared/types';
 import type { CreditNote, EInvoiceFormatChoice, RecurringInterval, RecurringTemplate, TaxExemptionCategory } from '../shared/types';
+import { t } from './i18n';
+import { saidAbout } from './server-texts';
 
 /** What the recurring-template form sends: the schedule plus a draft's fields. */
 export interface RecurringPayload {
@@ -70,12 +72,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
+    let message = t('Request failed ({status})', { status: res.status });
     let details: FieldError[] = [];
     try {
       const body = (await res.json()) as { error?: string; details?: FieldError[] };
-      if (body.error) message = body.error;
-      if (body.details) details = body.details;
+      if (body.error) message = saidAbout(body.error);
+      if (body.details) details = body.details.map((d) => ({ ...d, message: saidAbout(d.message) }));
     } catch {
       /* non-JSON error body */
     }
@@ -222,12 +224,12 @@ export const api = {
   exportFile: async (path: string): Promise<{ blob: Blob; filename: string; bookings: number }> => {
     const res = await fetch(path, { credentials: 'same-origin' });
     if (!res.ok) {
-      let message = `Request failed (${res.status})`;
+      let message = t('Request failed ({status})', { status: res.status });
       let details: FieldError[] = [];
       try {
         const body = (await res.json()) as { error?: string; details?: FieldError[] };
-        if (body.error) message = body.error;
-        if (body.details) details = body.details;
+        if (body.error) message = saidAbout(body.error);
+        if (body.details) details = body.details.map((d) => ({ ...d, message: saidAbout(d.message) }));
       } catch {
         /* non-JSON error body */
       }

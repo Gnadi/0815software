@@ -1,5 +1,6 @@
 import type { ErasureReport } from './components/EraseCustomer';
 import type { DeliveryNote, FieldError, Me, OrderDetail, OrderRow, OrderStatus, Settings, SettingsResponse } from '../shared/types';
+import { said, t } from './i18n';
 
 export class ApiError extends Error {
   status: number;
@@ -19,12 +20,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
+    let message = t('Request failed ({status})', { status: res.status });
     let details: FieldError[] = [];
     try {
       const body = (await res.json()) as { error?: string; details?: FieldError[] };
-      if (body.error) message = body.error;
-      if (body.details) details = body.details;
+      if (body.error) message = said(body.error);
+      if (body.details) details = body.details.map((d) => ({ ...d, message: said(d.message) }));
     } catch {
       /* non-JSON error body */
     }

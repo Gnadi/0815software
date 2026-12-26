@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import { isCalendarDay } from './request-errors.js';
 import { randomBytes } from 'node:crypto';
 import { documentsOfBills } from './bill-documents.js';
@@ -517,11 +518,11 @@ export function billLines(db: Database.Database, billId: number): BillLine[] {
 function requireOpen(bill: BillRow, action: string): void {
   if (bill.status === 'open') return;
   const why: Record<Exclude<BillStatus, 'open'>, string> = {
-    scheduled: `it is in payment run ${bill.payment_run_id ?? ''} — discard that run first`,
-    paid: 'it is already settled',
-    cancelled: 'it is cancelled',
+    scheduled: msg(`it is in payment run ${bill.payment_run_id ?? ''} — discard that run first`),
+    paid: msg('it is already settled'),
+    cancelled: msg('it is cancelled'),
   };
-  throw new DomainError(409, `Cannot ${action} this bill: ${why[bill.status]}`);
+  throw new DomainError(409, `${msg(`Cannot ${action} this bill`)}: ${why[bill.status]}`);
 }
 
 /** A duplicate reference is the database's answer, translated for a human. */
@@ -580,9 +581,9 @@ function requireNotExpense(bill: BillRow, action: string): void {
 
 export function updateBill(db: Database.Database, id: number, input: BillInput): void {
   const bill = getBill(db, id);
-  requireOpen(bill, 'edit');
+  requireOpen(bill, msg('edit'));
   if (bill.expense_claim && (input.amountCents !== bill.amount_cents || input.reference !== bill.reference || input.creditorId !== bill.creditor_id)) {
-    requireNotExpense(bill, 'change the amount, reference or payee of');
+    requireNotExpense(bill, msg('change the amount, reference or payee of'));
   }
   getCreditor(db, input.creditorId);
   const changedKey = bill.creditor_id !== input.creditorId || bill.reference !== input.reference;
@@ -616,8 +617,8 @@ export function updateBill(db: Database.Database, id: number, input: BillInput):
  */
 export function deleteBill(db: Database.Database, id: number): void {
   const bill = getBill(db, id);
-  requireOpen(bill, 'delete');
-  requireNotExpense(bill, 'delete');
+  requireOpen(bill, msg('delete'));
+  requireNotExpense(bill, msg('delete'));
   const { count } = db.prepare('SELECT COUNT(*) AS count FROM payment_run_items WHERE bill_id = ?').get(id) as {
     count: number;
   };
@@ -639,8 +640,8 @@ export function deleteBill(db: Database.Database, id: number): void {
 
 export function cancelBill(db: Database.Database, id: number, at?: string): void {
   const bill = getBill(db, id);
-  requireOpen(bill, 'cancel');
-  requireNotExpense(bill, 'cancel');
+  requireOpen(bill, msg('cancel'));
+  requireNotExpense(bill, msg('cancel'));
   db.prepare('UPDATE bills SET cancelled_at = ? WHERE id = ?').run(at ?? nowIso(), id);
 }
 
@@ -651,7 +652,7 @@ export function cancelBill(db: Database.Database, id: number, at?: string): void
  * bill alone would leave the run claiming to pay something already settled.
  */
 export function markBillPaid(db: Database.Database, id: number, at?: string): void {
-  requireOpen(getBill(db, id), 'settle');
+  requireOpen(getBill(db, id), msg('settle'));
   db.prepare('UPDATE bills SET paid_at = ? WHERE id = ?').run(at ?? nowIso(), id);
 }
 
@@ -664,14 +665,16 @@ export function paymentConfig(
   bankingConfigured = false,
 ): PaymentConfig {
   const iban = normalizeIban(seller.iban ?? '');
-  const ibanTrouble = iban === normalizeIban(PLACEHOLDER_IBAN) ? `it is still the shipped placeholder ${PLACEHOLDER_IBAN}` : ibanProblem(iban);
+  const ibanTrouble =
+    iban === normalizeIban(PLACEHOLDER_IBAN) ? msg(`SELLER_IBAN is not a usable debtor account — it is still the shipped placeholder ${PLACEHOLDER_IBAN}`) : null;
+  const ibanTypo = ibanTrouble === null ? ibanProblem(iban) : null;
   // EXAMPLEX passes the BIC format, so it used to go to the bank as the debtor
   // agent beside a real IBAN, and the bank refused the file.
   const placeholderBic = seller.bic !== undefined && normalizeBic(seller.bic) === PLACEHOLDER_BIC;
   const bic = seller.bic && !placeholderBic && isValidBic(seller.bic) ? normalizeBic(seller.bic) : null;
   const problems = [
-    ibanTrouble === null ? null : `SELLER_IBAN is not a usable debtor account — ${ibanTrouble}`,
-    placeholderBic ? `SELLER_BIC is still the shipped placeholder ${PLACEHOLDER_BIC} — set the bank's BIC, or set it empty: a SEPA file needs none` : null,
+    ibanTrouble ?? (ibanTypo === null ? null : `${msg('SELLER_IBAN is not a usable debtor account')}: ${ibanTypo}`),
+    placeholderBic ? msg(`SELLER_BIC is still the shipped placeholder ${PLACEHOLDER_BIC} — set the bank's BIC, or set it empty: a SEPA file needs none`) : null,
   ].filter((p): p is string => p !== null);
   return {
     debtor_name: seller.name,
@@ -775,6 +778,12 @@ interface RunStoredRow {
  * Fold the timestamps into a label. Order is the ladder, most final first:
  * once the money moved or the file was thrown away, nothing earlier applies.
  */
+/** What became of a bill that is no longer open, as a refusal names it: "SW-17 (scheduled)". */
+const BILL_STATES: Record<BillStatus, string> = { open: msg('open'), scheduled: msg('scheduled'), paid: msg('paid'), cancelled: msg('cancelled') };
+
+/** The states a refusal names ("This payment run is {status} — …"). */
+export const RUN_STATES: Record<RunStatus, string> = { created: msg('created'), submitted: msg('submitted'), executed: msg('executed'), rejected: msg('rejected'), discarded: msg('discarded') };
+
 function runStatus(row: {
   executed_at: string | null;
   discarded_at: string | null;
@@ -861,9 +870,7 @@ export function createPaymentRun(db: Database.Database, seller: SellerConfig, in
   if (notPayable.length > 0) {
     throw new DomainError(
       409,
-      `Only open bills can be paid — ${notPayable
-        .map((b) => `${b.reference} is ${b.status}`)
-        .join(', ')}`,
+      `Only open bills can be paid — not open any more: ${notPayable.map((b) => `${b.reference} (${BILL_STATES[b.status]})`).join(', ')}`,
     );
   }
   // A creditor whose account was just changed is not paid until a second
@@ -874,10 +881,10 @@ export function createPaymentRun(db: Database.Database, seller: SellerConfig, in
   if (redirected.length > 0) {
     throw new DomainError(
       409,
-      `New bank account not yet confirmed — ${redirected
+      `New bank account not yet confirmed, held until the day named — ${redirected
         .map((b) => {
           const hold = bankChangeHold(db, b.creditor_id, today)!;
-          return `${b.reference} (${b.creditor_name}): changed by ${hold.changed_by} on ${hold.changed_at.slice(0, 10)}, held until ${hold.held_until}`;
+          return `${b.reference} (${b.creditor_name}, ${hold.changed_by}, ${hold.held_until})`;
         })
         .join('; ')}. A second person confirms it on the creditor.`,
     );
@@ -888,8 +895,8 @@ export function createPaymentRun(db: Database.Database, seller: SellerConfig, in
       throw new DomainError(
         409,
         `Held by the three-way match — ${held
-          .map((b) => `${b.reference} (${b.po_number}): ${b.match.check?.message ?? b.match.last_error?.message ?? 'not checked yet'}`)
-          .join('; ')}. Wait for the goods, or release it with a reason.`,
+          .map((b) => `${b.reference} (${b.po_number})`)
+          .join(', ')}. Wait for the goods, or release it with a reason.`,
       );
     }
   }

@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import { nextCursor, PAGE_PROPERTIES, pageQuery, type JsonSchema, type McpServerInfo, type McpTool } from './mcp.js';
 import { MODULE_SLUG } from './access.js';
 import { EMPLOYEE_STATUSES, type EmployeeDetail, type EmployeeRow, type OrgNode } from '../shared/types.js';
@@ -70,7 +71,7 @@ const chartNode = (n: OrgNode): ChartNode => ({
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'people_find',
-    title: 'Personen suchen',
+    title: msg('Search people'),
     description: 'Search the employee directory by name, e-mail or job title. Returns work contact, department and manager — no private data.',
     route: 'GET /api/employees',
     roles: ['search'],
@@ -97,7 +98,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'people_get',
-    title: 'Person ansehen',
+    title: msg('Look at a person'),
     description: 'One person from the directory: work contact, department, the manager chain up to the top, and direct reports.',
     route: 'GET /api/employees/:id',
     inputSchema: {
@@ -127,7 +128,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'people_orgchart',
-    title: 'Organigramm',
+    title: msg('Organization chart'),
     description: 'The reporting lines of everyone currently employed, as a tree from the top down: name, job title, department.',
     route: 'GET /api/orgchart',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },

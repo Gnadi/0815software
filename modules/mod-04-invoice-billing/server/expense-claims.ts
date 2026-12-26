@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { expenseTransferProblem, type ExpenseClaimTransfer } from '../shared/expense-transfer.js';
 import { ibanProblem, isValidBic, MAX_REMITTANCE, normalizeBic, normalizeIban, sepaText } from '../shared/sepa.js';
 import type { BillLine, BillRow } from '../shared/types.js';
+import { msg } from '../shared/i18n.js';
 import { createBill, createCreditor, getBill } from './bills.js';
 import { DomainError, nowIso, todayIso } from './invoices.js';
 import { OfferFetchError, type PlatformHooks } from './platform.js';
@@ -39,14 +40,23 @@ function peerError(err: unknown): never {
   throw err;
 }
 
+/** What `expenseTransferProblem` answers; its file is MOD-11's as well, so the texts are marked here. */
+export const TRANSFER_PROBLEMS = [
+  msg('Unknown expense transfer version {version}'),
+  msg('Only euro claims are paid by SEPA transfer'),
+  msg('The lines add up to {sum} cents, the claim to {total}'),
+  msg('The claim pays nothing out'),
+  msg('The claim names no account to pay'),
+];
+
 function readTransfer(raw: unknown, number: string): ExpenseClaimTransfer {
   if (!raw || typeof raw !== 'object') throw new DomainError(502, 'The time tracking module sent something that is not an expense claim');
   const t = raw as ExpenseClaimTransfer;
   const problem = expenseTransferProblem(t);
-  if (problem) throw new DomainError(422, `Expense claim ${number} cannot be paid: ${problem}`);
+  if (problem) throw new DomainError(422, `${msg(`Expense claim ${number} cannot be paid`)}: ${problem}`);
   if (t.number !== number) throw new DomainError(502, `Asked for ${number}, the time tracking module answered with ${String(t.number)}`);
   const iban = ibanProblem(t.payee.iban);
-  if (iban) throw new DomainError(422, `Expense claim ${number} cannot be paid: ${iban}`);
+  if (iban) throw new DomainError(422, `${msg(`Expense claim ${number} cannot be paid`)}: ${iban}`);
   if (t.payee.bic && !isValidBic(t.payee.bic)) throw new DomainError(422, `Expense claim ${number} cannot be paid: the BIC is not valid`);
   return t;
 }

@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import type { Me } from '../shared/types';
-import { AccessProvider } from './access';
+import { AccessProvider, type AccessLevel } from './access';
 import { api } from './api';
 import { ChangeLog } from './components/ChangeLog';
 import { ItemsView } from './components/ItemsView';
+import { LanguagePicker } from './components/LanguagePicker';
 import { Login } from './components/Login';
+import { t, verbatim } from './i18n';
 import { NotRunning, SignInAgain, useSession } from './session';
 import { useView, type Screens } from './view';
 
@@ -18,6 +20,8 @@ const SCREENS: Screens<View> = { items: ['item?'], changes: [] };
 
 /** Where a line of the change log leads: the collection in its route, and the screen of one record. */
 const RECORDS: Record<string, (id: string) => View> = { items: (id) => ({ name: 'items', item: Number(id) }) };
+
+const LEVELS: Record<AccessLevel, string> = { view: t('VIEW'), edit: t('EDIT'), manage: t('MANAGE') };
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
@@ -46,25 +50,26 @@ export function App() {
         </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
-            <span className="sidebar__num">{{N}}</span>
-            <span>{{TITLE_UPPER}}</span>
+            <span className="sidebar__num">{verbatim('{{N}}')}</span>
+            <span>{t('{{TITLE_QUOTED}}')}</span>
           </div>
           <nav className="sidebar__nav">
             <button className={`sidebar__item mono ${view.name === 'items' ? 'is-active' : ''}`} onClick={() => go({ name: 'items' })}>
-              Items
+              {t('Items')}
             </button>
             {me.access === 'manage' && (
               <button className={`sidebar__item mono ${view.name === 'changes' ? 'is-active' : ''}`} onClick={() => go({ name: 'changes' })}>
-                Change log
+                {t('Change log')}
               </button>
             )}
           </nav>
           <div className="sidebar__foot mono">
             <span>
-              {me.username} · {me.access.toUpperCase()}
+              {me.username} · {LEVELS[me.access]}
             </span>
+            <LanguagePicker />
             <button className="sidebar__logout mono" onClick={() => void session.signOut(api.logout)}>
-              LOG OUT ↗
+              {t('LOG OUT ↗')}
             </button>
           </div>
         </aside>

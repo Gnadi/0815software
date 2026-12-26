@@ -1,5 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { translatorFor } from '../shared/locales/index.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { inReadersLanguage } from './language.js';
 import { isCalendarDay, requestError, rowsOf } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { ORDER_STATUSES, type FieldError, type OrderStatus } from '../shared/types.js';
@@ -45,6 +47,7 @@ import {
   markInvoiced,
   withdrawInvoice,
   getOrderStored,
+  languageOf,
   orderDetail,
   setLineSku,
   todayIso,
@@ -321,6 +324,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // Subject access for the operator's token alone, never for a session (subject-export.ts).
   mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
 
+  app.use(['/api/summary', '/api/inbox'], inReadersLanguage);
+
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
@@ -485,11 +490,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json(orderDetail(db, idParam(req)));
   });
 
-  app.get('/api/orders/:id/pdf', (req, res) => {
+  app.get('/api/orders/:id/pdf', async (req, res) => {
     const order = orderDetail(db, idParam(req));
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${order.number}.pdf"`);
-    res.send(renderOrderPdf(order, effectiveSeller(db, seller, platformSeller?.current ?? null).seller));
+    res.send(renderOrderPdf(order, effectiveSeller(db, seller, platformSeller?.current ?? null).seller, await translatorFor(languageOf(db, 'orders', order.id))));
   });
 
   app.post('/api/orders/:id/cancel', async (req, res) => {
@@ -629,11 +634,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json(await settingsResponse());
   });
 
-  app.get('/api/delivery-notes/:id/pdf', (req, res) => {
+  app.get('/api/delivery-notes/:id/pdf', async (req, res) => {
     const note = getDeliveryNote(db, idParam(req, 'Delivery note'));
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${note.number}.pdf"`);
-    res.send(renderDeliveryNotePdf(note, orderDetail(db, note.order_id), effectiveSeller(db, seller, platformSeller?.current ?? null).seller));
+    res.send(renderDeliveryNotePdf(note, orderDetail(db, note.order_id), effectiveSeller(db, seller, platformSeller?.current ?? null).seller, await translatorFor(languageOf(db, 'delivery_notes', note.id))));
   });
 
   // ── Static client (production build) ─────────────────────────────────

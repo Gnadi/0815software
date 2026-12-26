@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import Database from 'better-sqlite3';
 import type { Express } from 'express';
+import { speakAtHome } from '../server/language.js';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { loadKey } from '../server/crypto.js';
@@ -293,5 +294,32 @@ describe('migrations 5 and 6', () => {
     old.prepare("INSERT INTO gateway_connectors (name, kind, prefix, requested_by, created_at, updated_at) VALUES ('Browser', 'browser', 'browser', 'a', 't', 't')").run();
     expect(old.prepare('SELECT COUNT(*) AS n FROM gateway_versions WHERE connector_id = 1').get()).toEqual({ n: 1 });
     expect(old.pragma('foreign_key_check')).toEqual([]);
+  });
+});
+
+describe('the company’s language (DEFAULT_LANGUAGE)', () => {
+  afterEach(() => speakAtHome('en'));
+
+  it('is what people read of an action; what was approved stays approved when it changes', async () => {
+    const { id } = await webConnector({ site_rule: 'public' }, ['web_read']);
+    const read = async () => {
+      const { connector } = (await request(app).get(`/api/gateway/connectors/${id}`).set(machine).expect(200)).body;
+      const { actions } = (await request(app).get('/api/gateway/catalogue').query({ person: 'anna@firma.at' }).set(machine).expect(200)).body;
+      return { connector, action: actions[0] };
+    };
+    const english = await read();
+    expect(english.action.title).toBe('Read a web page');
+    await speakAtHome('de');
+    const german = await read();
+    expect([german.connector.discovered[0].title, german.connector.version.definition.actions[0].title, german.action.title]).toEqual(Array(3).fill('Webseite lesen'));
+    // The text the model reads and the approval's hash do not depend on it.
+    expect(german.action.description).toBe(english.action.description);
+    expect(german.connector.version.hash).toBe(english.connector.version.hash);
+    expect((await callWeb(id, 'web_read', { url: 'https://wko.example/' })).status).toBe(200);
+    // Read again and approved in German: still the same definition.
+    const again = await request(app).post(`/api/gateway/connectors/${id}/discover`).set(machine).send({ actor: 'boss@firma.at' });
+    expect(again.body.offered[0].title).toBe('Webseite lesen');
+    const approved = await request(app).post(`/api/gateway/connectors/${id}/approve`).set(machine).send({ actor: 'boss@firma.at', actions: [{ name: 'web_read' }] });
+    expect(approved.body.connector.version.hash).toBe(english.connector.version.hash);
   });
 });

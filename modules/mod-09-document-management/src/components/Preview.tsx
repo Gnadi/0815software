@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { PreviewKind } from '../../shared/types';
 import type { VersionText } from '../api';
+import { t } from '../i18n';
 
 /**
  * A version as the browser may show it: a PDF in the browser's own viewer, an
@@ -28,7 +29,7 @@ export function Preview({
     if (kind === 'text' || kind === null) {
       loadText()
         .then(setText)
-        .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Could not load the text'));
+        .catch((err: unknown) => setError(err instanceof Error ? err.message : t('Could not load the text')));
     }
   }, [kind, inlineUrl, loadText]);
 
@@ -40,22 +41,22 @@ export function Preview({
       </div>
     );
   }
-  if (kind === 'none') return <p className="detail__none mono">NO PREVIEW FOR THIS FILE TYPE — DOWNLOAD IT</p>;
+  if (kind === 'none') return <p className="detail__none mono">{t('NO PREVIEW FOR THIS FILE TYPE — DOWNLOAD IT')}</p>;
   if (error) return <div className="page__error mono" role="alert">{error}</div>;
-  if (!text) return <p className="detail__none mono">LOADING…</p>;
+  if (!text) return <p className="detail__none mono">{t('LOADING…')}</p>;
   if (text.status !== 'text') {
     const why: Record<string, string> = {
-      empty: 'NO TEXT IN THIS FILE — A SCAN OR A PICTURE',
-      encrypted: 'THE FILE IS ENCRYPTED',
-      unsupported: 'NO PREVIEW FOR THIS FILE TYPE — DOWNLOAD IT',
-      failed: 'THE FILE COULD NOT BE READ',
+      empty: t('NO TEXT IN THIS FILE — A SCAN OR A PICTURE'),
+      encrypted: t('THE FILE IS ENCRYPTED'),
+      unsupported: t('NO PREVIEW FOR THIS FILE TYPE — DOWNLOAD IT'),
+      failed: t('THE FILE COULD NOT BE READ'),
     };
-    return <p className="detail__none mono">{why[text.status ?? ''] ?? 'NO PREVIEW'}</p>;
+    return <p className="detail__none mono">{why[text.status ?? ''] ?? t('NO PREVIEW')}</p>;
   }
   return (
     <pre className="preview preview--text">
       {text.text}
-      {text.truncated && '\n\n… (the rest is in the download)'}
+      {text.truncated && `\n\n${t('… (the rest is in the download)')}`}
     </pre>
   );
 }

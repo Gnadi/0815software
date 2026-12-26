@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { BillDocument, FieldError } from '../shared/types.js';
+import { msg } from '../shared/i18n.js';
 import { DomainError, nowIso } from './invoices.js';
 
 /**
@@ -42,14 +43,14 @@ export function readIncomingDocument(raw: unknown, expected: string | null = nul
   };
   const o = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
   const base64 = typeof o.content_base64 === 'string' ? o.content_base64 : '';
-  if (base64 === '' || !/^[A-Za-z0-9+/\s]+={0,2}\s*$/.test(base64)) refuse('document.content_base64 is the file, in base64');
+  if (base64 === '' || !/^[A-Za-z0-9+/\s]+={0,2}\s*$/.test(base64)) refuse(msg('document.content_base64 is the file, in base64'));
   const content = Buffer.from(base64, 'base64');
-  if (content.length === 0) refuse('The document is empty');
-  if (content.length > MAX_DOCUMENT_BYTES) refuse('The document is larger than 10 MB');
-  const contentType = typeOf(content) ?? refuse('The document is a PDF, an XML e-invoice, a scan (PNG, JPEG) or text');
+  if (content.length === 0) refuse(msg('The document is empty'));
+  if (content.length > MAX_DOCUMENT_BYTES) refuse(msg('The document is larger than 10 MB'));
+  const contentType = typeOf(content) ?? refuse(msg('The document is a PDF, an XML e-invoice, a scan (PNG, JPEG) or text'));
   const sha256 = createHash('sha256').update(content).digest('hex');
   // The figures were read from one file; another beside them would be kept as their proof.
-  if (expected !== null && expected !== sha256) refuse('This is not the document the bill was read from');
+  if (expected !== null && expected !== sha256) refuse(msg('This is not the document the bill was read from'));
   const name = typeof o.filename === 'string' ? o.filename.replace(/[\u0000-\u001f\u007f/\\]/g, '_').trim().slice(0, 200) : '';
   return { filename: name || 'document', contentType, content, sha256 };
 }

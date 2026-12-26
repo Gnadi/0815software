@@ -3,6 +3,7 @@ import type { AppConfig, Dashboard } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDate, fmtDaysUntil, fmtEur } from '../format';
 import { DeadlineBadge } from './Badges';
+import { t } from '../i18n';
 
 interface Props {
   config: AppConfig;
@@ -20,7 +21,7 @@ export function DeadlinesDashboard({ config, onAuthLost, onOpenApplication }: Pr
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load the dashboard');
+      else setError(err instanceof Error ? err.message : t('Failed to load the dashboard'));
     }
   }, [onAuthLost]);
 
@@ -32,12 +33,10 @@ export function DeadlinesDashboard({ config, onAuthLost, onOpenApplication }: Pr
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ SUB.01 · DEADLINES</div>
-          <h1 className="resource__title">Deadlines</h1>
+          <div className="resource__eyebrow mono">{t('§ SUB.01 · DEADLINES')}</div>
+          <h1 className="resource__title">{t('Deadlines')}</h1>
           <p className="resource__desc">
-            Everything here is derived at read time from the wall clock: application deadlines of programs we
-            can still apply to, and our post-award reporting obligations. At-risk means due within {config.at_risk_days}{' '}
-            days; overdue means the due day has passed.
+            {t('Everything here is derived at read time from the wall clock: application deadlines of programs we can still apply to, and our post-award reporting obligations. At-risk means due within {days} days; overdue means the due day has passed.', { days: config.at_risk_days })}
           </p>
         </div>
       </div>
@@ -48,49 +47,49 @@ export function DeadlinesDashboard({ config, onAuthLost, onOpenApplication }: Pr
         <>
           <div className="stat-row">
             <div className="stat stat--alert">
-              <div className="stat__label mono">OVERDUE</div>
+              <div className="stat__label mono">{t('OVERDUE')}</div>
               <div className="stat__value num">{data.totals.overdue}</div>
             </div>
             <div className="stat stat--warn">
-              <div className="stat__label mono">AT RISK · ≤{config.at_risk_days}D</div>
+              <div className="stat__label mono">{t('AT RISK · ≤{days}D', { days: config.at_risk_days })}</div>
               <div className="stat__value num">{data.totals.at_risk}</div>
             </div>
             <div className="stat">
-              <div className="stat__label mono">UPCOMING</div>
+              <div className="stat__label mono">{t('UPCOMING')}</div>
               <div className="stat__value num">{data.totals.upcoming}</div>
             </div>
           </div>
 
-          <div className="section-title mono">PORTFOLIO · DERIVED</div>
+          <div className="section-title mono">{t('PORTFOLIO · DERIVED')}</div>
           <div className="stat-row">
             <div className="stat">
-              <div className="stat__label mono">REQUESTED</div>
+              <div className="stat__label mono">{t('REQUESTED{#money}')}</div>
               <div className="stat__value stat__value--money num">{fmtEur(data.portfolio.requested_cents)}</div>
             </div>
             <div className="stat stat--ok">
-              <div className="stat__label mono">APPROVED</div>
+              <div className="stat__label mono">{t('APPROVED')}</div>
               <div className="stat__value stat__value--money num">{fmtEur(data.portfolio.approved_cents)}</div>
             </div>
             <div className="stat">
-              <div className="stat__label mono">DISBURSED</div>
+              <div className="stat__label mono">{t('DISBURSED')}</div>
               <div className="stat__value stat__value--money num">{fmtEur(data.portfolio.disbursed_cents)}</div>
             </div>
             <div className="stat stat--warn">
-              <div className="stat__label mono">REMAINING</div>
+              <div className="stat__label mono">{t('REMAINING')}</div>
               <div className="stat__value stat__value--money num">{fmtEur(data.portfolio.remaining_cents)}</div>
             </div>
           </div>
 
-          <div className="section-title mono">PROGRAM APPLICATION DEADLINES · OPEN PROGRAMS</div>
+          <div className="section-title mono">{t('PROGRAM APPLICATION DEADLINES · OPEN PROGRAMS')}</div>
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th className="mono">PROGRAM</th>
-                  <th className="mono">FUNDING BODY</th>
-                  <th className="mono">DEADLINE</th>
-                  <th className="mono">WHEN</th>
-                  <th className="mono">STATE</th>
+                  <th className="mono">{t('PROGRAM')}</th>
+                  <th className="mono">{t('FUNDING BODY')}</th>
+                  <th className="mono">{t('DEADLINE')}</th>
+                  <th className="mono">{t('WHEN')}</th>
+                  <th className="mono">{t('STATE')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -108,7 +107,7 @@ export function DeadlinesDashboard({ config, onAuthLost, onOpenApplication }: Pr
                 {data.program_deadlines.length === 0 && (
                   <tr>
                     <td className="table__empty mono" colSpan={5}>
-                      NO OPEN PROGRAMS WITH A DEADLINE
+                      {t('NO OPEN PROGRAMS WITH A DEADLINE')}
                     </td>
                   </tr>
                 )}
@@ -116,17 +115,17 @@ export function DeadlinesDashboard({ config, onAuthLost, onOpenApplication }: Pr
             </table>
           </div>
 
-          <div className="section-title mono">REPORTING OBLIGATIONS · OUTSTANDING</div>
+          <div className="section-title mono">{t('REPORTING OBLIGATIONS · OUTSTANDING')}</div>
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th className="mono">OBLIGATION</th>
-                  <th className="mono">APPLICATION</th>
-                  <th className="mono">PROGRAM</th>
-                  <th className="mono">DUE</th>
-                  <th className="mono">WHEN</th>
-                  <th className="mono">STATE</th>
+                  <th className="mono">{t('OBLIGATION')}</th>
+                  <th className="mono">{t('APPLICATION')}</th>
+                  <th className="mono">{t('PROGRAM')}</th>
+                  <th className="mono">{t('DUE')}</th>
+                  <th className="mono">{t('WHEN')}</th>
+                  <th className="mono">{t('STATE')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -149,7 +148,7 @@ export function DeadlinesDashboard({ config, onAuthLost, onOpenApplication }: Pr
                 {data.obligation_deadlines.length === 0 && (
                   <tr>
                     <td className="table__empty mono" colSpan={6}>
-                      NO OUTSTANDING OBLIGATIONS
+                      {t('NO OUTSTANDING OBLIGATIONS')}
                     </td>
                   </tr>
                 )}

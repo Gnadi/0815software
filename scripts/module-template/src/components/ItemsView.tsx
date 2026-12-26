@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { Item } from '../../shared/types';
+import type { Item, ItemStatus } from '../../shared/types';
 import { useCan } from '../access';
 import { api, ApiError } from '../api';
+import { t, verbatim } from '../i18n';
 import { fmtDate } from '../when';
+
+const STATUS: Record<ItemStatus, string> = { open: t('OPEN'), done: t('DONE'), archived: t('ARCHIVED') };
 
 /**
  * The example screen. It shows the pattern every screen should follow: the
  * server enforces access (server/access.ts), and the UI only HIDES what the
  * person cannot do (src/access.tsx: `useCan`, `<Can>`), so nobody is offered a
- * button that answers 403. `itemId` comes from a link: a shell, a notification
- * or the change log open that one record.
+ * button that answers 403. Every text goes through `t()` (docs/LANGUAGES.md).
+ * `itemId` comes from a link: a shell, a notification or the change log open
+ * that one record.
  */
 export function ItemsView({ itemId, onShowAll, onAuthLost }: { itemId?: number; onShowAll: () => void; onAuthLost: () => void }) {
   const [items, setItems] = useState<Item[] | null>(null);
@@ -28,7 +32,7 @@ export function ItemsView({ itemId, onShowAll, onAuthLost }: { itemId?: number; 
         setItems(itemId === undefined ? (await api.items()).items : [(await api.item(itemId)).item]);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) onAuthLost();
-        else setError(err instanceof ApiError ? err.message : 'Something went wrong');
+        else setError(err instanceof ApiError ? err.message : t('Something went wrong'));
       }
     },
     [itemId, onAuthLost],
@@ -51,23 +55,23 @@ export function ItemsView({ itemId, onShowAll, onAuthLost }: { itemId?: number; 
     <section>
       <header className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">{{N}} · ITEMS</div>
-          <h1 className="resource__title">Items</h1>
+          <div className="resource__eyebrow mono">{verbatim('{{N}}')} · {t('ITEMS')}</div>
+          <h1 className="resource__title">{t('Items')}</h1>
         </div>
       </header>
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {itemId !== undefined && (
         <button className="btn" onClick={onShowAll}>
-          SHOW ALL ITEMS
+          {t('SHOW ALL ITEMS')}
         </button>
       )}
       {canEdit && itemId === undefined && (
         <form className="toolbar" onSubmit={create}>
-          <input aria-label="Title" className="field__input" placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-          <input aria-label="Notes" className="field__input" placeholder="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
+          <input aria-label={t('Title')} className="field__input" placeholder={t('Title')} value={title} onChange={(e) => setTitle(e.target.value)} />
+          <input aria-label={t('Notes')} className="field__input" placeholder={t('Notes')} value={notes} onChange={(e) => setNotes(e.target.value)} />
           <button className="btn btn--primary" type="submit" disabled={title.trim() === ''}>
-            ADD
+            {t('ADD')}
           </button>
         </form>
       )}
@@ -77,9 +81,9 @@ export function ItemsView({ itemId, onShowAll, onAuthLost }: { itemId?: number; 
           <thead>
             <tr>
               <th>#</th>
-              <th>Title</th>
-              <th>Status</th>
-              <th>Updated</th>
+              <th>{t('Title')}</th>
+              <th>{t('Status')}</th>
+              <th>{t('Updated')}</th>
               <th />
             </tr>
           </thead>
@@ -87,7 +91,7 @@ export function ItemsView({ itemId, onShowAll, onAuthLost }: { itemId?: number; 
             {items?.length === 0 && (
               <tr>
                 <td className="table__empty" colSpan={5}>
-                  Nothing here yet.
+                  {t('Nothing here yet.')}
                 </td>
               </tr>
             )}
@@ -98,7 +102,7 @@ export function ItemsView({ itemId, onShowAll, onAuthLost }: { itemId?: number; 
                   {item.title}
                   {item.notes && <div className="note-cell">{item.notes}</div>}
                 </td>
-                <td className="mono">{item.status.toUpperCase()}</td>
+                <td className="mono">{STATUS[item.status]}</td>
                 <td className="mono">{fmtDate(item.updated_at)}</td>
                 <td className="table__rowactions">
                   {canEdit && (
@@ -106,12 +110,12 @@ export function ItemsView({ itemId, onShowAll, onAuthLost }: { itemId?: number; 
                       className="rowbtn mono"
                       onClick={() => void guard(() => api.setStatus(item.id, item.status === 'done' ? 'open' : 'done'))}
                     >
-                      {item.status === 'done' ? 'REOPEN' : 'DONE'}
+                      {item.status === 'done' ? t('REOPEN') : t('DONE')}
                     </button>
                   )}
                   {canManage && (
                     <button className="rowbtn mono" onClick={() => void guard(() => api.archive(item.id))}>
-                      ARCHIVE
+                      {t('ARCHIVE')}
                     </button>
                   )}
                 </td>

@@ -76,17 +76,17 @@ describe('re-provisioning a stack in use', () => {
   it('takes options left out from the manifest, and says so; one given on the command line wins', () => {
     const dir = join(root, 'options');
     const manifest = () => JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-    provision(dir, 'mod-18-ai-agents', '--org', 'acme-group', '--network', 'internal', '--tls', 'internal', '--bind', '10.0.0.5', '--mail', 'smtp', '--browsers', '4', '--image-version', '1.2.0');
+    provision(dir, 'mod-18-ai-agents', '--org', 'acme-group', '--network', 'internal', '--tls', 'internal', '--bind', '10.0.0.5', '--mail', 'smtp', '--language', 'de', '--browsers', '4', '--image-version', '1.2.0');
     const before = manifest();
     const said = provision(dir, 'mod-18-ai-agents', ...again);
-    expect(said).toMatch(/As before \(manifest\.json\): .*--org acme-group.*--network internal.*--tls internal.*--bind 10\.0\.0\.5.*--mail smtp.*--browsers 4.*--image-version 1\.2\.0/);
+    expect(said).toMatch(/As before \(manifest\.json\): .*--org acme-group.*--network internal.*--tls internal.*--bind 10\.0\.0\.5.*--mail smtp.*--language de.*--browsers 4.*--image-version 1\.2\.0/);
     expect({ ...manifest(), generatedAt: 0 }).toEqual({ ...before, generatedAt: 0 });
 
     provision(dir, 'mod-18-ai-agents', '--image-version', '1.3.0', '--mail', 'none', ...again);
     expect(manifest()).toMatchObject({ mail: 'none', identityOrg: 'acme-group', images: { version: '1.3.0' }, tls: 'internal' });
 
     provision(dir, 'mod-18-ai-agents', '--reset-options', ...again);
-    expect(manifest()).toMatchObject({ mail: 'none', identityOrg: 'acme', network: 'public', tls: 'acme', bind: null, images: null });
+    expect(manifest()).toMatchObject({ mail: 'none', language: 'en', identityOrg: 'acme', network: 'public', tls: 'acme', bind: null, images: null });
   });
 
   it('leaves the alert receiver the operator set, and renews one nobody touched', () => {

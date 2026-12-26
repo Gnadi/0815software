@@ -7,6 +7,7 @@ import { decimalText, parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { Can } from '../access';
 import { Modal } from './Modal';
+import { t, tn } from '../i18n';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -46,7 +47,7 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
   const onError = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load products');
+      else setError(err instanceof Error ? err.message : t('Failed to load products'));
     },
     [onAuthLost],
   );
@@ -83,7 +84,7 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
         setFormError(err.message);
         setFieldErrors(err.details);
       } else {
-        setFormError('Request failed');
+        setFormError(t('Request failed'));
       }
     } finally {
       setBusy(false);
@@ -91,13 +92,13 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
   }
 
   async function remove(row: StockRow) {
-    if (!window.confirm(`Delete product ${row.sku}? Only possible without ledger history.`)) return;
+    if (!window.confirm(t('Delete product {sku}? Only possible without ledger history.', { sku: row.sku }))) return;
     try {
       await api.deleteProduct(row.id);
       void load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Delete failed');
+      else setError(err instanceof Error ? err.message : t('Delete failed'));
     }
   }
 
@@ -105,14 +106,14 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ INV.02 · PRODUCTS</div>
-          <h1 className="resource__title">Products</h1>
-          <p className="resource__desc">SKUs, units and reorder points. Levels come from the ledger.</p>
+          <div className="resource__eyebrow mono">{t('§ INV.02 · PRODUCTS')}</div>
+          <h1 className="resource__title">{t('Products')}</h1>
+          <p className="resource__desc">{t('SKUs, units and reorder points. Levels come from the ledger.')}</p>
         </div>
         <div className="resource__actions">
           <Can>
             <button className="btn btn--primary" onClick={() => setForm(EMPTY)}>
-              + ADD PRODUCT
+              {t('+ ADD PRODUCT')}
             </button>
           </Can>
         </div>
@@ -121,24 +122,24 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input aria-label="Search SKU or name"
+        <input aria-label={t('Search SKU or name')}
           className="field__input toolbar__search"
-          placeholder="Search SKU or name…"
+          placeholder={t('Search SKU or name…')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{rows ? `${total} PRODUCTS` : '…'}</span>
+        <span className="toolbar__count mono">{rows ? tn(total, '{n} PRODUCT', '{n} PRODUCTS') : '…'}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">SKU</th>
-              <th className="mono">NAME</th>
-              <th className="mono">UNIT</th>
-              <th className="mono">REORDER PT</th>
-              <th className="mono">TOTAL STOCK</th>
+              <th className="mono">{t('SKU')}</th>
+              <th className="mono">{t('NAME')}</th>
+              <th className="mono">{t('UNIT')}</th>
+              <th className="mono">{t('REORDER PT')}</th>
+              <th className="mono">{t('TOTAL STOCK')}</th>
               <th className="mono"></th>
             </tr>
           </thead>
@@ -152,7 +153,7 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
                 </td>
                 <td>
                   {row.name}
-                  {row.low && <span className="lowflag mono">LOW</span>}
+                  {row.low && <span className="lowflag mono">{t('LOW')}</span>}
                 </td>
                 <td className="mono table__id">{row.unit}</td>
                 <td className="table__num mono">{fmtQty(row.reorder_point)}</td>
@@ -160,7 +161,7 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
                 <td>
                   <div className="table__rowactions">
                     <button className="rowbtn mono" onClick={() => onOpen(row.id)}>
-                      HISTORY
+                      {t('HISTORY')}
                     </button>
                     <Can>
                       <button
@@ -176,12 +177,12 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
                           })
                         }
                       >
-                        EDIT
+                        {t('EDIT')}
                       </button>
                     </Can>
                     <Can>
                       <button className="rowbtn rowbtn--danger mono" onClick={() => void remove(row)}>
-                        DELETE
+                        {t('DELETE')}
                       </button>
                     </Can>
                   </div>
@@ -191,7 +192,7 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
             {rows && rows.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={6}>
-                  NO PRODUCTS MATCH
+                  {t('NO PRODUCTS MATCH')}
                 </td>
               </tr>
             )}
@@ -203,25 +204,25 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
       {form && (
         <Modal onClose={() => setForm(null)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
-            <div className="modal__eyebrow mono">{form.id === undefined ? 'NEW PRODUCT' : 'EDIT PRODUCT'}</div>
-            <h2 className="modal__title">{form.id === undefined ? 'Add product' : form.sku}</h2>
+            <div className="modal__eyebrow mono">{form.id === undefined ? t('NEW PRODUCT') : t('EDIT PRODUCT')}</div>
+            <h2 className="modal__title">{form.id === undefined ? t('Add product') : form.sku}</h2>
             {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             <div className="modal__fields">
               <label className="field">
                 <span className="field__label mono">
-                  SKU <span className="field__req">*</span>
+                  {t('SKU')} <span className="field__req">*</span>
                 </span>
                 <input
                   className="field__input mono"
                   value={form.sku}
                   onChange={(e) => setForm({ ...form, sku: e.target.value.toUpperCase() })}
-                  placeholder="HW-1004"
+                  placeholder={t('HW-1004')}
                   autoFocus
                 />
                 {fieldError('sku') && <span className="field__error mono" role="alert">{fieldError('sku')}</span>}
               </label>
               <label className="field">
-                <span className="field__label mono">UNIT</span>
+                <span className="field__label mono">{t('UNIT')}</span>
                 <select
                   className="field__input"
                   value={form.unit}
@@ -236,7 +237,7 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
               </label>
               <label className="field" style={{ gridColumn: '1 / -1' }}>
                 <span className="field__label mono">
-                  NAME <span className="field__req">*</span>
+                  {t('NAME')} <span className="field__req">*</span>
                 </span>
                 <input
                   className="field__input"
@@ -246,18 +247,18 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
                 {fieldError('name') && <span className="field__error mono" role="alert">{fieldError('name')}</span>}
               </label>
               <label className="field">
-                <span className="field__label mono">REORDER POINT</span>
+                <span className="field__label mono">{t('REORDER POINT')}</span>
                 <DecimalInput value={form.reorder_point} onText={(reorder_point) => setForm({ ...form, reorder_point })} />
                 {fieldError('reorder_point') && (
                   <span className="field__error mono" role="alert">{fieldError('reorder_point')}</span>
                 )}
               </label>
               <label className="field">
-                <span className="field__label mono">BARCODE (EAN / UPC)</span>
+                <span className="field__label mono">{t('BARCODE (EAN / UPC)')}</span>
                 <input
                   className="field__input mono"
                   inputMode="numeric"
-                  placeholder="optional — scan or type"
+                  placeholder={t('optional — scan or type')}
                   value={form.barcode}
                   onChange={(e) => setForm({ ...form, barcode: e.target.value })}
                 />
@@ -266,10 +267,10 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
             </div>
             <div className="modal__actions">
               <button className="btn btn--ghost" type="button" onClick={() => setForm(null)}>
-                CANCEL
+                {t('CANCEL')}
               </button>
               <button className="btn btn--primary" type="submit" disabled={busy}>
-                {busy ? 'SAVING…' : 'SAVE →'}
+                {busy ? t('SAVING…') : t('SAVE →')}
               </button>
             </div>
           </form>

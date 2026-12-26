@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import type Database from 'better-sqlite3';
 import { categoryLabel, type ProgramDetail, type ProgramRow, type ProgramStatus } from '../shared/types.js';
 import { applicationsForProgram } from './applications.js';
@@ -33,7 +34,7 @@ export interface ProgramInput {
 export function getProgramRow(db: Database.Database, id: number): ProgramStoredRow {
   return requireRow(
     db.prepare('SELECT * FROM programs WHERE id = ?').get(id) as ProgramStoredRow | undefined,
-    'Funding program',
+    msg('Funding program'),
   );
 }
 
@@ -174,7 +175,9 @@ export function deleteProgram(db: Database.Database, id: number): void {
   if (count > 0) {
     throw new DomainError(
       409,
-      `${program.name} has ${count} application${count === 1 ? '' : 's'} and cannot be deleted — close it instead (set status to closed)`,
+      count === 1
+        ? `${program.name} has 1 application and cannot be deleted — close it instead (set status to closed)`
+        : `${program.name} has ${count} applications and cannot be deleted — close it instead (set status to closed)`,
     );
   }
   db.prepare('DELETE FROM programs WHERE id = ?').run(id);

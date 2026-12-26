@@ -163,6 +163,12 @@ function schema(db: Database.Database): void {
       ALTER TABLE orders ADD COLUMN reservation_at TEXT;
     `);
   }
+  // The language it was written in. The PDF is drawn from the rows each time it
+  // is opened: a company that changes DEFAULT_LANGUAGE must get the paper that
+  // is out, not a translation of it. Before this all were English.
+  for (const table of ['orders', 'delivery_notes']) {
+    if (!columns(table).includes('language')) db.exec(`ALTER TABLE ${table} ADD COLUMN language TEXT NOT NULL DEFAULT 'en'`);
+  }
   appendOnly(db, {
     order_events: { erasable: ['detail'] },
     delivery_note_lines: {},

@@ -1,5 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { inReadersLanguage } from './language.js';
 import { requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { RUN_STATUSES, type FieldError, type RunStatus } from '../shared/types.js';
@@ -64,6 +65,7 @@ import { MODULE_SLUG as INBOX_MODULE, accessPolicy } from './access.js';
 import { mountMcp } from './mcp.js';
 import { mountStack, type StackOptions } from './stack.js';
 import { MCP_SERVER, MCP_TOOLS } from './mcp-tools.js';
+import { MODULE_LABELS } from '../shared/module-labels.js';
 import { eventCatalogue, personLeftOf, receiveEvent } from './events.js';
 
 // ── Tiny validation helpers ────────────────────────────────────────────
@@ -278,6 +280,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // Subject access for the operator's token alone, never for a session (subject-export.ts).
   mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
 
+  app.use(['/api/summary', '/api/inbox'], inReadersLanguage);
+
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
@@ -382,7 +386,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     db,
     allowed: mcpAllowed,
     audit: (e) => platform.audit(e),
-    ownInbox: { slug: INBOX_MODULE, label: 'KI-Agenten', collect: (person, level) => collectInbox(db, person, level) },
+    ownInbox: { slug: INBOX_MODULE, label: MODULE_LABELS[INBOX_MODULE], collect: (person, level) => collectInbox(db, person, level) },
   });
 
   app.post('/api/logout', (_req, res) => {

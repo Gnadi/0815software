@@ -1,25 +1,28 @@
 import type { ClaimStatus } from '../../../shared/expense-types';
 import type { ExpenseCategory, Vehicle } from '../../../shared/expenses';
+import { t } from '../../i18n';
+
+const STATUS_LABELS: Record<ClaimStatus, string> = { submitted: t('SUBMITTED'), approved: t('APPROVED'), rejected: t('REJECTED'), withdrawn: t('WITHDRAWN'), paid: t('PAID') };
 
 export { parseEurToCents as parseEuro } from '../../numbers';
 
 export const CATEGORY_LABEL: Record<ExpenseCategory, string> = {
-  travel: 'Train, flight, bus',
-  accommodation: 'Hotel',
-  meals: 'Meals',
-  fuel: 'Fuel',
-  parking: 'Parking',
-  taxi: 'Taxi',
-  office: 'Office supplies',
-  hospitality: 'Hospitality (guests)',
-  other: 'Other',
+  travel: t('Train, flight, bus'),
+  accommodation: t('Hotel'),
+  meals: t('Meals'),
+  fuel: t('Fuel'),
+  parking: t('Parking'),
+  taxi: t('Taxi'),
+  office: t('Office supplies'),
+  hospitality: t('Hospitality (guests)'),
+  other: t('Other{#kind of expense}'),
 };
 
-export const VEHICLE_LABEL: Record<Vehicle, string> = { car: 'Car', motorbike: 'Motorbike or moped', bicycle: 'Bicycle' };
+export const VEHICLE_LABEL: Record<Vehicle, string> = { car: t('Car'), motorbike: t('Motorbike or moped'), bicycle: t('Bicycle') };
 
 export function ClaimBadge({ status }: { status: ClaimStatus }) {
   const cls = status === 'approved' || status === 'paid' ? 'badge--active' : status === 'submitted' ? 'badge--submitted' : 'badge--offboarded';
-  return <span className={`badge ${cls}`}>{status.toUpperCase()}</span>;
+  return <span className={`badge ${cls}`}>{STATUS_LABELS[status]}</span>;
 }
 
 /** "2026-10-05T07:00" as "05.10. 07:00". */

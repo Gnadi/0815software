@@ -4,6 +4,9 @@ import type { FieldDef, ResourceDef } from '../../shared/resources';
 import { api, ApiError, exportUrl, type Row } from '../api';
 import { RecordForm } from './RecordForm';
 import { Can } from '../access';
+import { said, t, tn } from '../i18n';
+import { labelInText, labelOf, optionText, yesNo } from '../resource-texts';
+import { fmtDate } from '../when';
 
 interface Props {
   resource: ResourceDef;
@@ -16,7 +19,9 @@ const PAGE_SIZE = 25;
 
 function formatCell(field: FieldDef, value: string | number | null): string {
   if (value === null || value === undefined || value === '') return '—';
-  if (field.type === 'boolean') return value ? 'YES' : 'NO';
+  if (field.type === 'boolean') return yesNo(value);
+  if (field.type === 'date') return fmtDate(String(value));
+  if (field.type === 'select') return optionText(String(value));
   if (field.type === 'money' && typeof value === 'number') return centsToInput(value);
   if (field.type === 'number' && typeof value === 'number') {
     return Number.isInteger(value) ? String(value) : value.toFixed(2);
@@ -94,7 +99,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
     } catch (err) {
       if (controller.signal.aborted) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load');
+      else setError(err instanceof Error ? err.message : t('Failed to load'));
     } finally {
       if (inFlight.current === controller) setLoading(false);
     }
@@ -144,7 +149,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
       resetAndReload();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Action failed');
+      else setError(err instanceof Error ? err.message : t('Action failed'));
     }
   }
 
@@ -154,26 +159,26 @@ export function ResourceView({ resource, onAuthLost }: Props) {
     <section className="resource">
       <header className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">RESOURCE · {resource.name.toUpperCase()}</div>
-          <h1 className="resource__title">{resource.label}</h1>
-          {resource.description && <p className="resource__desc">{resource.description}</p>}
+          <div className="resource__eyebrow mono">{t('RESOURCE · {name}', { name: labelOf(resource).toUpperCase() })}</div>
+          <h1 className="resource__title">{labelOf(resource)}</h1>
+          {resource.description && <p className="resource__desc">{said(resource.description)}</p>}
         </div>
         <div className="resource__actions">
           <a className="btn btn--ghost" href={exportUrl(resource.name, queryParams(false))} download>
-            EXPORT CSV ↓
+            {t('EXPORT CSV ↓')}
           </a>
           <Can>
             <button className="btn btn--primary" onClick={() => setEditing('new')}>
-              + NEW RECORD
+              {t('+ NEW RECORD')}
             </button>
           </Can>
         </div>
       </header>
 
       <div className="toolbar">
-        <input aria-label={`Search ${resource.label.toLowerCase()}`}
+        <input aria-label={t('Search {label}', { label: labelInText(resource) })}
           className="toolbar__search field__input"
-          placeholder={`Search ${resource.label.toLowerCase()}…`}
+          placeholder={t('Search {label}…', { label: labelInText(resource) })}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -187,34 +192,34 @@ export function ResourceView({ resource, onAuthLost }: Props) {
               setPage(1);
             }}
           >
-            CLEAR FILTERS ×
+            {t('CLEAR FILTERS ×')}
           </button>
         )}
         <div className="toolbar__count mono">
-          {total} {total === 1 ? 'ROW' : 'ROWS'}
+          {tn(total, '{n} ROW', '{n} ROWS')}
         </div>
       </div>
 
       {selected.size > 0 && (
         <div className="bulkbar">
-          <span className="mono">{selected.size} SELECTED</span>
+          <span className="mono">{t('{count} SELECTED', { count: selected.size })}</span>
           <a
             className="bulkbar__btn mono"
             href={exportUrl(resource.name, new URLSearchParams({ ids: [...selected].join(',') }))}
             download
           >
-            EXPORT SELECTED ↓
+            {t('EXPORT SELECTED ↓')}
           </a>
           <Can level="manage">
             <button
               className="bulkbar__btn bulkbar__btn--danger mono"
               onClick={() => {
-                if (window.confirm(`Delete ${selected.size} record(s)? This cannot be undone.`)) {
+                if (window.confirm(tn(selected.size, 'Delete {n} record? This cannot be undone.', 'Delete {n} records? This cannot be undone.'))) {
                   void guarded(() => api.bulkDelete(resource.name, [...selected]));
                 }
               }}
             >
-              DELETE SELECTED ×
+              {t('DELETE SELECTED ×')}
             </button>
           </Can>
         </div>
@@ -231,18 +236,18 @@ export function ResourceView({ resource, onAuthLost }: Props) {
                   type="checkbox"
                   checked={rows.length > 0 && selected.size === rows.length}
                   onChange={toggleAll}
-                  aria-label="Select all rows"
+                  aria-label={t('Select all rows')}
                 />
               </th>
               <th className="mono table__sortable" onClick={() => toggleSort('id')}>
-                ID {sort === 'id' ? (dir === 'asc' ? '↑' : '↓') : ''}
+                {t('ID')} {sort === 'id' ? (dir === 'asc' ? '↑' : '↓') : ''}
               </th>
               {tableFields.map((f) => (
                 <th key={f.name} className="mono table__sortable" onClick={() => toggleSort(f.name)}>
-                  {f.label.toUpperCase()} {sort === f.name ? (dir === 'asc' ? '↑' : '↓') : ''}
+                  {labelOf(f).toUpperCase()} {sort === f.name ? (dir === 'asc' ? '↑' : '↓') : ''}
                 </th>
               ))}
-              <th className="mono">ACTIONS</th>
+              <th className="mono">{t('ACTIONS')}</th>
             </tr>
             <tr className="table__filters">
               <th />
@@ -250,32 +255,34 @@ export function ResourceView({ resource, onAuthLost }: Props) {
               {tableFields.map((f) => (
                 <th key={f.name}>
                   {f.type === 'select' && f.options ? (
-                    <select aria-label={`Filter by ${f.name}`}
+                    <select aria-label={t('Filter by {name}', { name: labelOf(f) })}
                       className="table__filter"
                       value={filters[f.name] ?? ''}
                       onChange={(e) => setFilter(f.name, e.target.value)}
                     >
-                      <option value="">all</option>
+                      <option value="">{t('all')}</option>
                       {f.options.map((opt) => (
                         <option key={opt} value={opt}>
-                          {opt}
+                          {optionText(opt)}
                         </option>
                       ))}
                     </select>
                   ) : f.type === 'boolean' ? (
-                    <select aria-label={`Filter by ${f.name}`}
+                    <select aria-label={t('Filter by {name}', { name: labelOf(f) })}
                       className="table__filter"
                       value={filters[f.name] ?? ''}
                       onChange={(e) => setFilter(f.name, e.target.value)}
                     >
-                      <option value="">all</option>
-                      <option value="true">yes</option>
-                      <option value="false">no</option>
+                      <option value="">{t('all')}</option>
+                      <option value="true">{t('yes')}</option>
+                      <option value="false">{t('no')}</option>
                     </select>
                   ) : (
-                    <input aria-label={`Filter by ${f.name}`}
+                    <input aria-label={t('Filter by {name}', { name: labelOf(f) })}
                       className="table__filter"
-                      placeholder="filter"
+                      // A day is asked for exactly: picked, not typed the way one language writes it.
+                      type={f.type === 'date' ? 'date' : 'text'}
+                      placeholder={t('filter')}
                       value={filters[f.name] ?? ''}
                       onChange={(e) => setFilter(f.name, e.target.value)}
                     />
@@ -293,7 +300,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
                     type="checkbox"
                     checked={selected.has(row.id)}
                     onChange={() => toggleRow(row.id)}
-                    aria-label={`Select row ${row.id}`}
+                    aria-label={t('Select row {id}', { id: row.id })}
                   />
                 </td>
                 <td className="mono table__id">{row.id}</td>
@@ -305,19 +312,19 @@ export function ResourceView({ resource, onAuthLost }: Props) {
                 <td className="table__rowactions">
                   <Can>
                     <button className="rowbtn mono" onClick={() => setEditing(row)}>
-                      EDIT
+                      {t('EDIT')}
                     </button>
                   </Can>
                   <Can>
                     <button
                       className="rowbtn rowbtn--danger mono"
                       onClick={() => {
-                        if (window.confirm(`Delete record #${row.id}?`)) {
+                        if (window.confirm(t('Delete record #{id}?', { id: row.id }))) {
                           void guarded(() => api.remove(resource.name, row.id));
                         }
                       }}
                     >
-                      DEL
+                      {t('DEL')}
                     </button>
                   </Can>
                 </td>
@@ -326,7 +333,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
             {rows.length === 0 && !loading && (
               <tr>
                 <td className="table__empty mono" colSpan={tableFields.length + 3}>
-                  NO ROWS{hasActiveFilters ? ' MATCH THE CURRENT FILTERS' : ''}
+                  {hasActiveFilters ? t('NO ROWS MATCH THE CURRENT FILTERS') : t('NO ROWS')}
                 </td>
               </tr>
             )}
@@ -340,17 +347,17 @@ export function ResourceView({ resource, onAuthLost }: Props) {
           disabled={page <= 1}
           onClick={() => setPage((p) => p - 1)}
         >
-          ← PREV
+          {t('← PREV')}
         </button>
         <span className="pager__info mono">
-          {total === 0 ? '0' : `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, total)}`} OF {total}
+          {total === 0 ? t('0 OF 0') : t('{first}–{last} OF {total}', { first: (page - 1) * PAGE_SIZE + 1, last: Math.min(page * PAGE_SIZE, total), total })}
         </span>
         <button
           className="pager__btn mono"
           disabled={page >= pageCount}
           onClick={() => setPage((p) => p + 1)}
         >
-          NEXT →
+          {t('NEXT →')}
         </button>
       </footer>
 

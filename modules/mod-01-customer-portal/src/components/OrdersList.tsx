@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatMoney, ORDER_STATUSES, type OrderSummary } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { formatDate } from '../format';
-import { StatusBadge } from './StatusBadge';
+import { STATUS_LABELS, StatusBadge } from './StatusBadge';
+import { t, tn } from '../i18n';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -32,7 +33,7 @@ export function OrdersList({ onOpen, onAuthLost }: Props) {
     } catch (err) {
       if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load');
+      else setError(err instanceof Error ? err.message : t('Failed to load'));
     } finally {
       if (asked === latest.current) setLoading(false);
     }
@@ -47,27 +48,27 @@ export function OrdersList({ onOpen, onAuthLost }: Props) {
   return (
     <section>
       <header className="page__head">
-        <div className="page__eyebrow mono">SELF-SERVICE · ORDERS</div>
-        <h1 className="page__title">Your orders</h1>
-        <p className="page__desc">Every order on your account, with live status and documents.</p>
+        <div className="page__eyebrow mono">{t('SELF-SERVICE · ORDERS')}</div>
+        <h1 className="page__title">{t('Your orders')}</h1>
+        <p className="page__desc">{t('Every order on your account, with live status and documents.')}</p>
       </header>
 
       <div className="toolbar">
-        <input aria-label="Search order no., article, SKU"
+        <input aria-label={t('Search order no., article, SKU')}
           className="toolbar__search field__input"
-          placeholder="Search order no., article, SKU…"
+          placeholder={t('Search order no., article, SKU…')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select aria-label="Status"
+        <select aria-label={t('Status')}
           className="toolbar__select field__input"
           value={status}
           onChange={(e) => setStatus(e.target.value)}
         >
-          <option value="">All statuses</option>
+          <option value="">{t('All statuses')}</option>
           {ORDER_STATUSES.map((s) => (
             <option key={s} value={s}>
-              {s}
+              {STATUS_LABELS[s]}
             </option>
           ))}
         </select>
@@ -79,11 +80,11 @@ export function OrdersList({ onOpen, onAuthLost }: Props) {
               setStatus('');
             }}
           >
-            CLEAR ×
+            {t('CLEAR ×')}
           </button>
         )}
         <div className="toolbar__count mono">
-          {orders.length} {orders.length === 1 ? 'ORDER' : 'ORDERS'}
+          {tn(orders.length, '{n} ORDER{#shop}', '{n} ORDERS{#shop}')}
         </div>
       </div>
 
@@ -93,12 +94,12 @@ export function OrdersList({ onOpen, onAuthLost }: Props) {
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">ORDER</th>
-              <th className="mono">PLACED</th>
-              <th className="mono">ITEMS</th>
-              <th className="mono">TOTAL</th>
-              <th className="mono">STATUS</th>
-              <th className="mono">DOCS</th>
+              <th className="mono">{t('ORDER{#shop}')}</th>
+              <th className="mono">{t('PLACED{#date}')}</th>
+              <th className="mono">{t('ITEMS')}</th>
+              <th className="mono">{t('TOTAL')}</th>
+              <th className="mono">{t('STATUS')}</th>
+              <th className="mono">{t('DOCS')}</th>
               <th />
             </tr>
           </thead>
@@ -119,7 +120,7 @@ export function OrdersList({ onOpen, onAuthLost }: Props) {
             {orders.length === 0 && !loading && (
               <tr>
                 <td className="table__empty mono" colSpan={7}>
-                  NO ORDERS{hasFilters ? ' MATCH THE CURRENT FILTERS' : ''}
+                  {hasFilters ? t('NO ORDERS MATCH THE CURRENT FILTERS') : t('NO ORDERS{#shop}')}
                 </td>
               </tr>
             )}

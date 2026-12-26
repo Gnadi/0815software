@@ -12,6 +12,8 @@ import type {
   OfferStatus,
   StoredStatus,
 } from '../shared/types.js';
+import { msg } from '../shared/i18n.js';
+import { houseLanguage } from './language.js';
 import { offerToken } from './tokens.js';
 import type { Page, PageResult } from './paging.js';
 
@@ -77,6 +79,7 @@ interface OfferStoredRow {
   supersedes_id: number | null;
   created_at: string;
   recipient: string | null;
+  language: string | null;
   sender: string | null;
 }
 
@@ -91,6 +94,11 @@ function recipientOf(db: Database.Database, offer: OfferStoredRow): OfferRecipie
 export function senderOf<T>(db: Database.Database, id: number): T | null {
   const { sender } = getOffer(db, id);
   return sender === null ? null : (JSON.parse(sender) as T);
+}
+
+/** The language an offer went out in; null for a draft, which is still in the company's. */
+export function languageOf(db: Database.Database, id: number): string | null {
+  return getOffer(db, id).language;
 }
 
 function getOffer(db: Database.Database, id: number): OfferStoredRow {
@@ -111,6 +119,9 @@ function offerLines(db: Database.Database, offerId: number): OfferLine[] {
 function isExpired(stored: StoredStatus, validUntil: string | null, today: string): boolean {
   return stored === 'sent' && validUntil !== null && validUntil < today;
 }
+
+/** Named for the catalogue: a refusal ends in "(status: accepted)", and the reader's language has a word for that. */
+export const STATUS_WORDS = [msg('draft'), msg('sent'), msg('accepted'), msg('rejected'), msg('withdrawn'), msg('superseded'), msg('expired')];
 
 /** Derived lifecycle status: a sent offer past its validity is "expired". */
 function derivedStatus(stored: StoredStatus, validUntil: string | null, today: string): OfferStatus {
@@ -411,7 +422,7 @@ export function deleteDraft(db: Database.Database, id: number, opts: { actor: st
   }
   db.transaction(() => {
     db.prepare('DELETE FROM offers WHERE id = ?').run(id);
-    if (offer.supersedes_id !== null) addEvent(db, offer.supersedes_id, 'revised', opts.actor, 'Revision given up', opts.at ?? nowIso());
+    if (offer.supersedes_id !== null) addEvent(db, offer.supersedes_id, 'revised', opts.actor, msg('Revision given up'), opts.at ?? nowIso());
   })();
 }
 
@@ -434,7 +445,7 @@ export interface FinalizeOptions {
  * better-sqlite3 serializes writes), two finalizations can never draw
  * the same number and no number is ever skipped.
  *
- * With it the recipient and our own letterhead are fixed, and an offer this one
+ * With it the recipient, our own letterhead and the language are fixed, and an offer this one
  * revises is superseded: only now does the customer hold something newer.
  */
 export function finalizeOffer(
@@ -483,18 +494,19 @@ export function finalizeOffer(
       )
       .get(year) as { last_seq: number };
     const number = `OFF-${year}-${String(counter.last_seq).padStart(4, '0')}`;
-    db.prepare("UPDATE offers SET number = ?, status = 'sent', sent_at = ?, recipient = ?, sender = ? WHERE id = ?").run(
+    db.prepare("UPDATE offers SET number = ?, status = 'sent', sent_at = ?, recipient = ?, sender = ?, language = ? WHERE id = ?").run(
       number,
       at,
       JSON.stringify(recipientOf(db, offer)),
       opts.sender ? JSON.stringify(opts.sender) : null,
+      houseLanguage(),
       id,
     );
     addEvent(db, id, 'sent', opts.actor, null, at);
     // A rejected or withdrawn one keeps saying so.
     if (revised?.status === 'sent') {
       db.prepare("UPDATE offers SET status = 'superseded' WHERE id = ?").run(revised.id);
-      addEvent(db, revised.id, 'superseded', opts.actor, `Replaced by ${number}`, at);
+      addEvent(db, revised.id, 'superseded', opts.actor, msg(`Replaced by ${number}`), at);
     }
     return { number, sent_at: at };
   })();
@@ -550,11 +562,13 @@ export function decideOffer(
   if (status === 'expired') {
     throw new DomainError(
       409,
-      `This offer expired on ${offer.valid_until} and can no longer be ${decision === 'accepted' ? 'accepted' : 'rejected'}`,
+      decision === 'accepted'
+        ? `This offer expired on ${offer.valid_until} and can no longer be accepted`
+        : `This offer expired on ${offer.valid_until} and can no longer be rejected`,
     );
   }
   if (offer.status !== 'sent') {
-    throw new DomainError(409, `Only a sent offer can be ${decision} (status: ${status})`);
+    throw new DomainError(409, decision === 'accepted' ? `Only a sent offer can be accepted (status: ${status})` : `Only a sent offer can be rejected (status: ${status})`);
   }
   const at = opts.at ?? nowIso();
   // Both or neither: an accepted offer without the event has nobody who accepted it.
@@ -622,8 +636,8 @@ export function reviseOffer(
         discountPercent: l.discount_percent,
       })),
     );
-    addEvent(db, newId, 'created', opts.actor, `Revision of ${offer.number}`, at);
-    addEvent(db, offer.id, 'revised', opts.actor, 'Revision in preparation', at);
+    addEvent(db, newId, 'created', opts.actor, msg(`Revision of ${offer.number}`), at);
+    addEvent(db, offer.id, 'revised', opts.actor, msg('Revision in preparation'), at);
     return newId;
   })();
 }

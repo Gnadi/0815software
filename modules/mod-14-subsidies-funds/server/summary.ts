@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import { fmtEur } from '../shared/money.js';
 import {
   appliedFilters,
@@ -41,12 +42,21 @@ function isOpen(app: ApplicationRow): boolean {
   return app.status === 'draft' || app.status === 'submitted' || app.status === 'under_review';
 }
 
+const STATUS_BADGES: Record<ApplicationRow['status'], string> = {
+  draft: msg('DRAFT'),
+  submitted: msg('SUBMITTED'),
+  under_review: msg('UNDER REVIEW'),
+  approved: msg('APPROVED'),
+  rejected: msg('REJECTED'),
+  withdrawn: msg('WITHDRAWN'),
+};
+
 function applicationItem(app: ApplicationRow): SummaryItem {
   return {
     id: app.ref,
     title: `${app.ref} · ${app.title}`,
     subtitle: `${app.program_name} · ${fmtEur(app.requested_amount_cents)}`,
-    badge: app.status.replace(/_/g, ' ').toUpperCase(),
+    badge: STATUS_BADGES[app.status],
     tone: app.status === 'approved' ? 'good' : app.status === 'rejected' ? 'bad' : 'warn',
     at: app.submission_date ?? app.created_at,
     href: `/#application?id=${app.id}`,
@@ -134,7 +144,7 @@ export function moduleSummary(
         key: 'outstanding',
         label: 'Awaiting payout',
         value: fmtEur(outstanding),
-        unit: `${awaitingMoney.length} grants`,
+        unit: awaitingMoney.length === 1 ? '1 grant' : `${awaitingMoney.length} grants`,
         tone: outstanding > 0 ? 'warn' : 'good',
         href: '/#applications?status=approved',
       },

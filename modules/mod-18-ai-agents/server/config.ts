@@ -3,6 +3,7 @@ import type { AuthConfig } from './auth.js';
 import { shellOriginsFromEnv } from './hardening.js';
 import type { PlatformConfig } from './platform.js';
 import type { SsoConfig } from './sso.js';
+import { MODULE_LABELS } from '../shared/module-labels.js';
 
 export interface ServerConfig {
   port: number;
@@ -146,17 +147,17 @@ export const MODULE_SLUGS = [
  */
 function moduleLinks(env: NodeJS.ProcessEnv): { slug: string; label: string; url: string }[] {
   const all = [
-    { slug: 'inventory-management', label: 'Lager', raw: env.INVENTORY_URL, name: 'INVENTORY_URL' },
-    { slug: 'invoice-billing', label: 'Rechnungen', raw: env.INVOICING_URL, name: 'INVOICING_URL' },
-    { slug: 'crm-lite', label: 'CRM', raw: env.CRM_URL, name: 'CRM_URL' },
-    { slug: 'time-tracking', label: 'Zeiterfassung', raw: env.TIME_URL, name: 'TIME_URL' },
-    { slug: 'support-tickets', label: 'Support', raw: env.SUPPORT_URL, name: 'SUPPORT_URL' },
-    { slug: 'offers', label: 'Angebote', raw: env.OFFERS_URL, name: 'OFFERS_URL' },
-    { slug: 'employee-directory', label: 'Mitarbeiter', raw: env.DIRECTORY_URL, name: 'DIRECTORY_URL' },
-    { slug: 'procurement-tracker', label: 'Einkauf', raw: env.PROCUREMENT_URL, name: 'PROCUREMENT_URL' },
-    { slug: 'reporting-suite', label: 'Berichte', raw: env.REPORTING_URL, name: 'REPORTING_URL' },
-    { slug: 'subsidies-funds', label: 'Förderungen', raw: env.SUBSIDIES_URL, name: 'SUBSIDIES_URL' },
-    { slug: 'orders-delivery', label: 'Aufträge', raw: env.ORDERS_URL, name: 'ORDERS_URL' },
+    { slug: 'inventory-management', label: MODULE_LABELS['inventory-management'], raw: env.INVENTORY_URL, name: 'INVENTORY_URL' },
+    { slug: 'invoice-billing', label: MODULE_LABELS['invoice-billing'], raw: env.INVOICING_URL, name: 'INVOICING_URL' },
+    { slug: 'crm-lite', label: MODULE_LABELS['crm-lite'], raw: env.CRM_URL, name: 'CRM_URL' },
+    { slug: 'time-tracking', label: MODULE_LABELS['time-tracking'], raw: env.TIME_URL, name: 'TIME_URL' },
+    { slug: 'support-tickets', label: MODULE_LABELS['support-tickets'], raw: env.SUPPORT_URL, name: 'SUPPORT_URL' },
+    { slug: 'offers', label: MODULE_LABELS.offers, raw: env.OFFERS_URL, name: 'OFFERS_URL' },
+    { slug: 'employee-directory', label: MODULE_LABELS['employee-directory'], raw: env.DIRECTORY_URL, name: 'DIRECTORY_URL' },
+    { slug: 'procurement-tracker', label: MODULE_LABELS['procurement-tracker'], raw: env.PROCUREMENT_URL, name: 'PROCUREMENT_URL' },
+    { slug: 'reporting-suite', label: MODULE_LABELS['reporting-suite'], raw: env.REPORTING_URL, name: 'REPORTING_URL' },
+    { slug: 'subsidies-funds', label: MODULE_LABELS['subsidies-funds'], raw: env.SUBSIDIES_URL, name: 'SUBSIDIES_URL' },
+    { slug: 'orders-delivery', label: MODULE_LABELS['orders-delivery'], raw: env.ORDERS_URL, name: 'ORDERS_URL' },
   ];
   return all
     .filter((m) => m.raw !== undefined && m.raw.trim() !== '')

@@ -245,7 +245,7 @@ describe('connector gateway — a remote MCP server', () => {
     const list = cat.body.actions.find((a: { action: string }) => a.action === 'order-desk.list_orders');
     expect(list).toMatchObject({ description: 'Offene Bestellungen eines Kunden.', access: 'read', ready: true });
     const other = await request(app).get('/api/gateway/catalogue').query({ person: 'ben@firma.example' }).set(machine);
-    expect(other.body.actions[0]).toMatchObject({ ready: false, reason: 'Eigenes Konto noch nicht verbunden.' });
+    expect(other.body.actions[0]).toMatchObject({ ready: false, reason: 'Your own account is not connected yet.' });
 
     const call = await request(app).post('/api/gateway/call').set(machine).send({ connector_id: id, action: 'list_orders', arguments: { customer: 'Müller' }, person: 'admin@firma.example', run_id: 'run-7' });
     expect(call.status).toBe(200);

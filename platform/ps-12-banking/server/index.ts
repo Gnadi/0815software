@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { assertProductionConfig } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
+import { languageFromEnv, speakAtHome } from './language.js';
 import { openDb } from './db.js';
 import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
@@ -20,6 +21,8 @@ assertProductionConfig([
   { name: 'EBICS_KEY_SECRET', value: config.keySecret },
 ]);
 
+// What people read from here is written in this language (server/language.ts).
+await speakAtHome(languageFromEnv());
 const db = openDb(config.databasePath);
 
 /**

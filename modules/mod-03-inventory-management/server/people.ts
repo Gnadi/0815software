@@ -1,4 +1,5 @@
 import { IdentityClient, NotificationClient, type AccessLevel, type NotifyUrgency } from '@0815software/platform-clients';
+import { said } from './language.js';
 
 /**
  * Telling PEOPLE that something waits for them (copy-in) — the module half of
@@ -37,7 +38,7 @@ export interface PersonEvent {
   holders?: AccessLevel;
   /** Who caused it — never notified. */
   actor?: string | null;
-  /** Safe on a lock screen: no names, amounts or customers. */
+  /** In English, like every text here; it goes out in the company's language (server/language.ts). Safe on a lock screen: no names, amounts or customers. */
   title: string;
   /** The specifics, inside the app (or on the lock screen if the person chose that). */
   detail?: string | null;
@@ -99,8 +100,8 @@ export function buildPeople(cfg: PeopleConfig, options: { fetch?: typeof fetch; 
       urgency: event.urgency,
       recipients: recipients.slice(0, 100),
       actor,
-      title: event.title,
-      detail: event.detail ?? null,
+      title: said(event.title),
+      detail: event.detail ? said(event.detail) : null,
       href: event.href ?? null,
       oncall: event.oncall === true,
       idempotency_key: `${cfg.module}:${event.key}`,

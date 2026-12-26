@@ -4,17 +4,19 @@ import { Can } from '../access';
 import { fmtEur } from '../format';
 import type { OnlinePaymentRow } from '../../shared/types';
 import { fmtDateTime } from '../when';
+import { t } from '../i18n';
+import { saidAbout } from '../server-texts';
 
 /** What PS-08's words mean to the person who sent the link. */
 function outcome(p: OnlinePaymentRow): string {
-  if (p.problem) return `Paid, but not booked — ${p.problem}`;
-  if (p.status === 'refunded') return 'Paid and refunded';
-  if (p.status === 'partially_refunded') return 'Paid, refunded in part';
-  if (p.booked) return 'Paid and booked';
-  if (p.status === 'failed') return 'Failed — nothing was charged';
-  if (p.status === 'canceled') return 'Closed unpaid';
-  if (p.status === 'requires_payment') return 'Not started, or the page has expired';
-  return 'Waiting for the customer or the bank';
+  if (p.problem) return t('Paid, but not booked — {problem}', { problem: saidAbout(p.problem) });
+  if (p.status === 'refunded') return t('Paid and refunded');
+  if (p.status === 'partially_refunded') return t('Paid, refunded in part');
+  if (p.booked) return t('Paid and booked');
+  if (p.status === 'failed') return t('Failed — nothing was charged');
+  if (p.status === 'canceled') return t('Closed unpaid');
+  if (p.status === 'requires_payment') return t('Not started, or the page has expired');
+  return t('Waiting for the customer or the bank');
 }
 
 /**
@@ -51,7 +53,7 @@ export function OnlinePayments({
       setRows(answer.online_payments);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Could not load the online payments');
+      else setError(err instanceof Error ? err.message : t('Could not load the online payments'));
     }
   }, [invoiceId, onAuthLost]);
 
@@ -68,7 +70,7 @@ export function OnlinePayments({
     try {
       const { payment } = await api.payOnline(invoiceId);
       setLink(payment.checkout_url ?? '');
-      if (!payment.checkout_url) setNote('NO PAGE TO SEND: THE PROVIDER COLLECTS THIS PAYMENT ITSELF');
+      if (!payment.checkout_url) setNote(t('NO PAGE TO SEND: THE PROVIDER COLLECTS THIS PAYMENT ITSELF'));
       await load();
       await onChanged();
     } catch (err) {
@@ -76,7 +78,7 @@ export function OnlinePayments({
         onAuthLost();
         return;
       }
-      setError(err instanceof Error ? err.message : 'The payment could not be started');
+      setError(err instanceof Error ? err.message : t('The payment could not be started'));
     } finally {
       setBusy(false);
     }
@@ -85,10 +87,10 @@ export function OnlinePayments({
   async function copy() {
     try {
       await navigator.clipboard.writeText(link);
-      setNote('COPIED');
+      setNote(t('COPIED'));
     } catch {
       // Without HTTPS the browser gives a page no clipboard.
-      setNote('COULD NOT COPY — SELECT THE LINK AND COPY IT BY HAND');
+      setNote(t('COULD NOT COPY — SELECT THE LINK AND COPY IT BY HAND'));
     }
   }
 
@@ -96,7 +98,7 @@ export function OnlinePayments({
 
   return (
     <>
-      <div className="section-title mono">ONLINE PAYMENT</div>
+      <div className="section-title mono">{t('ONLINE PAYMENT')}</div>
       {error && (
         <div className="resource__error mono" role="alert">
           {error}
@@ -107,10 +109,10 @@ export function OnlinePayments({
           <table className="table">
             <thead>
               <tr>
-                <th className="mono">STARTED</th>
-                <th className="mono" style={{ textAlign: 'right' }}>AMOUNT</th>
-                <th className="mono">OUTCOME</th>
-                <th className="mono">BY</th>
+                <th className="mono">{t('STARTED')}</th>
+                <th className="mono" style={{ textAlign: 'right' }}>{t('AMOUNT')}</th>
+                <th className="mono">{t('OUTCOME')}</th>
+                <th className="mono">{t('BY')}</th>
               </tr>
             </thead>
             <tbody>
@@ -130,16 +132,16 @@ export function OnlinePayments({
         <Can>
           <div className="receive-bar">
             <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => void start()}>
-              GET PAYMENT LINK FOR {fmtEur(openCents)}
+              {t('GET PAYMENT LINK FOR {amount}', { amount: fmtEur(openCents) })}
             </button>
             {link && (
               <>
                 <label className="field" style={{ minWidth: 320, flex: 1 }}>
-                  <span className="field__label mono">SEND THIS TO THE CUSTOMER — GOOD FOR 24 HOURS</span>
+                  <span className="field__label mono">{t('SEND THIS TO THE CUSTOMER — GOOD FOR 24 HOURS')}</span>
                   <input className="field__input mono" readOnly value={link} onFocus={(e) => e.target.select()} />
                 </label>
                 <button className="btn btn--ghost" type="button" onClick={() => void copy()}>
-                  COPY
+                  {t('COPY')}
                 </button>
               </>
             )}

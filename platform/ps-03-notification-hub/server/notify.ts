@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { nowIso } from './auth.js';
 import { enqueue } from './queue.js';
 import { DomainError, fail } from './errors.js';
+import { t, tn } from './language.js';
 import { isAllowedPushEndpoint, isUsableSubscriptionKey, sendPush, type PushFetch, type Subscription } from './webpush.js';
 
 /**
@@ -497,7 +498,7 @@ function emailTo(db: Database.Database, recipient: string, subject: string, body
 
 /** The lock-screen line: the title always, the detail only if the person said so. */
 function pushText(event: EventRow, prefs: Prefs): string {
-  return prefs.lock_screen_details && event.detail ? event.detail : 'Open the app to see it.';
+  return prefs.lock_screen_details && event.detail ? event.detail : t('Open the app to see it.');
 }
 
 /**
@@ -605,12 +606,12 @@ async function runNotifyTick(db: Database.Database, deps: NotifyDeps, now: numbe
       db.prepare('UPDATE notify_digests SET item_count = ? WHERE id = ?').run(items.length, digestId);
       const heading =
         kind === 'briefing'
-          ? `Good morning — ${items.length} ${items.length === 1 ? 'thing waits' : 'things wait'} for you`
-          : `End of day — ${items.length} ${items.length === 1 ? 'thing' : 'things'} came in`;
+          ? tn(items.length, 'Good morning — {n} thing waits for you', 'Good morning — {n} things wait for you')
+          : tn(items.length, 'End of day — {n} thing came in', 'End of day — {n} things came in');
       let pushed = 0;
       if (prefs.digest_via !== 'email') {
         const lines = items.slice(0, 4).map((e) => `• ${e.title}`);
-        if (items.length > 4) lines.push(`… and ${items.length - 4} more`);
+        if (items.length > 4) lines.push(t('… and {n} more', { n: items.length - 4 }));
         pushed = await pushToPerson(db, deps, recipient, { title: heading, body: lines.join('\n'), module: null, href: null, tag: `digest-${kind}` }, 'normal', now, result);
       }
       // By mail when asked for, and when push was asked for but no device took it.

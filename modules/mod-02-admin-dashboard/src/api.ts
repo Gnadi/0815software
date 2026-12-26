@@ -1,5 +1,6 @@
 import type { AccessLevel } from './access';
 import type { ResourceDef } from '../shared/resources';
+import { said, t } from './i18n';
 
 export type Row = { id: number } & Record<string, string | number | null>;
 
@@ -20,6 +21,7 @@ export interface ConfigResponse {
 
 export interface FieldError {
   field: string;
+  /** As the server wrote it: who shows it knows the names in it (src/resource-texts.ts). */
   message: string;
 }
 
@@ -41,11 +43,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
+    let message = t('Request failed ({status})', { status: res.status });
     let details: FieldError[] = [];
     try {
       const body = (await res.json()) as { error?: string; details?: FieldError[] };
-      if (body.error) message = body.error;
+      if (body.error) message = said(body.error);
       if (body.details) details = body.details;
     } catch {
       /* non-JSON error body */

@@ -51,7 +51,7 @@ export function collectInbox(db: Database.Database, _person: string, level: Acce
     id: o.number,
     kind: 'to-deliver',
     title: 'An order waits to be delivered',
-    detail: `${o.number} · ${o.customer_name} · ${o.open_lines} line${o.open_lines === 1 ? '' : 's'} open`,
+    detail: o.open_lines === 1 ? `${o.number} · ${o.customer_name} · 1 line open` : `${o.number} · ${o.customer_name} · ${o.open_lines} lines open`,
     tone: 'neutral',
     at: o.order_date,
     href: `/#order?id=${o.id}`,

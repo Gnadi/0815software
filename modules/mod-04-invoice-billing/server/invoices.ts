@@ -30,6 +30,8 @@ import type {
 } from '../shared/types.js';
 import { DEFAULT_UNIT, type UnitCode } from '../shared/units.js';
 import { businessDate } from './business-date.js';
+import { houseLanguage } from './language.js';
+import { msg } from '../shared/i18n.js';
 import { reportReleased } from './source-reports.js';
 import { lineNetSql, PAYMENT_MOVEMENTS_SQL } from './db.js';
 import type { Page, PageResult } from './paging.js';
@@ -97,6 +99,8 @@ interface InvoiceStoredRow {
   cancelled_on: string | null;
   cancellation_reason: string | null;
   cancelled_by: string | null;
+  /** The language it was issued in (server/document-language.ts); null on a draft. */
+  language: string | null;
   created_at: string;
   buyer_reference: string | null;
   delivery_date: string | null;
@@ -494,6 +498,7 @@ export function invoiceDetail(
     cancelled_on: invoice.cancelled_on,
     cancellation_reason: invoice.cancellation_reason,
     cancelled_by: invoice.cancelled_by,
+    language: invoice.language,
     lines,
     vat_breakdown: totals.by_rate,
     payments,
@@ -621,6 +626,9 @@ export function deleteDraft(db: Database.Database, id: number, actor = 'system')
   })();
 }
 
+/** The states a refusal names; the screen has a word for each. */
+const INVOICE_STATES: Record<InvoiceStatus, string> = { draft: msg('draft'), sent: msg('sent'), paid: msg('paid'), cancelled: msg('cancelled') };
+
 /**
  * Everything that can refuse a finalization, without drawing a number.
  * The API runs it BEFORE asking PS-10 for one: a number drawn there is gone
@@ -631,7 +639,8 @@ export function deleteDraft(db: Database.Database, id: number, actor = 'system')
 export function assertFinalizable(db: Database.Database, id: number): InvoiceStoredRow {
   const invoice = getInvoice(db, id);
   if (invoice.status !== 'draft') {
-    throw new DomainError(409, `Only drafts can be finalized (status: ${invoice.status})`);
+    const status = INVOICE_STATES[invoice.status];
+    throw new DomainError(409, `Only drafts can be finalized (status: ${status})`);
   }
   const lineCount = db
     .prepare('SELECT COUNT(*) AS c FROM invoice_lines WHERE invoice_id = ?')
@@ -706,14 +715,11 @@ export function assertIssueDate(db: Database.Database, date: string, backdatingC
   const last = db.prepare("SELECT number, issue_date FROM invoices WHERE status <> 'draft' ORDER BY issue_date DESC, id DESC LIMIT 1").get() as
     | { number: string; issue_date: string }
     | undefined;
-  const why =
-    last && date < last.issue_date
-      ? `${last.number} is already dated ${last.issue_date}; an earlier date puts numbers and dates out of order`
-      : date < addDays(today, -365)
-        ? 'It is more than a year ago'
-        : null;
-  if (why) {
-    throw new DomainError(409, `Date this invoice ${date}? ${why}. Send confirm_backdated: true if the date is right.`);
+  if (last && date < last.issue_date) {
+    throw new DomainError(409, `Date this invoice ${date}? ${last.number} is already dated ${last.issue_date}; an earlier date puts numbers and dates out of order. Send confirm_backdated: true if the date is right.`);
+  }
+  if (date < addDays(today, -365)) {
+    throw new DomainError(409, `Date this invoice ${date}? It is more than a year ago. Send confirm_backdated: true if the date is right.`);
   }
 }
 
@@ -765,8 +771,8 @@ export function finalizeInvoice(
       number = `INV-${year}-${String(seq).padStart(4, '0')}`;
     }
     db.prepare(
-      "UPDATE invoices SET number = ?, status = 'sent', issue_date = ?, due_date = ?, line_rounding = ? WHERE id = ?",
-    ).run(number, issue, due, LINE_ROUNDING, id);
+      "UPDATE invoices SET number = ?, status = 'sent', issue_date = ?, due_date = ?, line_rounding = ?, language = ? WHERE id = ?",
+    ).run(number, issue, due, LINE_ROUNDING, houseLanguage(), id);
     freeze?.(id);
     return { number, issue_date: issue, due_date: due };
   })();

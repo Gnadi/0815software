@@ -1,7 +1,9 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { inReadersLanguage } from './language.js';
 import { isCalendarDay, requestError, rowsOf } from './request-errors.js';
 import type Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import { PO_STATUSES, RFQ_STATUSES, type ContactErasure, type FieldError, type InvoicedLine, type PoStatus, type RfqStatus } from '../shared/types.js';
 import { APPROVAL_RULES, APPROVAL_TIERS } from './approval-config.js';
 import {
@@ -367,6 +369,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // Subject access for the operator's token alone, never for a session (subject-export.ts).
   mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
 
+  app.use(['/api/summary', '/api/inbox'], inReadersLanguage);
+
   app.get('/api/inbox', inboxHandler(serviceToken, INBOX_MODULE, (person, level) => collectInbox(db, person, level)));
 
   app.get('/api/summary', (req, res, next) => {
@@ -559,9 +563,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const report = eraseSupplierContact(db, id, { today: businessDate(), dryRun });
     const { party_id } = db.prepare('SELECT party_id FROM suppliers WHERE id = ?').get(id) as { party_id: number | null };
     const master = party_id === null ? 'unknown' : await platform.partyContact(party_id);
-    if (master === 'held') report.not_reached.push(`PS-11 holds a contact for this supplier too (party ${party_id}). Other modules use it: clear it there.`);
-    if (master === 'unknown' && platform.partiesConfigured) report.not_reached.push('PS-11 could not say whether it holds this contact. Look it up there.');
-    report.not_reached.push('MOD-03 and MOD-04 keep their own suppliers: erase the contact there too.');
+    if (master === 'held') report.not_reached.push(msg(`PS-11 holds a contact for this supplier too (party ${party_id}). Other modules use it: clear it there.`));
+    if (master === 'unknown' && platform.partiesConfigured) report.not_reached.push(msg('PS-11 could not say whether it holds this contact. Look it up there.'));
+    report.not_reached.push(msg('MOD-03 and MOD-04 keep their own suppliers: erase the contact there too.'));
     return report;
   };
 
@@ -756,11 +760,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const warehouse = readMatchSettings(db).receiving_warehouse;
     if (receipt.kind === 'correction') {
       // MOD-03 counts goods in, never out, from here; a miscount is its stock to correct.
-      recordStockOutcome(db, receiptId, 'not_booked', null, 'A correction is not booked — adjust the stock in MOD-03');
+      recordStockOutcome(db, receiptId, 'not_booked', null, msg('A correction is not booked — adjust the stock in MOD-03'));
       return;
     }
     if (!warehouse) {
-      recordStockOutcome(db, receiptId, 'not_booked', null, 'No receiving warehouse is set in Settings');
+      recordStockOutcome(db, receiptId, 'not_booked', null, msg('No receiving warehouse is set in Settings'));
       return;
     }
     try {

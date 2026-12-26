@@ -253,6 +253,12 @@ loaded on the host with the bundle's `load.sh`. See [`NETWORK.md`](./NETWORK.md)
 README says so. `--mail smtp` (the company's mail server) or `--mail resend`
 adds the settings to fill in.
 
+**Language.** `--language de` makes what the stack writes by itself —
+notifications, mails, documents — German (default `en`; the generator says which
+it chose, and a re-run keeps it): `DEFAULT_LANGUAGE` for every module and every
+service that writes to people (registry `writesToPeople`). On the screens
+everybody chooses their own. See [`LANGUAGES.md`](./LANGUAGES.md).
+
 **Before the shop opens.** MOD-07 starts selling to businesses only and with
 blank legal pages. Fill in Admin → Shop settings (seller, terms, privacy); to
 sell to consumers as well, the right of withdrawal, a phone number and the

@@ -1,11 +1,12 @@
 import type { ShopSettings } from '../shared/types';
+import { t } from './i18n';
 
 export const LEGAL_PAGES = {
-  imprint: { title: 'Imprint', field: null },
-  terms: { title: 'Terms', field: 'terms' },
-  privacy: { title: 'Privacy', field: 'privacy' },
-  withdrawal: { title: 'Right of withdrawal', field: 'withdrawal' },
-  shipping: { title: 'Shipping and delivery', field: 'shipping_note' },
+  imprint: { title: t('Imprint'), field: null },
+  terms: { title: t('Terms'), field: 'terms' },
+  privacy: { title: t('Privacy'), field: 'privacy' },
+  withdrawal: { title: t('Right of withdrawal'), field: 'withdrawal' },
+  shipping: { title: t('Shipping and delivery'), field: 'shipping_note' },
 } as const satisfies Record<string, { title: string; field: keyof ShopSettings | null }>;
 export type LegalPageName = keyof typeof LEGAL_PAGES;
 

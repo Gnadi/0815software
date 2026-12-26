@@ -4,6 +4,7 @@ import { api, ApiError } from '../api';
 import { formatDate } from '../format';
 import { Snippet } from './Preview';
 import { Pager } from './Pager';
+import { t, tn, verbatim } from '../i18n';
 
 const PAGE_SIZE = 50;
 
@@ -31,7 +32,7 @@ export function DocumentsView({ onOpen, onAuthLost }: Props) {
     // Debounced, and the previous request aborted, so typing neither fires
     // a query per keystroke nor lets an older answer land last.
     const controller = new AbortController();
-    const t = setTimeout(async () => {
+    const timer = setTimeout(async () => {
       setLoading(true);
       try {
         // Words in the box search inside the files too; an empty box lists them.
@@ -49,46 +50,45 @@ export function DocumentsView({ onOpen, onAuthLost }: Props) {
       } catch (err) {
         if (controller.signal.aborted) return;
         if (err instanceof ApiError && err.status === 401) onAuthLost();
-        else setError(err instanceof Error ? err.message : 'Failed to load');
+        else setError(err instanceof Error ? err.message : t('Failed to load'));
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
     }, 300);
     return () => {
-      clearTimeout(t);
+      clearTimeout(timer);
       controller.abort();
     };
   }, [search, tag, offset, onAuthLost]);
 
   useEffect(() => {
-    void api.tags().then(({ tags: t }) => setTags(t)).catch(() => setTags([]));
+    void api.tags().then(({ tags: all }) => setTags(all)).catch(() => setTags([]));
   }, []);
 
   return (
     <>
       <div className="page__head">
-        <div className="page__eyebrow mono">MOD-09 · ACROSS ALL YOUR MATTERS</div>
-        <h1 className="page__title">All Documents</h1>
+        <div className="page__eyebrow mono">{verbatim('MOD-09')} · {t('ACROSS ALL YOUR MATTERS')}</div>
+        <h1 className="page__title">{t('All Documents')}</h1>
         <p className="page__desc">
-          Every non-deleted document you can access. Search finds words in titles, tags and inside the files — PDFs, Word,
-          Excel and OpenDocument files, text — best match first; put words in "quotes" for a phrase.
+          {t('Every non-deleted document you can access. Search finds words in titles, tags and inside the files — PDFs, Word, Excel and OpenDocument files, text — best match first; put words in "quotes" for a phrase.')}
         </p>
       </div>
 
       {error && <div className="page__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input aria-label="Search titles and contents"
+        <input aria-label={t('Search titles and contents')}
           className="field__input toolbar__search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search titles and contents…"
+          placeholder={t('Search titles and contents…')}
         />
-        <select aria-label="Tag" className="field__input toolbar__select" value={tag} onChange={(e) => setTag(e.target.value)}>
-          <option value="">All tags</option>
-          {tags.map((t) => (
-            <option key={t} value={t}>
-              {t}
+        <select aria-label={t('Tag')} className="field__input toolbar__select" value={tag} onChange={(e) => setTag(e.target.value)}>
+          <option value="">{t('All tags')}</option>
+          {tags.map((name) => (
+            <option key={name} value={name}>
+              {name}
             </option>
           ))}
         </select>
@@ -100,21 +100,21 @@ export function DocumentsView({ onOpen, onAuthLost }: Props) {
               setTag('');
             }}
           >
-            CLEAR
+            {t('CLEAR')}
           </button>
         )}
-        <span className="toolbar__count mono">{loading ? '…' : `${total ?? documents.length} DOCS`}</span>
+        <span className="toolbar__count mono">{loading ? '…' : tn(total ?? documents.length, '{n} DOC', '{n} DOCS')}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th>Title</th>
-              <th>Matter</th>
-              <th>Tags</th>
-              <th className="table__num">Version</th>
-              <th>Updated</th>
+              <th>{t('Title')}</th>
+              <th>{t('Matter')}</th>
+              <th>{t('Tags')}</th>
+              <th className="table__num">{t('Version')}</th>
+              <th>{t('Updated')}</th>
               <th />
             </tr>
           </thead>
@@ -122,7 +122,7 @@ export function DocumentsView({ onOpen, onAuthLost }: Props) {
             {documents.length === 0 && (
               <tr>
                 <td className="table__empty" colSpan={6}>
-                  NO DOCUMENTS
+                  {t('NO DOCUMENTS')}
                 </td>
               </tr>
             )}
@@ -138,9 +138,9 @@ export function DocumentsView({ onOpen, onAuthLost }: Props) {
                 </td>
                 <td className="mono">{d.matter_key}</td>
                 <td>
-                  {d.tags.map((t) => (
-                    <span key={t} className="tag mono">
-                      {t}
+                  {d.tags.map((name) => (
+                    <span key={name} className="tag mono">
+                      {name}
                     </span>
                   ))}
                 </td>

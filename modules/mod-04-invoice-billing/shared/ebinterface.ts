@@ -27,6 +27,7 @@
  */
 import { ADDRESS_HINT } from './address.js';
 import { isCountryCode } from './countries.js';
+import { msg } from './i18n.js';
 import { computeTotals, lineNetCents, withVatRounding } from './money.js';
 import { standardVatRate } from './vat.js';
 import { normalizeBic } from './sepa.js';
@@ -94,49 +95,49 @@ export function ebInterfaceProblems(model: EInvoiceModel): EInvoiceProblem[] {
   };
   const { seller, buyer } = model;
 
-  if (missing(seller.name)) add('BT-27', 'seller.name', 'Seller name is missing');
-  if (missing(seller.street)) add('BT-35', 'seller.street', 'Seller street is missing');
-  if (missing(seller.city)) add('BT-37', 'seller.city', 'Seller city is missing');
-  if (missing(seller.postcode)) add('BT-38', 'seller.postcode', 'Seller postcode is missing');
-  if (missing(seller.country)) add('BT-40', 'seller.country', 'Seller country (ISO code, e.g. AT) is missing');
-  else if (!isCountryCode(seller.country)) add('BT-40', 'seller.country', `Seller country "${seller.country}" is not an ISO 3166 code`);
+  if (missing(seller.name)) add('BT-27', 'seller.name', msg('Seller name is missing'));
+  if (missing(seller.street)) add('BT-35', 'seller.street', msg('Seller street is missing'));
+  if (missing(seller.city)) add('BT-37', 'seller.city', msg('Seller city is missing'));
+  if (missing(seller.postcode)) add('BT-38', 'seller.postcode', msg('Seller postcode is missing'));
+  if (missing(seller.country)) add('BT-40', 'seller.country', msg('Seller country (ISO code, e.g. AT) is missing'));
+  else if (!isCountryCode(seller.country)) add('BT-40', 'seller.country', msg(`Seller country "${seller.country}" is not an ISO 3166 code`));
   if (/^ATU0{8}$/.test(seller.vat_id ?? '')) {
-    add('BT-31', 'seller.vatId', 'The seller VAT id is still the shipped placeholder ATU00000000 — leave it empty if there is none');
+    add('BT-31', 'seller.vatId', msg('The seller VAT id is still the shipped placeholder ATU00000000 — leave it empty if there is none'));
   }
   problems.push(...paymentAccountProblems(model));
 
-  if (missing(buyer.name)) add('BT-44', 'customer.name', 'Buyer name is missing');
-  if (missing(buyer.city)) add('BT-52', 'customer.city', `ebInterface requires the buyer town (on the customer: ${ADDRESS_HINT})`);
-  if (missing(buyer.postcode)) add('BT-53', 'customer.postcode', `ebInterface requires the buyer postcode (on the customer: ${ADDRESS_HINT})`);
-  if (missing(buyer.country)) add('BT-55', 'customer.country_code', 'Buyer country (ISO code) is missing');
+  if (missing(buyer.name)) add('BT-44', 'customer.name', msg('Buyer name is missing'));
+  if (missing(buyer.city)) add('BT-52', 'customer.city', msg(`ebInterface requires the buyer town (on the customer: ${ADDRESS_HINT})`));
+  if (missing(buyer.postcode)) add('BT-53', 'customer.postcode', msg(`ebInterface requires the buyer postcode (on the customer: ${ADDRESS_HINT})`));
+  if (missing(buyer.country)) add('BT-55', 'customer.country_code', msg('Buyer country (ISO code) is missing'));
   else if (!isCountryCode(buyer.country)) {
-    add('BT-55', 'customer.country_code', `Buyer country "${buyer.country}" is not an ISO 3166 code — the United Kingdom is GB`);
+    add('BT-55', 'customer.country_code', msg(`Buyer country "${buyer.country}" is not an ISO 3166 code — the United Kingdom is GB`));
   }
 
   const rates = new Set(model.lines.map((l) => l.vat_rate));
   if (rates.has(0)) {
     const exemption = model.exemption;
     if (!exemption) {
-      add('BT-118', 'tax_exemption_category', 'The invoice has 0 % lines — say why (exempt, reverse charge, intra-EU supply, export …)');
+      add('BT-118', 'tax_exemption_category', msg('The invoice has 0 % lines — say why (exempt, reverse charge, intra-EU supply, export …)'));
     } else {
       const reason = exemption.reason ?? EXEMPTION_DEFAULT_REASON[exemption.category];
       if (exemption.category === 'E' && missing(reason)) {
-        add('BT-120', 'tax_exemption_reason', 'An exempt invoice must name the legal ground, e.g. "Kleinunternehmer gem. § 6 Abs. 1 Z 27 UStG"');
+        add('BT-120', 'tax_exemption_reason', msg('An exempt invoice must name the legal ground, e.g. "Kleinunternehmer gem. § 6 Abs. 1 Z 27 UStG"'));
       }
       if ((exemption.category === 'AE' || exemption.category === 'K') && missing(buyer.vat_id)) {
-        add('BT-48', 'customer.vat_id', `${exemption.category === 'AE' ? 'Reverse charge' : 'An intra-EU supply'} requires the buyer's VAT id`);
+        add('BT-48', 'customer.vat_id', exemption.category === 'AE' ? msg("Reverse charge requires the buyer's VAT id") : msg("An intra-EU supply requires the buyer's VAT id"));
       }
       if ((exemption.category === 'AE' || exemption.category === 'K') && missing(seller.vat_id)) {
-        add('BT-31', 'seller.vatId', `${exemption.category === 'AE' ? 'Reverse charge' : 'An intra-EU supply'} requires the seller's VAT id`);
+        add('BT-31', 'seller.vatId', exemption.category === 'AE' ? msg("Reverse charge requires the seller's VAT id") : msg("An intra-EU supply requires the seller's VAT id"));
       }
     }
   }
   if (model.type_code === '381' && !model.preceding) {
-    add('BT-25', 'preceding', 'A cancellation must name the invoice it cancels');
+    add('BT-25', 'preceding', msg('A cancellation must name the invoice it cancels'));
   }
-  if (model.lines.length === 0) add('BG-25', 'lines', 'An invoice needs at least one line');
+  if (model.lines.length === 0) add('BG-25', 'lines', msg('An invoice needs at least one line'));
   model.lines.forEach((line, i) => {
-    if (missing(line.description)) add('BT-153', `lines[${i}].description`, 'A line needs a description that is not only control characters');
+    if (missing(line.description)) add('BT-153', `lines[${i}].description`, msg('A line needs a description that is not only control characters'));
   });
   // The schema's xs:date would refuse these; better here, by name.
   for (const [term, field, value] of [
@@ -147,9 +148,9 @@ export function ebInterfaceProblems(model: EInvoiceModel): EInvoiceProblem[] {
     ['BT-74', 'period_end', model.period?.end ?? null],
     ['BT-26', 'preceding.issue_date', model.preceding?.issue_date ?? null],
   ] as const) {
-    if (value !== null && !isCalendarDate(value)) add(term, field, `"${value}" is not a calendar date`);
+    if (value !== null && !isCalendarDate(value)) add(term, field, msg(`"${value}" is not a calendar date`));
   }
-  if (model.period && model.period.end < model.period.start) add('BT-74', 'period_end', 'The service period ends before it starts');
+  if (model.period && model.period.end < model.period.start) add('BT-74', 'period_end', msg('The service period ends before it starts'));
   return problems;
 }
 

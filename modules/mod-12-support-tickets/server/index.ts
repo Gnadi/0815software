@@ -6,6 +6,7 @@ import type { CopyRemover } from './file-copies.js';
 import type { MailboxPoller } from './mailbox.js';
 import { hardeningFromEnv } from './hardening.js';
 import { assertProductionConfig, demoDataFromEnv } from './guard.js';
+import { languageFromEnv, speakAtHome } from './language.js';
 import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { configFromEnv } from './config.js';
@@ -25,6 +26,8 @@ assertProductionConfig([
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
   { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
+// Mails, documents and notifications are written in this language (server/language.ts).
+await speakAtHome(languageFromEnv());
 const db = openDb(config.databasePath);
 
 // First start on an empty database: load the example data so the app is

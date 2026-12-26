@@ -2,6 +2,8 @@ import express, { type Request, type Response } from 'express';
 import { IdentityClient, NotificationClient, ServiceError } from '@0815software/platform-clients';
 import type { AccessLevel } from '@0815software/platform-clients';
 import type { ModuleInbox, ShellInbox } from '../shared/summary.js';
+import { msg } from '../shared/i18n.js';
+import { pickLanguage } from '../shared/locales/index.js';
 
 /**
  * The person's own corner of a shell (copy-in, MOD-15 and MOD-16): their
@@ -67,10 +69,38 @@ export interface AccountOptions {
   /** PS-01 exchanged the person's token: this session goes on with the new one (auth.ts: `relink`). */
   relink(res: Response, token: string): void;
   actorOf: (res: Response) => string;
-  /** What waits for this person across the modules they can reach. */
-  inbox: (actor: string) => Promise<ShellInbox>;
+  /** What waits for this person across the modules they can reach, in the language `readerLanguage` read. */
+  inbox: (actor: string, language: string) => Promise<ShellInbox>;
   fetch?: typeof fetch;
 }
+
+/**
+ * The language of the reader, which only their browser knows: it says so with
+ * `?lang=` (src/i18n.tsx) wherever this server asks the modules for texts.
+ */
+export const readerLanguage = (req: Request): string => pickLanguage([typeof req.query.lang === 'string' ? req.query.lang : null]);
+
+/**
+ * What PS-01 and PS-03 refuse on this page. Their answers pass through as they
+ * came, in English, and stand in no catalogue of this module — a wrong password
+ * would be the one English sentence on the screen. Marked for it here.
+ */
+export const REFUSALS_OF_SERVICES = [
+  msg('is incorrect'),
+  msg('must be at least {min} characters'),
+  msg('must be an IANA time zone'),
+  msg('must list up to 20 email addresses'),
+  msg('A second factor is already set up'),
+  msg('A second factor is already set up; turn it off first'),
+  msg('Start the setup first'),
+  msg('The setup expired; start it again'),
+  msg('No second factor is set up'),
+  msg('Your organization requires two-factor sign-in; set up a new one instead'),
+  msg('Turn your own second factor off in your account settings'),
+  msg('The password is already being checked'),
+  msg('Missing required permission: {permission}'),
+  msg('Cannot act on an account that holds a permission you do not: {permissions}'),
+];
 
 class AccountProblem extends Error {
   constructor(
@@ -350,13 +380,13 @@ export function accountRouter(opts: AccountOptions): express.Router {
   // ── What waits for me ────────────────────────────────────────────────
   router.get(
     '/inbox',
-    handle(async (_req, res) => opts.inbox(opts.actorOf(res))),
+    handle(async (req, res) => opts.inbox(opts.actorOf(res), readerLanguage(req))),
   );
 
   /** The badge's number: small, and asked for by the service worker on every push. */
   router.get(
     '/inbox/count',
-    handle(async (_req, res) => ({ count: (await opts.inbox(opts.actorOf(res))).count })),
+    handle(async (req, res) => ({ count: (await opts.inbox(opts.actorOf(res), readerLanguage(req))).count })),
   );
 
   return router;

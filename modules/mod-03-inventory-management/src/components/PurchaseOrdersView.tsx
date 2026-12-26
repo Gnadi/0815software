@@ -8,6 +8,7 @@ import { StatusBadge } from './StatusBadge';
 import { Can } from '../access';
 import { Pager, usePagedList, type PageRequest } from '../paging';
 import { Modal } from './Modal';
+import { t } from '../i18n';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -33,7 +34,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
   const onError = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load purchase orders');
+      else setError(err instanceof Error ? err.message : t('Failed to load purchase orders'));
     },
     [onAuthLost],
   );
@@ -53,7 +54,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load purchase orders');
+      else setError(err instanceof Error ? err.message : t('Failed to load purchase orders'));
     }
   }, [onAuthLost]);
 
@@ -85,7 +86,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
         setFormError(err.message);
         setFieldErrors(err.details);
       } else {
-        setFormError('Request failed');
+        setFormError(t('Request failed'));
       }
     } finally {
       setBusy(false);
@@ -96,14 +97,14 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ INV.03 · PURCHASING</div>
-          <h1 className="resource__title">Purchase orders</h1>
-          <p className="resource__desc">draft → ordered → partially received → received, or closed when the rest will not come.</p>
+          <div className="resource__eyebrow mono">{t('§ INV.03 · PURCHASING')}</div>
+          <h1 className="resource__title">{t('Purchase orders')}</h1>
+          <p className="resource__desc">{t('draft → ordered → partially received → received, or closed when the rest will not come.')}</p>
         </div>
         <div className="resource__actions">
           <Can>
             <button className="btn btn--primary" onClick={() => setCreating(true)}>
-              + NEW PO
+              {t('+ NEW PO')}
             </button>
           </Can>
         </div>
@@ -115,13 +116,13 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">PO NO.</th>
-              <th className="mono">SUPPLIER</th>
-              <th className="mono">STATUS</th>
-              <th className="mono">LINES</th>
-              <th className="mono">ORDERED</th>
-              <th className="mono">RECEIVED</th>
-              <th className="mono">CREATED</th>
+              <th className="mono">{t('PO NO.')}</th>
+              <th className="mono">{t('SUPPLIER')}</th>
+              <th className="mono">{t('STATUS')}</th>
+              <th className="mono">{t('LINES')}</th>
+              <th className="mono">{t('ORDERED')}</th>
+              <th className="mono">{t('RECEIVED')}</th>
+              <th className="mono">{t('CREATED')}</th>
             </tr>
           </thead>
           <tbody>
@@ -145,7 +146,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
             {rows && rows.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={7}>
-                  NO PURCHASE ORDERS YET
+                  {t('NO PURCHASE ORDERS YET')}
                 </td>
               </tr>
             )}
@@ -157,8 +158,8 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
       {creating && (
         <Modal onClose={() => setCreating(false)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
-            <div className="modal__eyebrow mono">NEW PURCHASE ORDER</div>
-            <h2 className="modal__title">Draft PO</h2>
+            <div className="modal__eyebrow mono">{t('NEW PURCHASE ORDER')}</div>
+            <h2 className="modal__title">{t('Draft PO')}</h2>
             {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             {fieldErrors.length > 0 && (
               <div className="modal__error mono" role="alert">
@@ -168,7 +169,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
             <div className="modal__fields">
               <label className="field" style={{ gridColumn: '1 / -1' }}>
                 <span className="field__label mono">
-                  SUPPLIER <span className="field__req">*</span>
+                  {t('SUPPLIER')} <span className="field__req">*</span>
                 </span>
                 <select className="field__input" value={supplier} onChange={(e) => setSupplier(e.target.value)}>
                   {suppliers.map((s) => (
@@ -181,7 +182,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
               {lines.map((line, i) => (
                 <div key={i} className="po-line" style={{ gridColumn: '1 / -1' }}>
                   <label className="field po-line__product">
-                    <span className="field__label mono">LINE {i + 1} · PRODUCT</span>
+                    <span className="field__label mono">{t('LINE {value} · PRODUCT', { value: i + 1 })}</span>
                     <select
                       className="field__input"
                       value={line.product_id}
@@ -191,7 +192,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
                         setLines(next);
                       }}
                     >
-                      <option value="">— select —</option>
+                      <option value="">{t('— select —')}</option>
                       {products.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.sku} — {p.name}
@@ -200,7 +201,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
                     </select>
                   </label>
                   <label className="field po-line__qty">
-                    <span className="field__label mono">QTY</span>
+                    <span className="field__label mono">{t('QTY')}</span>
                     <DecimalInput
                       value={line.quantity}
                       onText={(quantity) => {
@@ -226,15 +227,15 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
                 style={{ justifySelf: 'start' }}
                 onClick={() => setLines([...lines, { product_id: '', quantity: '' }])}
               >
-                + ADD LINE
+                {t('+ ADD LINE')}
               </button>
             </div>
             <div className="modal__actions">
               <button className="btn btn--ghost" type="button" onClick={() => setCreating(false)}>
-                CANCEL
+                {t('CANCEL')}
               </button>
               <button className="btn btn--primary" type="submit" disabled={busy}>
-                {busy ? 'SAVING…' : 'CREATE DRAFT →'}
+                {busy ? t('SAVING…') : t('CREATE DRAFT →')}
               </button>
             </div>
           </form>

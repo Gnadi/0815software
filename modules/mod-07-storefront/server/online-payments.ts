@@ -1,6 +1,7 @@
 import { businessDate } from './business-date.js';
 import type Database from 'better-sqlite3';
 import { DomainError, followPartialRefunds, guestOrder, markPaid, nowIso, refundedCents, undoPayment } from './store.js';
+import { msg } from '../shared/i18n.js';
 import { fmtEur } from '../shared/money.js';
 import type { PaymentResult, PlatformHooks } from './platform.js';
 import type { OrderPayment as OrderPaymentView } from '../shared/types.js';
@@ -32,7 +33,7 @@ const CAPTURED = new Set(['succeeded', 'partially_refunded', 'refunded']);
  * shop keeps no accounts, so the order itself is their identity; this
  * process noticing the money is not the person who paid it.
  */
-export const CUSTOMER = 'customer';
+export const CUSTOMER = msg('customer');
 
 interface OrderPayment {
   id: number;
@@ -47,7 +48,7 @@ interface OrderPayment {
 }
 
 /** Recorded as who gave money back when PS-08 does not say which person did. */
-const REFUND_ACTOR = 'refund in PS-08';
+const REFUND_ACTOR = msg('refund in PS-08');
 
 export function orderPaymentsOf(db: Database.Database, orderId: number): OrderPaymentView[] {
   return db

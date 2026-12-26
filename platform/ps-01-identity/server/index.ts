@@ -7,6 +7,7 @@ import { stopCleanly } from './shutdown.js';
 import { pruneAuthEvents } from './retention.js';
 import { initialData } from './seed.js';
 import { buildSecurityNotifier } from './security-notify.js';
+import { languageFromEnv, speakAtHome } from './language.js';
 import { startLeaverPump, workflowLeaverEmitter } from './leavers.js';
 
 const config = configFromEnv();
@@ -14,6 +15,8 @@ assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.session.secret },
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.notify?.serviceToken ?? config.leavers?.serviceToken },
 ]);
+// What it tells people about their account is written in this language (server/language.ts).
+await speakAtHome(languageFromEnv());
 const db = openDb(config.databasePath);
 
 // The customer's organization and first owner from OWNER_*, created once;

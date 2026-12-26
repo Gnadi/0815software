@@ -5,6 +5,7 @@ import { fmtEur } from '../format';
 import { centsToInput, decimalText, parseDecimal, parseEurToCents } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { fmtDate } from '../when';
+import { t } from '../i18n';
 
 /**
  * The three-way match rules and the receiving warehouse — the office's
@@ -24,7 +25,7 @@ export function MatchingSettingsView({ onAuthLost }: { onAuthLost: () => void })
   const handle = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : 'Request failed');
+      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : t('Request failed'));
     },
     [onAuthLost],
   );
@@ -53,9 +54,9 @@ export function MatchingSettingsView({ onAuthLost }: { onAuthLost: () => void })
     const tolerance = parseDecimal(percent);
     const capCents = parseEurToCents(cap);
     const notifyCents = notifyNow.trim() === '' ? null : parseEurToCents(notifyNow);
-    if (tolerance === null) return setError('The tolerance is not a number, e.g. 2,5');
-    if (capCents === null) return setError('The most a tolerance may be is not an amount, e.g. 1.000,00');
-    if (notifyNow.trim() !== '' && notifyCents === null) return setError('The amount to notify from is not an amount, e.g. 1.000,00 — or empty');
+    if (tolerance === null) return setError(t('The tolerance is not a number, e.g. 2,5'));
+    if (capCents === null) return setError(t('The most a tolerance may be is not an amount, e.g. 1.000,00'));
+    if (notifyNow.trim() !== '' && notifyCents === null) return setError(t('The amount to notify from is not an amount, e.g. 1.000,00 — or empty'));
     try {
       await api.saveMatchingSettings({
         tolerance_percent: tolerance,
@@ -71,48 +72,46 @@ export function MatchingSettingsView({ onAuthLost }: { onAuthLost: () => void })
     }
   }
 
-  if (!data) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (!data) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">{t('LOADING…')}</div>;
   const s = data.settings;
   return (
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ PRC.05 · MATCHING</div>
-          <h1 className="resource__title">Receiving &amp; three-way match</h1>
+          <div className="resource__eyebrow mono">{t('§ PRC.05 · MATCHING')}</div>
+          <h1 className="resource__title">{t('Receiving & three-way match')}</h1>
           <p className="resource__desc">
-            An invoice against a PO is paid without anyone releasing it when its net amount is no more than what has arrived, valued at the PO's prices, plus the
-            tolerance: {String(s.tolerance_percent).replace('.', ',')} % of it, at most {fmtEur(s.tolerance_cap_cents)}. More than that is held in MOD-04 until the
-            goods arrive or a manager releases it with a reason.
+            {t('An invoice against a PO is paid without anyone releasing it when its net amount is no more than what has arrived, valued at the PO\'s prices, plus the tolerance: {percent} % of it, at most {cap}. More than that is held in MOD-04 until the goods arrive or a manager releases it with a reason.', { percent: String(s.tolerance_percent).replace('.', ','), cap: fmtEur(s.tolerance_cap_cents) })}
           </p>
           <p className="resource__desc">
             {s.line_matching
-              ? 'When the invoice comes with its lines, each is matched too — by SKU, else by its exact description: no more invoiced than arrived or was ordered, at no more than the PO price plus the tolerance %. A line not on the PO (freight) holds the invoice only above the cap.'
-              : 'Line matching is off: only the net amount is compared, whatever the invoice lines say.'}
+              ? t('When the invoice comes with its lines, each is matched too — by SKU, else by its exact description: no more invoiced than arrived or was ordered, at no more than the PO price plus the tolerance %. A line not on the PO (freight) holds the invoice only above the cap.')
+              : t('Line matching is off: only the net amount is compared, whatever the invoice lines say.')}
           </p>
         </div>
       </div>
 
       {error && <div className="resource__error mono" role="alert">{error}</div>}
-      {saved && <div className="mono table__id" role="status">SAVED</div>}
+      {saved && <div className="mono table__id" role="status">{t('SAVED')}</div>}
 
       <div className="receive-bar">
         <label className="field">
-          <span className="field__label mono">TOLERANCE %</span>
+          <span className="field__label mono">{t('TOLERANCE %')}</span>
           <DecimalInput className="field__input receive-input" value={percent} disabled={!canManage} onText={setPercent} />
         </label>
-        <label className="field" title="A PO at or above this total reaches the approvers at once; below it, in their morning briefing or end-of-day wrap-up. Empty: always in the digest.">
-          <span className="field__label mono">NOTIFY APPROVERS AT ONCE FROM (€)</span>
-          <DecimalInput money className="field__input receive-input" value={notifyNow} placeholder="digest only" disabled={!canManage} onText={setNotifyNow} />
+        <label className="field" title={t('A PO at or above this total reaches the approvers at once; below it, in their morning briefing or end-of-day wrap-up. Empty: always in the digest.')}>
+          <span className="field__label mono">{t('NOTIFY APPROVERS AT ONCE FROM (€)')}</span>
+          <DecimalInput money className="field__input receive-input" value={notifyNow} placeholder={t('digest only')} disabled={!canManage} onText={setNotifyNow} />
         </label>
         <label className="field">
-          <span className="field__label mono">AT MOST (€)</span>
+          <span className="field__label mono">{t('AT MOST (€)')}</span>
           <DecimalInput money className="field__input receive-input" value={cap} disabled={!canManage} onText={setCap} />
         </label>
         <label className="field" style={{ minWidth: 220 }}>
-          <span className="field__label mono">RECEIVING WAREHOUSE (MOD-03)</span>
+          <span className="field__label mono">{t('RECEIVING WAREHOUSE (MOD-03)')}</span>
           {data.warehouses ? (
             <select className="field__input" value={warehouse} disabled={!canManage} onChange={(e) => setWarehouse(e.target.value)}>
-              <option value="">— book no stock —</option>
+              <option value="">{t('— book no stock —')}</option>
               {data.warehouses.map((w) => (
                 <option key={w.code} value={w.code}>
                   {w.code} · {w.name}
@@ -124,24 +123,24 @@ export function MatchingSettingsView({ onAuthLost }: { onAuthLost: () => void })
               className="field__input"
               value={warehouse}
               disabled={!canManage}
-              placeholder={data.inventory_configured ? 'MOD-03 is not answering — type the code' : 'Set INVENTORY_URL to book stock'}
+              placeholder={data.inventory_configured ? t('MOD-03 is not answering — type the code') : t('Set INVENTORY_URL to book stock')}
               onChange={(e) => setWarehouse(e.target.value)}
             />
           )}
         </label>
         <label className="field">
-          <span className="field__label mono">MATCH LINE BY LINE</span>
+          <span className="field__label mono">{t('MATCH LINE BY LINE')}</span>
           <input type="checkbox" checked={lineMatching} disabled={!canManage} onChange={(e) => setLineMatching(e.target.checked)} />
         </label>
         <Can level="manage">
           <button className="btn btn--primary" onClick={() => void save()}>
-            SAVE →
+            {t('SAVE →')}
           </button>
         </Can>
       </div>
       {data.updated_by && (
         <p className="resource__desc mono table__id">
-          CHANGED {fmtDate(data.updated_at)} BY {data.updated_by}
+          {t('CHANGED {date} BY {person}', { date: fmtDate(data.updated_at), person: data.updated_by })}
         </p>
       )}
     </div>

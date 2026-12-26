@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { businessDate } from './business-date.js';
+import { msg } from '../shared/i18n.js';
 import { awardState, fmtEur, fundingCapCents, type AwardSums } from '../shared/money.js';
 import {
   APPLICATION_STATUSES,
@@ -19,7 +20,7 @@ import {
 import { DomainError, nowIso, requireRow } from './core.js';
 import { getProgramRow } from './programs.js';
 import { AT_RISK_DAYS, deadlineState, obligationState } from './reporting-config.js';
-import { allowedTransitions, canTransition, INITIAL_STATUS } from './status-config.js';
+import { allowedTransitions, canTransition, INITIAL_STATUS, STATUS_WORDS } from './status-config.js';
 
 /** A LIKE pattern that matches the term literally — see the ESCAPE clauses below. */
 export function likeTerm(term: string): string {
@@ -47,7 +48,7 @@ interface ApplicationStoredRow {
 export function getApplicationRow(db: Database.Database, id: number): ApplicationStoredRow {
   return requireRow(
     db.prepare('SELECT * FROM applications WHERE id = ?').get(id) as ApplicationStoredRow | undefined,
-    'Application',
+    msg('Application'),
   );
 }
 
@@ -339,7 +340,8 @@ export function createApplication(db: Database.Database, input: ApplicationInput
 export function updateApplication(db: Database.Database, id: number, input: ApplicationInput): void {
   const app = getApplicationRow(db, id);
   if (app.status !== 'draft') {
-    throw new DomainError(409, `${app.ref} is ${app.status} and frozen — only drafts can be edited`);
+    const status = STATUS_WORDS[app.status];
+    throw new DomainError(409, `${app.ref} is ${status} and frozen — only drafts can be edited`);
   }
   const program = getProgramRow(db, input.programId);
   assertWithinCap(program, input);
@@ -391,10 +393,11 @@ export interface TransitionInput {
 export function transitionApplication(db: Database.Database, id: number, input: TransitionInput): void {
   const app = getApplicationRow(db, id);
   if (!canTransition(app.status, input.to)) {
+    const [status, to] = [STATUS_WORDS[app.status], STATUS_WORDS[input.to]];
     throw new DomainError(422, 'Validation failed', [
       {
         field: 'to',
-        message: `Illegal transition ${app.status} → ${input.to} (allowed: ${allowedTransitions(app.status).join(', ') || 'none — terminal'})`,
+        message: `Illegal transition ${status} → ${to} (allowed: ${allowedTransitions(app.status).map((s) => STATUS_WORDS[s]).join(', ') || msg('none — terminal')})`,
       },
     ]);
   }
@@ -467,7 +470,8 @@ export interface TrancheInput {
 
 function requireApproved(db: Database.Database, id: number, what: string): ApplicationStoredRow {
   const app = getApplicationRow(db, id);
-  if (app.status !== 'approved') throw new DomainError(409, `${app.ref} is ${app.status} — ${what}`);
+  const status = STATUS_WORDS[app.status];
+  if (app.status !== 'approved') throw new DomainError(409, `${app.ref} is ${status} — ${what}`);
   return app;
 }
 
@@ -478,7 +482,7 @@ function requireApproved(db: Database.Database, id: number, what: string): Appli
  * rejected with 422 INSIDE the transaction, so nothing is written.
  */
 export function recordTranche(db: Database.Database, id: number, input: TrancheInput): void {
-  requireApproved(db, id, 'only approved applications can be disbursed against');
+  requireApproved(db, id, msg('only approved applications can be disbursed against'));
   db.transaction(() => {
     const remaining = awardState(awardSums(db, id)).remaining ?? 0;
     if (input.amountCents > remaining) {
@@ -518,7 +522,7 @@ export interface CorrectionInput {
  * twice (409), and a cancellation that leaves a repayment nobody owed (409).
  */
 export function recordCorrection(db: Database.Database, id: number, input: CorrectionInput): void {
-  requireApproved(db, id, 'only an approved grant can be corrected');
+  requireApproved(db, id, msg('only an approved grant can be corrected'));
   const refuse = (field: string, message: string): never => {
     throw new DomainError(422, 'Validation failed', [{ field, message }]);
   };
@@ -579,7 +583,7 @@ export interface ObligationInput {
 
 /** Add a post-award reporting obligation. Only on approved applications (else 409). */
 export function addObligation(db: Database.Database, id: number, input: ObligationInput): number {
-  requireApproved(db, id, 'reporting obligations attach to approved applications only');
+  requireApproved(db, id, msg('reporting obligations attach to approved applications only'));
   const info = db
     .prepare('INSERT INTO obligations (application_id, title, due_date, created_at) VALUES (?, ?, ?, ?)')
     .run(id, input.title, input.dueDate, input.at ?? nowIso());
@@ -594,7 +598,7 @@ export function addObligation(db: Database.Database, id: number, input: Obligati
 export function toggleObligation(db: Database.Database, obligationId: number, at?: string): number {
   const row = requireRow(
     db.prepare('SELECT * FROM obligations WHERE id = ?').get(obligationId) as ObligationStoredRow | undefined,
-    'Reporting obligation',
+    msg('Reporting obligation'),
   );
   if (row.done === 1) {
     db.prepare('UPDATE obligations SET done = 0, done_at = NULL WHERE id = ?').run(obligationId);

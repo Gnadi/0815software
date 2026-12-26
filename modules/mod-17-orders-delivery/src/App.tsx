@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Me } from '../shared/types';
 import { AccessProvider } from './access';
 import { api } from './api';
+import { LanguagePicker } from './components/LanguagePicker';
 import { Login } from './components/Login';
 import { OrderDetail } from './components/OrderDetail';
 import { OrdersView } from './components/OrdersView';
@@ -10,6 +11,7 @@ import { AiApps } from './components/AiApps';
 import { ChangeLog } from './components/ChangeLog';
 import { NotRunning, SignInAgain, useSession } from './session';
 import { useView, type Screens } from './view';
+import { t, verbatim } from './i18n';
 
 type View = { name: 'orders' } | { name: 'order'; id: number } | { name: 'settings' } | { name: 'ai' } | { name: 'changes' };
 
@@ -54,22 +56,22 @@ export function App() {
         </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
-            <span className="sidebar__num">MOD-17</span>
-            <span>ORDERS & DELIVERY NOTES</span>
+            <span className="sidebar__num">{verbatim('MOD-17')}</span>
+            <span>{t('ORDERS & DELIVERY NOTES')}</span>
           </div>
           <nav className="sidebar__nav">
             <button className={`sidebar__item mono ${view.name === 'orders' || view.name === 'order' ? 'is-active' : ''}`} onClick={() => go({ name: 'orders' })}>
-              Orders
+              {t('Orders')}
             </button>
             <button className={`sidebar__item mono ${view.name === 'settings' ? 'is-active' : ''}`} onClick={() => go({ name: 'settings' })}>
-              Settings
+              {t('Settings')}
             </button>
             <button className={`sidebar__item mono ${view.name === 'ai' ? 'is-active' : ''}`} onClick={() => go({ name: 'ai' })}>
-              AI apps
+              {t('AI apps')}
             </button>
             {me.access === 'manage' && (
               <button className={`sidebar__item mono ${view.name === 'changes' ? 'is-active' : ''}`} onClick={() => go({ name: 'changes' })}>
-                Change log
+                {t('Change log')}
               </button>
             )}
           </nav>
@@ -77,8 +79,9 @@ export function App() {
             <span>
               {me.username} · {me.access.toUpperCase()}
             </span>
+            <LanguagePicker />
             <button className="sidebar__logout mono" onClick={() => void session.signOut(api.logout)}>
-              LOG OUT ↗
+              {t('LOG OUT ↗')}
             </button>
           </div>
         </aside>

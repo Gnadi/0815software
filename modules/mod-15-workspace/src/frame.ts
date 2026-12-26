@@ -1,6 +1,7 @@
 /**
  * What a shell grants the modules it frames, and how it lets go of them.
  *
+ * - **The language.** A module opens in the language this shell is read in.
  * - **The frame's permissions.** A module in a frame may use the camera (a
  *   receipt's code, a barcode), the clipboard and full screen only when the
  *   frame says so — the module still asks the person, as it would on its own.
@@ -13,6 +14,8 @@
  *   `GET /session/logout`), then ends its own.
  */
 
+import { language } from './i18n';
+
 export const FRAME_ALLOW = 'camera; clipboard-read; clipboard-write; fullscreen';
 
 /** What the shell knows of a module, as far as framing and signing out go. */
@@ -22,9 +25,22 @@ export interface FramedModule {
   publicUrl: string | null;
 }
 
+/**
+ * A module's own address, for this reader. A module has an origin and with it a
+ * kept language of its own, so the shell says which one it is read in — English
+ * too, or a module once used in German would stay it. The module takes `lang`
+ * out of its address again (src/i18n.tsx). In front of the `#`: what stands
+ * behind it is the screen.
+ */
+export function inLanguage(path: string, code = language()): string {
+  const at = path.indexOf('#');
+  const page = at === -1 ? path : path.slice(0, at);
+  return `${page}${page.includes('?') ? '&' : '?'}lang=${encodeURIComponent(code)}${path.slice(page.length)}`;
+}
+
 /** An installable module opened from the browser's copy, without a ticket. */
 export function offlineUrl(peer: FramedModule, path = '/'): string | null {
-  return peer.installable && peer.publicUrl ? `${peer.publicUrl.replace(/\/+$/, '')}${path}` : null;
+  return peer.installable && peer.publicUrl ? `${peer.publicUrl.replace(/\/+$/, '')}${inLanguage(path)}` : null;
 }
 
 export function keepOffline<T>(key: string, value: T): void {

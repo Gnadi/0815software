@@ -1,4 +1,5 @@
 import { ServiceError, type BrowserActResult, type BrowserFile, type GatewayAction, type GatewayCallResult, type IntegrationClient } from '@0815software/platform-clients';
+import { msg } from '../shared/i18n.js';
 import type { CatalogueEntry, Connectors } from './connectors.js';
 import type { OfferedTool, RunContext } from './runs.js';
 import { OutcomeUnknown, type ProposalExecutor } from './proposals.js';
@@ -150,7 +151,7 @@ export function createExternal(api: GatewayApi, options: ExternalOptions = {}): 
       try {
         actions = (await api.gatewayCatalogue(person)).actions;
       } catch (err) {
-        return { actions: [], problems: [`The connector gateway (PS-05) did not answer: ${(err as Error).message}`] };
+        return { actions: [], problems: [msg(`The connector gateway (PS-05) did not answer: ${(err as Error).message}`)] };
       }
       return {
         actions: [...pick(actions).values()]
@@ -305,8 +306,8 @@ export function createExternal(api: GatewayApi, options: ExternalOptions = {}): 
       // Resolved anew for the person approving: the connector they can use
       // NOW, still approved, the action still writing — not what a run saw days ago.
       const action = pick((await api.gatewayCatalogue(person)).actions).get(name);
-      if (!action) throw new Error(`The action ${name} is no longer approved`);
-      if (!action.ready) throw new Error(action.reason ?? `The action ${name} cannot be used now`);
+      if (!action) throw new Error(msg(`The action ${name} is no longer approved`));
+      if (!action.ready) throw new Error(action.reason ?? msg(`The action ${name} cannot be used now`));
       try {
         const result: GatewayCallResult = await api.callAction({ connector_id: action.connector_id, action: action.name, arguments: args, person, run_id: ref, approved_by: person, idempotency_key: once.key, repeat: once.repeat });
         return { output: result.text };
@@ -339,7 +340,7 @@ export function combineHosts(modules: Connectors | null, external: External | nu
       const clash = ext.actions.filter((a) => isModule(a.name));
       return {
         actions: [...own.actions, ...ext.actions.filter((a) => !isModule(a.name))],
-        problems: [...own.problems, ...ext.problems, ...clash.map((a) => `${a.module_label}: its name ${prefix(a.name)} is a module's — left out`)],
+        problems: [...own.problems, ...ext.problems, ...clash.map((a) => msg(`${a.module_label}: its name ${prefix(a.name)} is a module's — left out`))],
       };
     },
     async tools(run, names) {
@@ -357,7 +358,7 @@ export function combineHosts(modules: Connectors | null, external: External | nu
     },
     async execute(person, name, args, ref, once) {
       // The modules take writes with their own write tools (MCP plan M3); until then nothing here writes to them.
-      if (isModule(name)) throw new Error(`Writing to ${prefix(name)} is not available to agents yet`);
+      if (isModule(name)) throw new Error(msg(`Writing to ${prefix(name)} is not available to agents yet`));
       return external.execute(person, name, args, ref, once);
     },
     async forget(executionId) {

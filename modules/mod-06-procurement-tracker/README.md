@@ -280,6 +280,10 @@ rejects unknown field paths or format/field mismatches.
   with per-person access levels; signed session
   cookie naming a row in this database, so signing out ends it (`mod06_session`, HttpOnly, SameSite=Lax,
   optional Secure).
+- **Languages** — the screens are in English and German, as each reader
+  chooses ([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)). The module writes no
+  documents or mails of its own; its notifications follow `DEFAULT_LANGUAGE`.
+  CSV headers, stored states and the approval history stay as they are.
 
 ## Configuration
 

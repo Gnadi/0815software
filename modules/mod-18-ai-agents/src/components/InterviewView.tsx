@@ -2,12 +2,16 @@ import { useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api';
 import type { Draft } from './AgentForm';
 import { Head, when } from './common';
+import { said, t } from '../i18n';
+
+/** How the demo model's lines begin (server/demo-interview.ts): ours, so they are translated. A real model's words are shown as it wrote them. */
+const DEMO = '(Demo) ';
 
 type Answer = Awaited<ReturnType<typeof api.interview>>;
 
 /**
- * "Neuer Agent" as a conversation (plan § 9). The model asks what is open and
- * proposes the form; nothing is saved here — "Ins Formular" hands the draft
+ * "New agent" as a conversation (plan § 9). The model asks what is open and
+ * proposes the form; nothing is saved here — "Take over into the form" hands the draft
  * to the form, where the person checks and saves it.
  */
 export function InterviewView({ onDraft, onSkip, onAuthLost }: { onDraft: (draft: Draft) => void; onSkip: () => void; onAuthLost: () => void }) {
@@ -31,7 +35,7 @@ export function InterviewView({ onDraft, onSkip, onAuthLost }: { onDraft: (draft
       setMessages([...next, { role: 'assistant', content: a.reply }]);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
-      setError(err instanceof ApiError ? err.message : 'Keine Antwort');
+      setError(err instanceof ApiError ? said(err.message) : t('No answer'));
       setMessages(messages);
       setText(next[next.length - 1]!.content);
     } finally {
@@ -42,46 +46,46 @@ export function InterviewView({ onDraft, onSkip, onAuthLost }: { onDraft: (draft
   return (
     <section>
       <button className="backlink mono" onClick={onSkip}>
-        ← OHNE GESPRÄCH, DIREKT ZUM FORMULAR
+        {t('← NO CONVERSATION, STRAIGHT TO THE FORM')}
       </button>
-      <Head eyebrow="NEUER AGENT" title="Was soll dein Agent erledigen?" />
+      <Head eyebrow={t('NEW AGENT')} title={t('What should your agent do?')} />
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {messages.length === 0 && (
         <p className="resource__desc">
-          Beschreibe die Aufgabe in einem oder zwei Sätzen — je genauer, desto weniger Rückfragen. Ein Agent liest Daten, die du selbst sehen darfst, und schreibt dir einen Bericht. Er ändert nichts und entscheidet nicht über Menschen.
+          {t('Describe the task in one or two sentences — the more precise, the fewer questions. An agent reads data you may see yourself and writes you a report. It changes nothing without your yes and does not decide about people.')}
         </p>
       )}
       <div className="chat">
         {messages.map((m, i) => (
           <div key={i} className={`chat__msg chat__msg--${m.role}`}>
-            {m.content}
+            {m.role === 'assistant' && m.content.startsWith(DEMO) ? said(m.content) : m.content}
           </div>
         ))}
         {busy && <div className="chat__msg chat__msg--assistant mono">…</div>}
       </div>
       {answer && (
         <div className="draft">
-          <div className="section-title mono">ENTWURF{answer.model ? ` · ${answer.model.label}` : ''}</div>
+          <div className="section-title mono">{answer.model ? t('DRAFT · {model}', { model: said(answer.model.label) }) : t('DRAFT')}</div>
           <div>
             <strong>{answer.draft.title || '—'}</strong>
           </div>
           <div className="note-cell">{answer.draft.goal}</div>
           {answer.draft.tools.length > 0 && <div className="note-cell mono">{answer.draft.tools.join(' · ')}</div>}
-          {answer.next_runs.length > 0 && <div className="note-cell">Nächste Läufe: {answer.next_runs.map((r) => when(r)).join(' · ')}</div>}
+          {answer.next_runs.length > 0 && <div className="note-cell">{t('Next runs: {dates}', { dates: answer.next_runs.map(when).join(' · ') })}</div>}
           {answer.notes.map((n) => (
             <div key={n} className="field__hint">
-              {n}
+              {said(n)}
             </div>
           ))}
           <button className={`btn${answer.done ? ' btn--primary' : ''}`} onClick={() => onDraft(answer.draft)}>
-            INS FORMULAR ÜBERNEHMEN
+            {t('TAKE OVER INTO THE FORM')}
           </button>
         </div>
       )}
       <form className="toolbar" onSubmit={(e) => void send(e)}>
-        <textarea aria-label="Nachricht" className="field__input chat__input" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="z. B. Jeden Montag: welche Angebote laufen diese Woche ab?" />
+        <textarea aria-label={t('Message')} className="field__input chat__input" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder={t('e.g. Every Monday: which offers expire this week?')} />
         <button className="btn btn--primary" type="submit" disabled={busy || text.trim() === ''}>
-          SENDEN
+          {t('SEND')}
         </button>
       </form>
     </section>

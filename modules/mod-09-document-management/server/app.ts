@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { inReadersLanguage } from './language.js';
 import { requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { isGlobalRole, isMatterRole, type DocumentDetail, type GlobalRole, type UserProfile } from '../shared/types.js';
@@ -260,6 +261,8 @@ export function createApp({
 
   // Subject access for the operator's token alone, never for a session (subject-export.ts).
   mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: session.secret, audit: platform.audit });
+
+  app.use(['/api/summary', '/api/inbox'], inReadersLanguage);
 
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PrivateData, ProfileChange } from '../../shared/types';
 import { api } from '../api';
 import { ChangeList } from './MyProfileView';
+import { t } from '../i18n';
 
 /**
  * HR's view of one person's private data (server/profile.ts): shown only to
@@ -64,13 +65,13 @@ export function PrivateDataPanel({ employeeId, offboarded, onError }: { employee
   );
   return (
     <>
-      <div className="section-title mono">PRIVATE · HR ONLY</div>
+      <div className="section-title mono">{t('PRIVATE · HR ONLY')}</div>
       <div className="editor__meta">
-        {field('private_phone', 'PRIVATE PHONE')}
-        {field('address', 'PRIVATE ADDRESS', true)}
-        {field('emergency_name', 'EMERGENCY CONTACT')}
-        {field('emergency_relation', 'RELATION')}
-        {field('emergency_phone', 'EMERGENCY PHONE')}
+        {field('private_phone', t('PRIVATE PHONE'))}
+        {field('address', t('PRIVATE ADDRESS'), true)}
+        {field('emergency_name', t('EMERGENCY CONTACT'))}
+        {field('emergency_relation', t('RELATION'))}
+        {field('emergency_phone', t('EMERGENCY PHONE'))}
       </div>
       <div className="editbar">
         <button
@@ -78,17 +79,17 @@ export function PrivateDataPanel({ employeeId, offboarded, onError }: { employee
           disabled={busy}
           onClick={() => void run(() => api.updatePrivateData(employeeId, Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v.trim() === '' ? null : v]))))}
         >
-          SAVE PRIVATE DATA →
+          {t('SAVE PRIVATE DATA →')}
         </button>
         <button
           className="btn btn--danger"
           disabled={busy}
-          title={offboarded ? 'Nothing needs it any more' : 'Usually after offboarding'}
+          title={offboarded ? t('Nothing needs it any more') : t('Usually after offboarding')}
           onClick={() => {
-            if (confirm('Erase all private data of this person? This cannot be undone.')) void run(() => api.erasePrivateData(employeeId));
+            if (confirm(t('Erase all private data of this person? This cannot be undone.'))) void run(() => api.erasePrivateData(employeeId));
           }}
         >
-          ERASE PRIVATE DATA
+          {t('ERASE PRIVATE DATA')}
         </button>
       </div>
       <ChangeList changes={data.changes} />

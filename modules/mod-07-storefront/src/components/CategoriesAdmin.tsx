@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { admin, ApiError, type AdminCategory } from '../api';
+import { t } from '../i18n';
 
 export function CategoriesAdmin({ onAuthLost }: { onAuthLost: () => void }) {
   const [categories, setCategories] = useState<AdminCategory[]>([]);
@@ -23,7 +24,7 @@ export function CategoriesAdmin({ onAuthLost }: { onAuthLost: () => void }) {
     try {
       setCategories((await admin.categories()).categories);
     } catch (err) {
-      setError(guard(err, 'Could not load categories'));
+      setError(guard(err, t('Could not load categories')));
     }
   }, [guard]);
 
@@ -41,7 +42,7 @@ export function CategoriesAdmin({ onAuthLost }: { onAuthLost: () => void }) {
       setName('');
       await load();
     } catch (err) {
-      setError(guard(err, 'Could not create the category'));
+      setError(guard(err, t('Could not create the category')));
     } finally {
       setBusy(false);
     }
@@ -59,20 +60,20 @@ export function CategoriesAdmin({ onAuthLost }: { onAuthLost: () => void }) {
       setEditing(null);
       await load();
     } catch (err) {
-      setError(guard(err, 'Could not save the category'));
+      setError(guard(err, t('Could not save the category')));
     } finally {
       setBusy(false);
     }
   }
 
   async function remove(category: AdminCategory) {
-    if (!window.confirm(`Delete category "${category.name}"?`)) return;
+    if (!window.confirm(t('Delete category "{name}"?', { name: category.name }))) return;
     setError('');
     try {
       await admin.deleteCategory(category.id);
       await load();
     } catch (err) {
-      setError(guard(err, 'Could not delete the category'));
+      setError(guard(err, t('Could not delete the category')));
     }
   }
 
@@ -80,23 +81,23 @@ export function CategoriesAdmin({ onAuthLost }: { onAuthLost: () => void }) {
     <section>
       <div className="resource__head">
         <div>
-          <p className="resource__eyebrow mono">CATEGORIES</p>
-          <h1 className="resource__title">Categories</h1>
-          <p className="resource__desc">Position controls the shop's ordering. A category with products cannot be deleted.</p>
+          <p className="resource__eyebrow mono">{t('CATEGORIES')}</p>
+          <h1 className="resource__title">{t('Categories')}</h1>
+          <p className="resource__desc">{t('Position controls the shop\'s ordering. A category with products cannot be deleted.')}</p>
         </div>
       </div>
 
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <form className="toolbar" onSubmit={(e) => void create(e)}>
-        <input aria-label="New category name"
+        <input aria-label={t('New category name')}
           className="field__input toolbar__search"
-          placeholder="New category name…"
+          placeholder={t('New category name…')}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
         <button className="btn btn--primary" type="submit" disabled={busy || !name.trim()}>
-          ADD +
+          {t('ADD +')}
         </button>
       </form>
 
@@ -104,10 +105,10 @@ export function CategoriesAdmin({ onAuthLost }: { onAuthLost: () => void }) {
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">POS</th>
-              <th className="mono">NAME</th>
-              <th className="mono">PRODUCTS</th>
-              <th className="mono">ACTIONS</th>
+              <th className="mono">{t('POS')}</th>
+              <th className="mono">{t('NAME')}</th>
+              <th className="mono">{t('PRODUCTS')}</th>
+              <th className="mono">{t('ACTIONS')}</th>
             </tr>
           </thead>
           <tbody>
@@ -116,7 +117,7 @@ export function CategoriesAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                 {editing?.id === c.id ? (
                   <>
                     <td>
-                      <input aria-label={`Position of ${editing.name}`}
+                      <input aria-label={t('Position of {name}', { name: editing.name })}
                         className="field__input cartline__qty mono"
                         type="number"
                         value={editing.position}
@@ -124,7 +125,7 @@ export function CategoriesAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                       />
                     </td>
                     <td>
-                      <input aria-label="Category name"
+                      <input aria-label={t('Category name')}
                         className="field__input"
                         value={editing.name}
                         onChange={(e) => setEditing({ ...editing, name: e.target.value })}
@@ -134,10 +135,10 @@ export function CategoriesAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                     <td>
                       <div className="table__rowactions">
                         <button className="rowbtn mono" onClick={() => void saveEdit()} disabled={busy}>
-                          SAVE
+                          {t('SAVE')}
                         </button>
                         <button className="rowbtn mono" onClick={() => setEditing(null)}>
-                          CANCEL
+                          {t('CANCEL')}
                         </button>
                       </div>
                     </td>
@@ -153,15 +154,15 @@ export function CategoriesAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                           className="rowbtn mono"
                           onClick={() => setEditing({ id: c.id, name: c.name, position: String(c.position) })}
                         >
-                          EDIT
+                          {t('EDIT')}
                         </button>
                         <button
                           className="rowbtn rowbtn--danger mono"
                           onClick={() => void remove(c)}
                           disabled={c.product_count > 0}
-                          title={c.product_count > 0 ? 'Move or delete its products first' : undefined}
+                          title={c.product_count > 0 ? t('Move or delete its products first') : undefined}
                         >
-                          DELETE
+                          {t('DELETE')}
                         </button>
                       </div>
                     </td>
@@ -171,7 +172,7 @@ export function CategoriesAdmin({ onAuthLost }: { onAuthLost: () => void }) {
             ))}
             {categories.length === 0 && (
               <tr>
-                <td className="table__empty mono" colSpan={4}>NO CATEGORIES</td>
+                <td className="table__empty mono" colSpan={4}>{t('NO CATEGORIES')}</td>
               </tr>
             )}
           </tbody>

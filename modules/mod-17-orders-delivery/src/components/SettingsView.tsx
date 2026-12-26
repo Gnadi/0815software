@@ -4,6 +4,7 @@ import { useCan } from '../access';
 import { api, ApiError } from '../api';
 import { EraseCustomer } from './EraseCustomer';
 import { fmtDate } from '../when';
+import { said, t } from '../i18n';
 
 /**
  * SETTINGS — what the admin configures here instead of in the environment:
@@ -38,7 +39,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else {
-        setError(err instanceof Error ? err.message : 'Request failed');
+        setError(err instanceof Error ? err.message : t('Request failed'));
         setDetails(err instanceof ApiError ? err.details : []);
       }
     },
@@ -64,26 +65,27 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
         stock_warehouse: warehouse || null,
       });
       fill(res);
-      setSaved(`Saved by ${res.updated_by ?? '—'}`);
+      setSaved(t('Saved by {person}', { person: res.updated_by ?? '—' }));
     } catch (err) {
       handle(err);
     }
   }
 
-  if (!data) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (!data) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">{t('LOADING…')}</div>;
   const from = (source: SellerSource) =>
-    source === 'settings' ? 'SET HERE' : source === 'ps-11' ? 'FROM PS-11 CUSTOMERS' : 'FROM ENVIRONMENT';
+    source === 'settings' ? t('SET HERE') : source === 'ps-11' ? t('FROM PS-11 CUSTOMERS') : t('FROM ENVIRONMENT');
 
   return (
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ ORD.02 · ADMIN</div>
-          <h1 className="resource__title">Settings</h1>
+          <div className="resource__eyebrow mono">{t('§ ORD.02 · ADMIN')}</div>
+          <h1 className="resource__title">{t('Settings')}</h1>
           <p className="resource__desc">
-            The letterhead and stock booking. An empty field falls back to the stack&apos;s seller in PS-11 Customers, or
-            to what the installation was set up with. Changing
-            them is the admin&apos;s; {data.updated_by ? `last saved by ${data.updated_by} on ${fmtDate(data.updated_at)}` : 'nothing saved here yet'}.
+            {t('The letterhead and stock booking. An empty field falls back to the stack’s seller in PS-11 Customers, or to what the installation was set up with.')}{' '}
+            {data.updated_by
+              ? t('Changing them is the admin’s; last saved by {person} on {date}.', { person: data.updated_by, date: fmtDate(data.updated_at) })
+              : t('Changing them is the admin’s; nothing saved here yet.')}
           </p>
         </div>
       </div>
@@ -98,42 +100,42 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
         </div>
       )}
       <form onSubmit={(e) => void save(e)}>
-        <div className="section-title mono">LETTERHEAD</div>
+        <div className="section-title mono">{t('LETTERHEAD')}</div>
         <div className="modal__fields">
           <label className="field">
-            <span className="field__label mono">COMPANY · {from(data.seller_source.name)}</span>
+            <span className="field__label mono">{t('COMPANY · {source}', { source: from(data.seller_source.name) })}</span>
             <input className="field__input" disabled={!editable} value={name} placeholder={data.seller.name} onChange={(e) => setName(e.target.value)} />
           </label>
           <label className="field">
-            <span className="field__label mono">ADDRESS, ONE LINE PER ROW · {from(data.seller_source.address_lines)}</span>
+            <span className="field__label mono">{t('ADDRESS, ONE LINE PER ROW · {source}', { source: from(data.seller_source.address_lines) })}</span>
             <textarea className="field__input" rows={3} disabled={!editable} value={address} placeholder={data.seller.address_lines.join('\n')} onChange={(e) => setAddress(e.target.value)} />
           </label>
           <label className="field">
-            <span className="field__label mono">VAT ID · {from(data.seller_source.vat_id)}</span>
+            <span className="field__label mono">{t('VAT ID · {source}', { source: from(data.seller_source.vat_id) })}</span>
             <input className="field__input" disabled={!editable} value={vatId} placeholder={data.seller.vat_id} onChange={(e) => setVatId(e.target.value)} />
           </label>
         </div>
 
-        <div className="section-title mono">STOCK (MOD-03 INVENTORY)</div>
+        <div className="section-title mono">{t('STOCK (MOD-03 INVENTORY)')}</div>
         {!data.inventory.configured ? (
           <p className="resource__desc">
-            No inventory is connected to this installation (INVENTORY_URL). Delivery notes book no stock until it is.
+            {t('No inventory is connected to this installation (INVENTORY_URL). Delivery notes book no stock until it is.')}
           </p>
         ) : (
           <div className="modal__fields">
             <label className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <input type="checkbox" disabled={!editable} checked={booking} onChange={(e) => setBooking(e.target.checked)} />
-              <span className="mono">BOOK A GOODS ISSUE FOR EVERY DELIVERY NOTE WITH ARTICLE NUMBERS</span>
+              <span className="mono">{t('BOOK A GOODS ISSUE FOR EVERY DELIVERY NOTE WITH ARTICLE NUMBERS')}</span>
             </label>
             <label className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <input type="checkbox" disabled={!editable} checked={reserving} onChange={(e) => setReserving(e.target.checked)} />
-              <span className="mono">RESERVE THE ARTICLES AS SOON AS AN ORDER IS CONFIRMED</span>
+              <span className="mono">{t('RESERVE THE ARTICLES AS SOON AS AN ORDER IS CONFIRMED')}</span>
             </label>
             <label className="field">
-              <span className="field__label mono">ISSUE FROM WAREHOUSE</span>
+              <span className="field__label mono">{t('ISSUE FROM WAREHOUSE')}</span>
               {data.inventory.warehouses ? (
                 <select className="field__input" disabled={!editable} value={warehouse} onChange={(e) => setWarehouse(e.target.value)}>
-                  <option value="">— choose —</option>
+                  <option value="">{t('— choose —')}</option>
                   {data.inventory.warehouses.map((w) => (
                     <option key={w.code} value={w.code}>
                       {w.code} · {w.name}
@@ -141,7 +143,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
                   ))}
                 </select>
               ) : (
-                <span className="resource__error mono" role="alert">MOD-03 did not answer: {data.inventory.error}</span>
+                <span className="resource__error mono" role="alert">{t('MOD-03 did not answer: {error}', { error: said(data.inventory.error ?? '') })}</span>
               )}
             </label>
           </div>
@@ -151,12 +153,12 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
           <div className="modal__actions">
             {saved && <span className="mono table__id" role="status">{saved}</span>}
             <button className="btn btn--primary" type="submit">
-              SAVE SETTINGS →
+              {t('SAVE SETTINGS →')}
             </button>
           </div>
         )}
       </form>
-      {editable && <EraseCustomer label="EMAIL ADDRESS OR NAME, AS IT STANDS ON THE ORDERS" run={api.erase} />}
+      {editable && <EraseCustomer label={t('EMAIL ADDRESS OR NAME, AS IT STANDS ON THE ORDERS')} run={api.erase} />}
     </div>
   );
 }

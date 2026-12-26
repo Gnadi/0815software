@@ -4,6 +4,7 @@ import { api, ApiError } from '../api';
 import { fmtDate, fmtEur } from '../format';
 import { ProgramStatusBadge, StatusBadge } from './Badges';
 import { Can } from '../access';
+import { said, t } from '../i18n';
 
 interface Props {
   programId: number;
@@ -23,7 +24,7 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load the program');
+      else setError(err instanceof Error ? err.message : t('Failed to load the program'));
     }
   }, [programId, onAuthLost]);
 
@@ -50,14 +51,14 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
         }),
       );
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to update the program');
+      setError(err instanceof ApiError ? err.message : t('Failed to update the program'));
     } finally {
       setBusy(false);
     }
   }
 
   async function remove() {
-    if (!program || !window.confirm(`Delete the program "${program.name}"?`)) return;
+    if (!program || !window.confirm(t('Delete the program "{name}"?', { name: program.name }))) return;
     setBusy(true);
     setError('');
     try {
@@ -65,7 +66,7 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
       onBack();
     } catch (err) {
       // A program with applications returns 409 — surface it, do not navigate.
-      setError(err instanceof ApiError ? err.message : 'Failed to delete the program');
+      setError(err instanceof ApiError ? err.message : t('Failed to delete the program'));
     } finally {
       setBusy(false);
     }
@@ -75,9 +76,9 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
     return (
       <div>
         <button className="backlink mono" onClick={onBack}>
-          ← BACK TO PROGRAMS
+          {t('← BACK TO PROGRAMS')}
         </button>
-        {error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>}
+        {error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">{t('LOADING…')}</div>}
       </div>
     );
   }
@@ -85,24 +86,24 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
   return (
     <div>
       <button className="backlink mono" onClick={onBack}>
-        ← BACK TO PROGRAMS
+        {t('← BACK TO PROGRAMS')}
       </button>
 
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">{program.funding_body.toUpperCase()} · {program.category_label.toUpperCase()}</div>
+          <div className="resource__eyebrow mono">{program.funding_body.toUpperCase()} · {said(program.category_label).toUpperCase()}</div>
           <h1 className="resource__title">{program.name}</h1>
           {program.description && <p className="resource__desc">{program.description}</p>}
         </div>
         <div className="resource__actions">
           <Can>
             <button className="btn btn--ghost" onClick={() => void toggleStatus()} disabled={busy}>
-              {program.status === 'open' ? 'CLOSE PROGRAM' : 'REOPEN PROGRAM'}
+              {program.status === 'open' ? t('CLOSE PROGRAM') : t('REOPEN PROGRAM')}
             </button>
           </Can>
           <Can>
             <button className="btn btn--danger" onClick={() => void remove()} disabled={busy}>
-              DELETE
+              {t('DELETE')}
             </button>
           </Can>
         </div>
@@ -112,17 +113,17 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
 
       <div className="detail">
         <div className="detail__main">
-          <div className="section-title mono">OUR APPLICATIONS · {program.applications.length}</div>
+          <div className="section-title mono">{t('OUR APPLICATIONS · {count}', { count: program.applications.length })}</div>
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th className="mono">REF</th>
-                  <th className="mono">TITLE</th>
-                  <th className="mono">STATUS</th>
-                  <th className="mono num">REQUESTED</th>
-                  <th className="mono num">APPROVED</th>
-                  <th className="mono num">REMAINING</th>
+                  <th className="mono">{t('REF')}</th>
+                  <th className="mono">{t('TITLE')}</th>
+                  <th className="mono">{t('STATUS')}</th>
+                  <th className="mono num">{t('REQUESTED{#money}')}</th>
+                  <th className="mono num">{t('APPROVED')}</th>
+                  <th className="mono num">{t('REMAINING')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -147,7 +148,7 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
                 {program.applications.length === 0 && (
                   <tr>
                     <td className="table__empty mono" colSpan={6}>
-                      NO APPLICATIONS YET
+                      {t('NO APPLICATIONS YET')}
                     </td>
                   </tr>
                 )}
@@ -158,25 +159,25 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
 
         <aside className="detail__side">
           <div className="panel">
-            <div className="panel__title mono">PROGRAM</div>
+            <div className="panel__title mono">{t('PROGRAM')}</div>
             <div className="panel__row">
-              <span className="mono">STATUS</span>
+              <span className="mono">{t('STATUS')}</span>
               <ProgramStatusBadge status={program.status} />
             </div>
             <div className="panel__row">
-              <span className="mono">FUNDING RATE</span>
+              <span className="mono">{t('FUNDING RATE')}</span>
               <span className="num mono">{program.funding_rate}%</span>
             </div>
             <div className="panel__row">
-              <span className="mono">MAX GRANT</span>
+              <span className="mono">{t('MAX GRANT')}</span>
               <span className="num mono">{fmtEur(program.max_grant_cents)}</span>
             </div>
             <div className="panel__row">
-              <span className="mono">DEADLINE</span>
-              <span className="mono">{program.application_deadline ? fmtDate(program.application_deadline) : 'rolling'}</span>
+              <span className="mono">{t('DEADLINE')}</span>
+              <span className="mono">{program.application_deadline ? fmtDate(program.application_deadline) : t('rolling')}</span>
             </div>
             <div className="panel__row">
-              <span className="mono">CURRENCY</span>
+              <span className="mono">{t('CURRENCY')}</span>
               <span className="mono">{program.currency}</span>
             </div>
           </div>

@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import type { Activity, ActivityType, FollowUp } from '../shared/types.js';
 import { DomainError, nowIso, requireRow } from './domain.js';
 import { today } from './contacts.js';
@@ -25,7 +26,7 @@ export interface ActivityInput {
 export function getActivity(db: Database.Database, id: number): Activity {
   return requireRow(
     db.prepare(`${ACTIVITY_SELECT} WHERE a.id = ?`).get(id) as Activity | undefined,
-    'Activity',
+    msg('Activity'),
   );
 }
 

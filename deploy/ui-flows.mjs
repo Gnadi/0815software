@@ -125,6 +125,8 @@ for (const id of wanted.length > 0 ? wanted : Object.keys(FLOWS)) {
     for (const [name, flow] of Object.entries(FLOWS[id])) {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'de-AT', timezoneId: 'Europe/Vienna' });
       context.setDefaultTimeout(10_000);
+      // The flows find fields by their English names; an Austrian browser would get the German screens.
+      await context.addInitScript(() => window.localStorage.setItem('language', 'en'));
       const page = await context.newPage();
       page.on('dialog', (d) => void d.accept());
       const api = async (path) => {

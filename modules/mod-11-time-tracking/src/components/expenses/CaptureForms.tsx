@@ -11,7 +11,8 @@ import { capture } from '../../pwa/sync';
 import { DecimalInput } from '../DecimalInput';
 import { QrScanner } from '../QrScanner';
 import { CATEGORY_LABEL, VEHICLE_LABEL, fmtMinutes, parseEuro } from './common';
-import { fmtDateTime } from '../../when';
+import { fmtDate, fmtDateTime } from '../../when';
+import { said, t, tn, verbatim } from '../../i18n';
 
 /**
  * Capturing on the phone: a receipt (its QR code read here, or typed), a
@@ -40,17 +41,17 @@ function useSubmit(onSaved: (m: string) => void, onAuthLost: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const run = useCallback(
-    async (work: () => Promise<{ queued: boolean }>, what: string, reset: () => void) => {
+    async (work: () => Promise<{ queued: boolean }>, done: { sent: string; queued: string }, reset: () => void) => {
       setBusy(true);
       setError('');
       try {
         const { queued } = await work();
         reset();
-        onSaved(queued ? `${what} saved on this device — it is sent when the connection is back` : `${what} saved`);
+        onSaved(queued ? done.queued : done.sent);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) onAuthLost();
         else if (err instanceof ApiError && err.details.length > 0) setError(err.details.map((d) => d.message).join(' · '));
-        else setError(err instanceof Error ? err.message : 'Could not save');
+        else setError(err instanceof Error ? err.message : t('Could not save'));
       } finally {
         setBusy(false);
       }
@@ -91,15 +92,15 @@ export function ReceiptForm({ owner, openTrips, onSaved, onAuthLost }: FormProps
     try {
       const receipt = parseRksv(text);
       if (receipt.kind !== 'sale') {
-        setError(receipt.kind === 'training' ? 'This is a training receipt — not a purchase' : 'This is a cancellation receipt — not a purchase');
+        setError(receipt.kind === 'training' ? t('This is a training receipt — not a purchase') : t('This is a cancellation receipt — not a purchase'));
         return;
       }
       setCode({ text, receipt });
       setSpecial(null);
       setError('');
-      setHint(receipt.signature_failed ? 'The till printed this while its signature device was down — the receipt still counts.' : '');
+      setHint(receipt.signature_failed ? t('The till printed this while its signature device was down — the receipt still counts.') : '');
     } catch (err) {
-      setError(err instanceof RksvError ? `The code is not a till receipt: ${err.message}` : 'Could not read the code');
+      setError(err instanceof RksvError ? t('The code is not a till receipt: {message}', { message: said(err.message) }) : t('Could not read the code'));
     }
   }, [setError]);
 
@@ -111,10 +112,10 @@ export function ReceiptForm({ owner, openTrips, onSaved, onAuthLost }: FormProps
       if (!code) {
         const text = await qrFromPhoto(file);
         if (text) readCode(text);
-        else setHint('No till code found in the photo — type the amount below.');
+        else setHint(t('No till code found in the photo — type the amount below.'));
       }
     } catch {
-      setError('Could not read that picture');
+      setError(t('Could not read that picture'));
     }
   }
 
@@ -135,7 +136,7 @@ export function ReceiptForm({ owner, openTrips, onSaved, onAuthLost }: FormProps
     let total: number;
     if (code) {
       if (code.receipt.special_rate_ambiguous && special === null) {
-        setError('Say whether the special-rate amount is 4,9 % or 19 %');
+        setError(t('Say whether the special-rate amount is 4,9 % or 19 %'));
         return;
       }
       body.rksv_code = code.text;
@@ -144,7 +145,7 @@ export function ReceiptForm({ owner, openTrips, onSaved, onAuthLost }: FormProps
     } else {
       const cents = parseEuro(amount);
       if (cents === null || cents <= 0) {
-        setError('The amount, e.g. 12,40');
+        setError(t('The amount, e.g. 12,40'));
         return;
       }
       total = cents;
@@ -152,7 +153,7 @@ export function ReceiptForm({ owner, openTrips, onSaved, onAuthLost }: FormProps
       body.gross_cents = cents;
       body.vat_lines = vatRate === '' ? [] : [{ rate_bp: Number(vatRate), gross_cents: cents }];
     }
-    void run(() => capture(owner, 'receipt', body, `${merchant} · ${fmtEur(total)}`, photo), 'Receipt', reset);
+    void run(() => capture(owner, 'receipt', body, `${merchant} · ${fmtEur(total)}`, photo), { sent: t('Receipt saved'), queued: t('Receipt saved on this device — it is sent when the connection is back') }, reset);
   }
 
   return (
@@ -160,10 +161,10 @@ export function ReceiptForm({ owner, openTrips, onSaved, onAuthLost }: FormProps
       {scanning && <QrScanner onCode={readCode} onClose={() => setScanning(false)} />}
       <div className="capture__actions">
         <button type="button" className="btn btn--primary" onClick={() => setScanning(true)} disabled={busy}>
-          SCAN TILL CODE
+          {t('SCAN TILL CODE')}
         </button>
         <label className="btn">
-          PHOTO OF THE RECEIPT
+          {t('PHOTO OF THE RECEIPT')}
           <input
             type="file"
             accept="image/*,application/pdf"
@@ -177,11 +178,11 @@ export function ReceiptForm({ owner, openTrips, onSaved, onAuthLost }: FormProps
           />
         </label>
       </div>
-      {preview && photo?.type !== 'application/pdf' && <img className="capture__photo" src={preview} alt="The receipt" />}
+      {preview && photo?.type !== 'application/pdf' && <img className="capture__photo" src={preview} alt={t('The receipt')} />}
       {hint && <div className="lockbar mono">{hint}</div>}
       {code ? (
         <div className="capture__code">
-          <div className="mono field__label">FROM THE TILL CODE · {code.receipt.cashbox_id} · NO. {code.receipt.receipt_id}</div>
+          <div className="mono field__label">{t('FROM THE TILL CODE · {cashbox_id} · NO. {receipt_id}', { cashbox_id: code.receipt.cashbox_id, receipt_id: code.receipt.receipt_id })}</div>
           <div className="capture__total">{fmtEur(code.receipt.total_cents)}</div>
           <div className="mono">{fmtDateTime(code.receipt.issued_at)}</div>
           <div className="mono">
@@ -191,47 +192,47 @@ export function ReceiptForm({ owner, openTrips, onSaved, onAuthLost }: FormProps
           </div>
           {code.receipt.special_rate_ambiguous && (
             <div className="capture__row">
-              <span className="mono field__label">SPECIAL RATE ON THIS RECEIPT</span>
+              <span className="mono field__label">{t('SPECIAL RATE ON THIS RECEIPT')}</span>
               {([490, 1900] as const).map((r) => (
                 <button key={r} type="button" className={`toggle mono ${special === r ? 'is-on' : ''}`} onClick={() => setSpecial(r)}>
-                  {r === 490 ? '4,9 % FOOD' : '19 % JUNGHOLZ/MITTELBERG'}
+                  {r === 490 ? t('4,9 % FOOD') : t('19 % JUNGHOLZ/MITTELBERG')}
                 </button>
               ))}
             </div>
           )}
           <button type="button" className="rowbtn mono" onClick={() => setCode(null)}>
-            TYPE IT INSTEAD
+            {t('TYPE IT INSTEAD')}
           </button>
         </div>
       ) : (
         <div className="form-grid">
           <label className="field">
-            <span className="field__label mono">DATE</span>
+            <span className="field__label mono">{t('DATE')}</span>
             <input className="field__input" type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
           </label>
           <label className="field">
-            <span className="field__label mono">AMOUNT (GROSS)</span>
+            <span className="field__label mono">{t('AMOUNT (GROSS)')}</span>
             <input className="field__input" inputMode="decimal" placeholder="12,40" value={amount} onChange={(e) => setAmount(e.target.value)} required />
           </label>
           <label className="field">
-            <span className="field__label mono">VAT</span>
+            <span className="field__label mono">{t('VAT')}</span>
             <select className="field__input" value={vatRate} onChange={(e) => setVatRate(e.target.value)}>
               <option value="2000">20 %</option>
               <option value="1000">10 %</option>
               <option value="1300">13 %</option>
               <option value="0">0 %</option>
-              <option value="">Not shown / mixed</option>
+              <option value="">{t('Not shown / mixed')}</option>
             </select>
           </label>
         </div>
       )}
       <div className="form-grid">
         <label className="field">
-          <span className="field__label mono">WHERE</span>
-          <input className="field__input" placeholder="Gasthaus Zur Post" value={merchant} onChange={(e) => setMerchant(e.target.value)} required maxLength={160} />
+          <span className="field__label mono">{t('WHERE')}</span>
+          <input className="field__input" placeholder={verbatim('Gasthaus Zur Post')} value={merchant} onChange={(e) => setMerchant(e.target.value)} required maxLength={160} />
         </label>
         <label className="field">
-          <span className="field__label mono">WHAT FOR</span>
+          <span className="field__label mono">{t('WHAT FOR')}</span>
           <select className="field__input" value={category} onChange={(e) => setCategory(e.target.value as ExpenseCategory)}>
             {EXPENSE_CATEGORIES.map((c) => (
               <option key={c} value={c}>
@@ -241,33 +242,33 @@ export function ReceiptForm({ owner, openTrips, onSaved, onAuthLost }: FormProps
           </select>
         </label>
         <label className="field">
-          <span className="field__label mono">TRIP</span>
+          <span className="field__label mono">{t('TRIP')}</span>
           <select className="field__input" value={tripId} onChange={(e) => setTripId(e.target.value)}>
             <option value="">—</option>
-            {openTrips.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.destination} · {t.start_local.slice(0, 10)}
+            {openTrips.map((trip) => (
+              <option key={trip.id} value={trip.id}>
+                {trip.destination} · {fmtDate(trip.start_local.slice(0, 10))}
               </option>
             ))}
           </select>
         </label>
         <label className="field">
-          <span className="field__label mono">NOTE</span>
+          <span className="field__label mono">{t('NOTE')}</span>
           <input className="field__input" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={300} />
         </label>
       </div>
       <div className="capture__row">
-        <span className="mono field__label">PAID WITH</span>
+        <span className="mono field__label">{t('PAID WITH')}</span>
         <button type="button" className={`toggle mono ${paidBy === 'private' ? 'is-on' : ''}`} onClick={() => setPaidBy('private')}>
-          MY OWN MONEY
+          {t('MY OWN MONEY')}
         </button>
         <button type="button" className={`toggle mono ${paidBy === 'company' ? 'is-on' : ''}`} onClick={() => setPaidBy('company')}>
-          COMPANY CARD
+          {t('COMPANY CARD')}
         </button>
       </div>
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       <button className="btn btn--primary capture__save" disabled={busy}>
-        {busy ? 'SAVING…' : 'SAVE RECEIPT'}
+        {busy ? t('SAVING…') : t('SAVE RECEIPT')}
       </button>
     </form>
   );
@@ -308,7 +309,7 @@ export function TripForm({ owner, reference, onSaved, onAuthLost }: FormProps) {
   function submit(e: FormEvent) {
     e.preventDefault();
     if (end <= start) {
-      setError('The trip ends before it starts');
+      setError(t('The trip ends before it starts'));
       return;
     }
     const body = {
@@ -323,8 +324,8 @@ export function TripForm({ owner, reference, onSaved, onAuthLost }: FormProps) {
       nights_flat: Math.min(nights, maxNights),
     };
     void run(
-      () => capture(owner, 'trip', body, `${destination} · ${start.slice(0, 10)}`),
-      'Trip',
+      () => capture(owner, 'trip', body, `${destination} · ${fmtDate(start)}`),
+      { sent: t('Trip saved'), queued: t('Trip saved on this device — it is sent when the connection is back') },
       () => {
         setPurpose('');
         setDestination('');
@@ -338,17 +339,17 @@ export function TripForm({ owner, reference, onSaved, onAuthLost }: FormProps) {
     <form className="capture" onSubmit={submit}>
       <div className="form-grid">
         <label className="field">
-          <span className="field__label mono">WHY</span>
-          <input className="field__input" placeholder="Workshop at the client" value={purpose} onChange={(e) => setPurpose(e.target.value)} required maxLength={200} />
+          <span className="field__label mono">{t('WHY{#purpose of a trip}')}</span>
+          <input className="field__input" placeholder={t('Workshop at the client')} value={purpose} onChange={(e) => setPurpose(e.target.value)} required maxLength={200} />
         </label>
         <label className="field">
-          <span className="field__label mono">WHERE TO</span>
-          <input className="field__input" placeholder="Linz" value={destination} onChange={(e) => setDestination(e.target.value)} required maxLength={160} />
+          <span className="field__label mono">{t('WHERE TO')}</span>
+          <input className="field__input" placeholder={verbatim('Linz')} value={destination} onChange={(e) => setDestination(e.target.value)} required maxLength={160} />
         </label>
         <label className="field">
-          <span className="field__label mono">COUNTRY</span>
+          <span className="field__label mono">{t('COUNTRY')}</span>
           <select className="field__input" value={country} onChange={(e) => setCountry(e.target.value)}>
-            <option value="">Austria</option>
+            <option value="">{t('Austria')}</option>
             {reference.rates?.countries.map((c) => (
               <option key={c.country} value={c.country}>
                 {c.country}
@@ -357,27 +358,27 @@ export function TripForm({ owner, reference, onSaved, onAuthLost }: FormProps) {
           </select>
         </label>
         <label className="field">
-          <span className="field__label mono">LEFT</span>
+          <span className="field__label mono">{t('LEFT{#departure}')}</span>
           <input className="field__input" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required />
         </label>
         <label className="field">
-          <span className="field__label mono">BACK</span>
+          <span className="field__label mono">{t('BACK{#return}')}</span>
           <input className="field__input" type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} required />
         </label>
         {country && (
           <>
             <label className="field">
-              <span className="field__label mono">ACROSS THE BORDER</span>
+              <span className="field__label mono">{t('ACROSS THE BORDER')}</span>
               <input className="field__input" type="datetime-local" value={borderOut} onChange={(e) => setBorderOut(e.target.value)} />
             </label>
             <label className="field">
-              <span className="field__label mono">BACK ACROSS</span>
+              <span className="field__label mono">{t('BACK ACROSS')}</span>
               <input className="field__input" type="datetime-local" value={borderIn} onChange={(e) => setBorderIn(e.target.value)} />
             </label>
           </>
         )}
         <label className="field">
-          <span className="field__label mono">NIGHTS WITHOUT A HOTEL BILL</span>
+          <span className="field__label mono">{t('NIGHTS WITHOUT A HOTEL BILL')}</span>
           <input className="field__input" type="number" min={0} max={maxNights} value={nights} onChange={(e) => setNights(Math.max(0, Number(e.target.value)))} />
         </label>
       </div>
@@ -387,18 +388,18 @@ export function TripForm({ owner, reference, onSaved, onAuthLost }: FormProps) {
             <div key={l.index} className="item">
               <div className="item__main">
                 <div>
-                  Period {l.index + 1}
+                  {t('Period {number}', { number: l.index + 1 })}
                   {l.abroad ? ` · ${country}` : ''}
                 </div>
                 <div className="mono item__meta">
-                  {fmtMinutes(l.minutes)} AWAY · {l.twelfths}/12
-                  {l.reduction_cents ? ` · −${fmtEur(l.reduction_cents)} FOR MEALS` : ''}
+                  {t('{duration} AWAY', { duration: fmtMinutes(l.minutes) })} · {l.twelfths}/12
+                  {l.reduction_cents ? ` · ${t('−{amount} FOR MEALS', { amount: fmtEur(l.reduction_cents) })}` : ''}
                 </div>
               </div>
               {!l.abroad && (
                 <select
                   className="field__input item__select"
-                  aria-label={`Paid meals in period ${l.index + 1}`}
+                  aria-label={t('Paid meals in period {number}', { number: l.index + 1 })}
                   value={meals[l.index] ?? 0}
                   onChange={(e) => {
                     const next = [...meals];
@@ -407,20 +408,20 @@ export function TripForm({ owner, reference, onSaved, onAuthLost }: FormProps) {
                     setMeals(next);
                   }}
                 >
-                  <option value={0}>no paid meal</option>
-                  <option value={1}>1 paid meal</option>
-                  <option value={2}>2 paid meals</option>
+                  <option value={0}>{t('no paid meal')}</option>
+                  <option value={1}>{tn(1, '{n} paid meal', '{n} paid meals')}</option>
+                  <option value={2}>{tn(2, '{n} paid meal', '{n} paid meals')}</option>
                 </select>
               )}
               <div className="item__amount mono">{fmtEur(l.amount_cents)}</div>
             </div>
           ))}
-          <div className="capture__sum mono">ABOUT {fmtEur(total)} — THE SERVER PRICES IT WITH THE RATES IN FORCE ON THE DAY</div>
+          <div className="capture__sum mono">{t('ABOUT {total} — THE SERVER PRICES IT WITH THE RATES IN FORCE ON THE DAY', { total: fmtEur(total) })}</div>
         </div>
       )}
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       <button className="btn btn--primary capture__save" disabled={busy}>
-        {busy ? 'SAVING…' : 'SAVE TRIP'}
+        {busy ? t('SAVING…') : t('SAVE TRIP')}
       </button>
     </form>
   );
@@ -445,13 +446,13 @@ export function DriveForm({ owner, reference, openTrips, onSaved, onAuthLost }: 
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!Number.isFinite(tenths) || tenths <= 0) {
-      setError('The distance in kilometres, e.g. 185,4');
+      setError(t('The distance in kilometres, e.g. 185,4'));
       return;
     }
     const body = { travel_date: date, from_place: from, to_place: to, purpose, km_tenths: tenths, vehicle, passengers: vehicle === 'car' ? passengers : 0, trip_id: tripId ? Number(tripId) : null };
     void run(
       () => capture(owner, 'mileage', body, `${from} – ${to} · ${km} km`),
-      'Drive',
+      { sent: t('Drive saved'), queued: t('Drive saved on this device — it is sent when the connection is back') },
       () => {
         setFrom('');
         setTo('');
@@ -465,27 +466,27 @@ export function DriveForm({ owner, reference, openTrips, onSaved, onAuthLost }: 
     <form className="capture" onSubmit={submit}>
       <div className="form-grid">
         <label className="field">
-          <span className="field__label mono">DATE</span>
+          <span className="field__label mono">{t('DATE')}</span>
           <input className="field__input" type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
         </label>
         <label className="field">
-          <span className="field__label mono">FROM</span>
+          <span className="field__label mono">{t('FROM')}</span>
           <input className="field__input" value={from} onChange={(e) => setFrom(e.target.value)} required maxLength={160} />
         </label>
         <label className="field">
-          <span className="field__label mono">TO</span>
+          <span className="field__label mono">{t('TO{#place}')}</span>
           <input className="field__input" value={to} onChange={(e) => setTo(e.target.value)} required maxLength={160} />
         </label>
         <label className="field">
-          <span className="field__label mono">WHY</span>
+          <span className="field__label mono">{t('WHY{#purpose of a trip}')}</span>
           <input className="field__input" value={purpose} onChange={(e) => setPurpose(e.target.value)} required maxLength={200} />
         </label>
         <label className="field">
-          <span className="field__label mono">KILOMETRES</span>
+          <span className="field__label mono">{t('KILOMETRES')}</span>
           <DecimalInput required placeholder="185,4" value={km} onText={setKm} />
         </label>
         <label className="field">
-          <span className="field__label mono">WITH</span>
+          <span className="field__label mono">{t('WITH')}</span>
           <select className="field__input" value={vehicle} onChange={(e) => setVehicle(e.target.value as Vehicle)}>
             {VEHICLES.map((v) => (
               <option key={v} value={v}>
@@ -496,26 +497,26 @@ export function DriveForm({ owner, reference, openTrips, onSaved, onAuthLost }: 
         </label>
         {vehicle === 'car' && (
           <label className="field">
-            <span className="field__label mono">COLLEAGUES ALONG</span>
+            <span className="field__label mono">{t('COLLEAGUES ALONG')}</span>
             <input className="field__input" type="number" min={0} max={8} value={passengers} onChange={(e) => setPassengers(Math.max(0, Math.min(8, Number(e.target.value))))} />
           </label>
         )}
         <label className="field">
-          <span className="field__label mono">TRIP</span>
+          <span className="field__label mono">{t('TRIP')}</span>
           <select className="field__input" value={tripId} onChange={(e) => setTripId(e.target.value)}>
             <option value="">—</option>
-            {openTrips.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.destination} · {t.start_local.slice(0, 10)}
+            {openTrips.map((trip) => (
+              <option key={trip.id} value={trip.id}>
+                {trip.destination} · {fmtDate(trip.start_local.slice(0, 10))}
               </option>
             ))}
           </select>
         </label>
       </div>
-      {preview !== null && <div className="capture__sum mono">ABOUT {fmtEur(preview)}</div>}
+      {preview !== null && <div className="capture__sum mono">{t('ABOUT {amount}', { amount: fmtEur(preview) })}</div>}
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       <button className="btn btn--primary capture__save" disabled={busy}>
-        {busy ? 'SAVING…' : 'SAVE DRIVE'}
+        {busy ? t('SAVING…') : t('SAVE DRIVE')}
       </button>
     </form>
   );

@@ -203,6 +203,8 @@ export interface InvoiceDetail extends InvoiceRow {
   cancellation_reason: string | null;
   /** Who cancelled it; null on cancellations from before the column existed. */
   cancelled_by: string | null;
+  /** The language its documents are written in, as of its issue ("de"); null on a draft, which follows DEFAULT_LANGUAGE. */
+  language: string | null;
   lines: InvoiceLine[];
   vat_breakdown: VatBreakdownRow[];
   payments: Payment[];

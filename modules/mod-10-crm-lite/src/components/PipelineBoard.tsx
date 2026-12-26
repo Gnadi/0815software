@@ -5,6 +5,7 @@ import { fmtEur } from '../format';
 import { DealEditor } from './DealEditor';
 import { Can } from '../access';
 import { Pager, usePagedList, type PageRequest } from '../paging';
+import { said, t, tn } from '../i18n';
 
 export function PipelineBoard({
   config,
@@ -24,7 +25,7 @@ export function PipelineBoard({
   const onError = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load deals');
+      else setError(err instanceof Error ? err.message : t('Failed to load deals'));
     },
     [onAuthLost],
   );
@@ -40,15 +41,15 @@ export function PipelineBoard({
 
   const load = useCallback(async () => setVersion((v) => v + 1), []);
 
-  async function move(deal: DealRow, toStage: string) {
-    const note = window.prompt(`Move "${deal.title}" to ${toStage} — note (optional):`, '');
+  async function move(deal: DealRow, to: StageInfo) {
+    const note = window.prompt(t('Move "{title}" to {stage} — note (optional):', { title: deal.title, stage: said(to.label) }), '');
     if (note === null) return;
     try {
-      await api.moveStage(deal.id, toStage, note || undefined);
+      await api.moveStage(deal.id, to.key, note || undefined);
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Move failed');
+      else setError(err instanceof Error ? err.message : t('Move failed'));
     }
   }
 
@@ -56,17 +57,16 @@ export function PipelineBoard({
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">PIPELINE</div>
-          <h1 className="resource__title">Board</h1>
+          <div className="resource__eyebrow mono">{t('PIPELINE')}</div>
+          <h1 className="resource__title">{t('Board')}</h1>
           <p className="resource__desc">
-            Columns come straight from the pipeline config. Move a deal with the stage buttons on its
-            card; each move appends an event to the deal's history.
+            {t('Columns come straight from the pipeline config. Move a deal with the stage buttons on its card; each move appends an event to the deal\'s history.')}
           </p>
         </div>
         <div className="resource__actions">
           <Can>
             <button className="btn btn--primary" onClick={() => setCreating(true)}>
-              + NEW DEAL
+              {t('+ NEW DEAL')}
             </button>
           </Can>
         </div>
@@ -80,7 +80,7 @@ export function PipelineBoard({
             key={stage.key}
             stage={stage}
             stages={config.stages}
-            metric={totals.find((t) => t.key === stage.key)}
+            metric={totals.find((m) => m.key === stage.key)}
             version={version}
             onOpen={onOpen}
             onMove={move}
@@ -119,7 +119,7 @@ function BoardColumn({
   metric: StageMetric | undefined;
   version: number;
   onOpen: (id: number) => void;
-  onMove: (deal: DealRow, toStage: string) => Promise<void>;
+  onMove: (deal: DealRow, to: StageInfo) => Promise<void>;
   onError: (err: unknown) => void;
 }) {
   const fetchPage = useCallback(
@@ -142,18 +142,18 @@ function BoardColumn({
     <div className={`board__col ${stage.terminal ? 'is-terminal' : ''}`}>
       <div className="board__colhead">
         <div className="board__coltitle">
-          <span className="board__colname">{stage.label}</span>
-          <span className="board__colprob mono">{stage.probability}%</span>
+          <span className="board__colname">{said(stage.label)}</span>
+          <span className="board__colprob mono">{t('{percent}%', { percent: stage.probability })}</span>
         </div>
         <div className="board__coltotals mono">
           <span>
-            <strong>{count}</strong> deal{count === 1 ? '' : 's'} · {fmtEur(metric?.value_cents ?? 0)}
+            <strong>{count}</strong> {tn(count, 'deal · {amount}', 'deals · {amount}', { amount: fmtEur(metric?.value_cents ?? 0) })}
           </span>
-          <span>expected {fmtEur(metric?.expected_value_cents ?? 0)}</span>
+          <span>{t('expected {amount}', { amount: fmtEur(metric?.expected_value_cents ?? 0) })}</span>
         </div>
       </div>
       <div className="board__cards">
-        {columnDeals.length === 0 && <div className="board__empty mono">EMPTY</div>}
+        {columnDeals.length === 0 && <div className="board__empty mono">{t('EMPTY')}</div>}
         {columnDeals.map((deal) => (
           <div className="card" key={deal.id}>
             <button className="card__title linklike" onClick={() => onOpen(deal.id)}>
@@ -162,19 +162,19 @@ function BoardColumn({
             <div className="card__company mono">{deal.company_name}</div>
             <div className="card__row">
               <span className="card__value">{fmtEur(deal.value_cents)}</span>
-              <span className="card__expected mono">exp {fmtEur(deal.expected_value_cents)}</span>
+              <span className="card__expected mono">{t('exp {amount}', { amount: fmtEur(deal.expected_value_cents) })}</span>
             </div>
             {!stage.terminal && targets.length > 0 && (
               <Can>
                 <div className="card__move">
-                  {targets.map((t) => (
+                  {targets.map((to) => (
                     <button
-                      key={t.key}
+                      key={to.key}
                       className="card__movebtn"
-                      onClick={() => void onMove(deal, t.key)}
-                      title={`Move to ${t.label}`}
+                      onClick={() => void onMove(deal, to)}
+                      title={t('Move to {label}', { label: said(to.label) })}
                     >
-                      → {t.label}
+                      → {said(to.label)}
                     </button>
                   ))}
                 </div>

@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { DomainError } from './errors.js';
+import { said, t } from './language.js';
 import { readSettings, recordEvent } from './notify.js';
 
 /**
@@ -12,7 +13,8 @@ import { readSettings, recordEvent } from './notify.js';
  * alerting path that runs only through the system it watches goes quiet
  * exactly when it is needed (the generated monitoring/alertmanager.yml says
  * the same). This one puts it on the phone of whoever runs the company's
- * stack, while the stack is alive enough to do so.
+ * stack, while the stack is alive enough to do so — in the company's language,
+ * for the texts the stack itself sends (server/ops-texts.ts).
  */
 
 export interface OpsEvent {
@@ -54,7 +56,7 @@ export function parseOps(body: Record<string, unknown>): OpsEvent {
   if (!kind || !title || !key) {
     throw new DomainError(422, 'Validation failed', [{ field: 'kind', message: 'kind, title and key are required' }]);
   }
-  return { kind, title, detail: typeof body.detail === 'string' ? body.detail : null, key };
+  return { kind, title: said(title), detail: typeof body.detail === 'string' ? body.detail : null, key };
 }
 
 interface AmAlert {
@@ -71,10 +73,11 @@ export function fromAlertmanager(body: Record<string, unknown>): OpsEvent[] {
   return alerts.slice(0, 50).map((a) => {
     const name = a.labels?.alertname ?? 'alert';
     const resolved = a.status === 'resolved';
+    const what = said(a.annotations?.summary ?? name);
     return {
       kind: name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 60) || 'alert',
-      title: `${resolved ? 'Resolved' : 'Stack alert'}: ${a.annotations?.summary ?? name}`,
-      detail: [a.labels?.instance, a.annotations?.description].filter(Boolean).join(' · ') || null,
+      title: resolved ? t('Resolved: {what}', { what }) : t('Stack alert: {what}', { what }),
+      detail: [a.labels?.instance, a.annotations?.description && said(a.annotations.description)].filter(Boolean).join(' · ') || null,
       key: `alertmanager:${a.fingerprint ?? name}:${a.startsAt ?? ''}:${resolved ? 'resolved' : 'firing'}`,
       resolved,
     };

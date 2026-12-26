@@ -1,4 +1,5 @@
 import { AuditClient } from '@0815software/platform-clients';
+import { msg } from '../shared/i18n.js';
 
 /**
  * Optional integration with PS-07 Audit Log. When AUDIT_URL is configured,
@@ -79,6 +80,13 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   };
 }
 
+/** What MOD-11 answers besides the days it has booked, for the catalogue: HR reads it as it came. */
+export const TIME_TRACKING_ANSWERS = [
+  msg('{n} people in time tracking carry this address — only one may'),
+  msg('Service token required'),
+  msg('Validation failed'),
+];
+
 async function tellLastDay(baseUrl: string, peerToken: string | undefined, info: { email: string; lastDay: string | null; actor: string }): Promise<void> {
   let res: Response;
   let answer: { error?: unknown; matches?: unknown; booked_after?: { what?: unknown; last?: unknown } };
@@ -92,7 +100,8 @@ async function tellLastDay(baseUrl: string, peerToken: string | undefined, info:
     });
     answer = ((await res.json().catch(() => null)) ?? {}) as typeof answer;
   } catch (err) {
-    throw new TimeTrackingError('unreachable', `Time tracking does not answer: ${err instanceof Error ? err.message : String(err)}`);
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new TimeTrackingError('unreachable', msg(`Time tracking does not answer: ${reason}`));
   }
   if (res.ok) return;
   const message = typeof answer.error === 'string' ? answer.error : `Time tracking answered ${res.status}`;

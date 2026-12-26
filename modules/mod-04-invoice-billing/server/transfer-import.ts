@@ -192,7 +192,7 @@ export function importTransfer(
     );
   }
   if (transfer.origin.kind !== kind) {
-    throw new DomainError(422, `Expected ${kind === 'offer' ? 'an accepted offer' : 'a delivery note'} — ${transfer.origin.reference} is a ${transfer.origin.kind}`);
+    throw new DomainError(422, kind === 'offer' ? `Expected an accepted offer — ${transfer.origin.reference} is a ${transfer.origin.kind}` : `Expected a delivery note — ${transfer.origin.reference} is a ${transfer.origin.kind}`);
   }
 
   if (transfer.currency !== 'EUR') {

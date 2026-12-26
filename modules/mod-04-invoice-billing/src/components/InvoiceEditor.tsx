@@ -3,11 +3,14 @@ import { EXEMPTION_DEFAULT_REASON } from '../../shared/einvoice';
 import { computeTotals, LINE_ROUNDING, type LineAmounts } from '../../shared/money';
 import { fmtRate, VAT_RATES, vatRatesFor } from '../../shared/vat';
 import { TAX_EXEMPTION_CATEGORIES, type FieldError, type TaxExemptionCategory } from '../../shared/types';
-import { DEFAULT_UNIT, UNIT_CODES, UNITS, type UnitCode } from '../../shared/units';
+import { DEFAULT_UNIT, UNIT_CODES, type UnitCode } from '../../shared/units';
 import { api, ApiError, type CustomerRow } from '../api';
 import { centsToInput, fmtEur, parseEurToCents } from '../format';
+import { fieldName } from '../field-names';
 import { decimalText, parseDecimal } from '../numbers';
+import { UNIT_NAME } from '../units';
 import { DecimalInput } from './DecimalInput';
+import { t } from '../i18n';
 
 interface Props {
   /** null → create a new draft; number → edit an existing draft. */
@@ -28,12 +31,12 @@ const EMPTY_LINE: EditableLine = { description: '', quantity: '1', unit: DEFAULT
 
 /** What each VAT category of the 0 % lines means, in the words an invoice uses. */
 const CATEGORY_LABEL: Record<TaxExemptionCategory, string> = {
-  E: 'Exempt (steuerfrei) — state the legal ground',
-  AE: 'Reverse charge (Steuerschuldnerschaft des Leistungsempfängers)',
-  K: 'Intra-EU supply of goods (innergemeinschaftliche Lieferung)',
-  G: 'Export outside the EU (Ausfuhrlieferung)',
-  Z: 'Zero-rated (Nullsatz)',
-  O: 'Not subject to VAT (nicht steuerbar)',
+  E: t('Exempt (steuerfrei) — state the legal ground'),
+  AE: t('Reverse charge (Steuerschuldnerschaft des Leistungsempfängers)'),
+  K: t('Intra-EU supply of goods (innergemeinschaftliche Lieferung)'),
+  G: t('Export outside the EU (Ausfuhrlieferung)'),
+  Z: t('Zero-rated (Nullsatz)'),
+  O: t('Not subject to VAT (nicht steuerbar)'),
 };
 
 function parsedLines(lines: EditableLine[]): LineAmounts[] {
@@ -99,7 +102,7 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load');
+      else setError(err instanceof Error ? err.message : t('Failed to load'));
     }
   }, [id, onAuthLost]);
 
@@ -148,32 +151,32 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
         setError(err.message);
         setFieldErrors(err.details);
       } else {
-        setError('Request failed');
+        setError(t('Request failed'));
       }
     } finally {
       setBusy(false);
     }
   }
 
-  if (!loaded && !error) return <div className="boot mono">LOADING…</div>;
+  if (!loaded && !error) return <div className="boot mono">{t('LOADING…')}</div>;
 
   return (
     <div>
       <button className="backlink mono" onClick={() => onDone(id)}>
-        ← BACK
+        {t('← BACK')}
       </button>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ INV.01 · BILLING</div>
-          <h1 className="resource__title">{id === null ? 'New draft' : `Edit draft #${id}`}</h1>
-          <p className="resource__desc">Drafts have no number — one is assigned when you send.</p>
+          <div className="resource__eyebrow mono">{t('§ INV.01 · BILLING')}</div>
+          <h1 className="resource__title">{id === null ? t('New draft') : t('Edit draft #{id}', { id })}</h1>
+          <p className="resource__desc">{t('Drafts have no number — one is assigned when you send.')}</p>
         </div>
       </div>
 
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {fieldErrors.length > 0 && (
         <div className="resource__error mono" role="alert">
-          {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
+          {fieldErrors.map((e) => `${fieldName(e.field)}: ${e.message}`).join(' · ')}
         </div>
       )}
 
@@ -181,7 +184,7 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
         <div className="editor__meta">
           <label className="field">
             <span className="field__label mono">
-              CUSTOMER <span className="field__req">*</span>
+              {t('CUSTOMER')} <span className="field__req">*</span>
             </span>
             <select className="field__input" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
               {customers.map((c) => (
@@ -192,7 +195,7 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
             </select>
           </label>
           <label className="field">
-            <span className="field__label mono">PAYMENT TERMS (DAYS)</span>
+            <span className="field__label mono">{t('PAYMENT TERMS (DAYS)')}</span>
             <input
               className="field__input"
               type="number"
@@ -203,56 +206,56 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
             />
           </label>
           <label className="field editor__note">
-            <span className="field__label mono">NOTE</span>
+            <span className="field__label mono">{t('NOTE')}</span>
             <input className="field__input" value={note} onChange={(e) => setNote(e.target.value)} />
           </label>
           <label className="field">
-            <span className="field__label mono">SERVICE DATE</span>
+            <span className="field__label mono">{t('SERVICE DATE')}</span>
             <input
               className="field__input"
               type="date"
               value={deliveryDate}
-              title="Leistungsdatum — empty means the issue date, or the service period when there is one"
+              title={t('Leistungsdatum — empty means the issue date, or the service period when there is one')}
               onChange={(e) => setDeliveryDate(e.target.value)}
             />
           </label>
           <label className="field">
-            <span className="field__label mono">SERVICE PERIOD FROM</span>
+            <span className="field__label mono">{t('SERVICE PERIOD FROM')}</span>
             <input
               className="field__input"
               type="date"
               value={periodStart}
-              title="Leistungszeitraum — a monthly fee, a maintenance contract: the first day billed"
+              title={t('Leistungszeitraum — a monthly fee, a maintenance contract: the first day billed')}
               onChange={(e) => setPeriodStart(e.target.value)}
             />
           </label>
           <label className="field">
-            <span className="field__label mono">SERVICE PERIOD TO</span>
+            <span className="field__label mono">{t('SERVICE PERIOD TO')}</span>
             <input
               className="field__input"
               type="date"
               value={periodEnd}
-              title="Leistungszeitraum — the last day billed, inclusive"
+              title={t('Leistungszeitraum — the last day billed, inclusive')}
               onChange={(e) => setPeriodEnd(e.target.value)}
             />
           </label>
           <label className="field editor__note">
-            <span className="field__label mono">BUYER REFERENCE · LEITWEG-ID</span>
+            <span className="field__label mono">{t('BUYER REFERENCE · LEITWEG-ID')}</span>
             <input
               className="field__input"
               value={buyerReference}
-              placeholder="Empty → the customer's default"
+              placeholder={t('Empty → the customer\'s default')}
               onChange={(e) => setBuyerReference(e.target.value)}
             />
           </label>
         </div>
 
-        <div className="section-title mono">LINE ITEMS</div>
+        <div className="section-title mono">{t('LINE ITEMS')}</div>
         {lines.map((line, i) => (
           <div key={i} className="inv-line">
             <label className="field">
               <span className="field__label mono">
-                {i + 1} · DESCRIPTION <span className="field__req">*</span>
+                {t('{number} · DESCRIPTION', { number: i + 1 })} <span className="field__req">*</span>
               </span>
               <input
                 className="field__input"
@@ -261,29 +264,29 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
               />
             </label>
             <label className="field">
-              <span className="field__label mono">QTY</span>
+              <span className="field__label mono">{t('QTY')}</span>
               <DecimalInput required value={line.quantity} onText={(quantity) => setLine(i, { quantity })} />
             </label>
             <label className="field">
-              <span className="field__label mono">UNIT</span>
+              <span className="field__label mono">{t('UNIT')}</span>
               <select className="field__input" value={line.unit} onChange={(e) => setLine(i, { unit: e.target.value as UnitCode })}>
                 {UNIT_CODES.map((code) => (
                   <option key={code} value={code}>
-                    {UNITS[code].name}
+                    {UNIT_NAME[code]}
                   </option>
                 ))}
               </select>
             </label>
             <label className="field">
-              <span className="field__label mono">UNIT PRICE €</span>
+              <span className="field__label mono">{t('UNIT PRICE €')}</span>
               <DecimalInput money required placeholder="0,00" value={line.unitPrice} onText={(unitPrice) => setLine(i, { unitPrice })} />
             </label>
             <label className="field">
-              <span className="field__label mono">VAT</span>
+              <span className="field__label mono">{t('VAT')}</span>
               <select className="field__input" value={line.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })}>
                 {(rates.includes(Number(line.vatRate)) ? rates : [...rates, Number(line.vatRate)]).map((r) => (
                   <option key={r} value={r}>
-                    {fmtRate(r)}%
+                    {t('{rate}%', { rate: fmtRate(r) })}
                   </option>
                 ))}
               </select>
@@ -303,17 +306,17 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
           type="button"
           onClick={() => setLines([...lines, { ...EMPTY_LINE, vatRate: String(Math.max(...rates)) }])}
         >
-          + ADD LINE
+          {t('+ ADD LINE')}
         </button>
 
         {lines.some((l) => Number(l.vatRate) === 0) && (
           <div className="editor__meta">
             <label className="field editor__note">
               <span className="field__label mono">
-                WHY 0 % VAT <span className="field__req">*</span>
+                {t('WHY 0 % VAT')} <span className="field__req">*</span>
               </span>
               <select className="field__input" value={exemption} onChange={(e) => setExemption(e.target.value)}>
-                <option value="">— choose (required for an e-invoice) —</option>
+                <option value="">{t('— choose (required for an e-invoice) —')}</option>
                 {TAX_EXEMPTION_CATEGORIES.map((c) => (
                   <option key={c} value={c}>
                     {c} · {CATEGORY_LABEL[c]}
@@ -322,13 +325,13 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
               </select>
             </label>
             <label className="field editor__note">
-              <span className="field__label mono">EXEMPTION TEXT ON THE INVOICE</span>
+              <span className="field__label mono">{t('EXEMPTION TEXT ON THE INVOICE')}</span>
               <input
                 className="field__input"
                 value={exemptionReason}
                 placeholder={
                   (exemption && EXEMPTION_DEFAULT_REASON[exemption as TaxExemptionCategory]) ||
-                  'e.g. Steuerfrei nach § 4 Nr. 14 UStG'
+                  t('e.g. Steuerfrei nach § 4 Nr. 14 UStG')
                 }
                 onChange={(e) => setExemptionReason(e.target.value)}
               />
@@ -338,7 +341,7 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
 
         <div className="totals">
           <div className="totals__row mono">
-            <span>NET</span>
+            <span>{t('NET')}</span>
             <span className="table__num">{fmtEur(totals.net_cents)}</span>
           </div>
           {totals.by_rate
@@ -346,23 +349,23 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
             .map((r) => (
               <div key={r.rate} className="totals__row mono">
                 <span>
-                  VAT {fmtRate(r.rate)}% OF {fmtEur(r.base_cents)}
+                  {t('VAT {rate}% OF {base}', { rate: fmtRate(r.rate), base: fmtEur(r.base_cents) })}
                 </span>
                 <span className="table__num">{fmtEur(r.vat_cents)}</span>
               </div>
             ))}
           <div className="totals__row totals__row--gross mono">
-            <span>GROSS</span>
+            <span>{t('GROSS')}</span>
             <span className="table__num">{fmtEur(totals.gross_cents)}</span>
           </div>
         </div>
 
         <div className="editor__actions">
           <button className="btn btn--ghost" type="button" onClick={() => onDone(id)}>
-            CANCEL
+            {t('CANCEL')}
           </button>
           <button className="btn btn--primary" type="submit" disabled={busy}>
-            {busy ? 'SAVING…' : id === null ? 'CREATE DRAFT →' : 'SAVE DRAFT →'}
+            {busy ? t('SAVING…') : id === null ? t('CREATE DRAFT →') : t('SAVE DRAFT →')}
           </button>
         </div>
       </form>

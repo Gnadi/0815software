@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { EInvoiceSyntax, ExtractedFields, ExtractedLine, ExtractInvoiceRequest, FieldConfidence, InvoiceExtraction, Routing } from '../shared/types.js';
+import { msg } from '../shared/i18n.js';
 import { nowIso } from './auth.js';
 import type { AiPlatform } from './ai.js';
 import { decimalCents, readEInvoice, syntaxOf } from './einvoice-read.js';
 import { DomainError } from './errors.js';
 import { amountPrinted, emptyFields, firstDate, ibanValid, readInvoiceText, textPrinted, type OwnIdentity } from './invoice-text.js';
+import { day, houseLanguage, said, t } from './language.js';
 import { embeddedInvoiceXml, isPdf, pdfStreams, pdfText } from './pdf-read.js';
 import { TimeLimitError, withTimeLimit } from './time-limit.js';
 import { parseXml, XmlError } from './xml.js';
@@ -198,16 +200,20 @@ export function fieldsFromModel(data: Record<string, unknown> | null): { fields:
   return { fields, confidence, lines };
 }
 
+/** The fields as a warning names them, in the company's language like the warning. */
 const NAMES: Partial<Record<keyof ExtractedFields, string>> = {
-  iban: 'IBAN',
-  invoice_number: 'invoice number',
-  net_cents: 'net amount',
-  tax_cents: 'tax',
-  gross_cents: 'gross amount',
-  payable_cents: 'amount to pay',
-  issue_date: 'invoice date',
-  due_date: 'due date',
+  iban: msg('IBAN'),
+  invoice_number: msg('invoice number'),
+  net_cents: msg('net amount'),
+  tax_cents: msg('tax'),
+  gross_cents: msg('gross amount'),
+  payable_cents: msg('amount to pay'),
+  issue_date: msg('invoice date'),
+  due_date: msg('due date'),
 };
+const named = (key: keyof ExtractedFields): string => said(NAMES[key] ?? key);
+const show = (key: keyof ExtractedFields, value: string | number): string =>
+  key.endsWith('_cents') ? eur(value as number) : key.endsWith('_date') ? day(String(value)) : String(value);
 
 /**
  * A model that read a text is held to that text. A small model slips a digit,
@@ -220,7 +226,6 @@ export function heldToText(read: Read, text: string, own: OwnIdentity): Read {
   const fields: ExtractedFields = { ...read.fields };
   const confidence = { ...read.confidence };
   const warnings = [...read.warnings];
-  const show = (key: keyof ExtractedFields, value: string | number) => (key.endsWith('_cents') ? eur(value as number) : String(value));
 
   const ours = new Set((own.ibans ?? []).map((i) => i.replace(/\s+/g, '').toUpperCase()));
   for (const key of ['iban', 'invoice_number', 'net_cents', 'tax_cents', 'gross_cents', 'payable_cents'] as const) {
@@ -228,9 +233,10 @@ export function heldToText(read: Read, text: string, own: OwnIdentity): Read {
     // Zero is what "no tax" is written as, and rarely printed.
     if (value === null || value === 0) continue;
     const printed = typeof value === 'number' ? amountPrinted(text, value) : textPrinted(text, value);
-    const reason = !printed ? 'is not on the document' : key === 'iban' && ours.has(value as string) ? 'is your own' : null;
-    if (!reason) continue;
-    warnings.push(`The model read ${show(key, value)} as ${NAMES[key]}, which ${reason} — left empty, type it from the invoice`);
+    const read = { value: show(key, value), field: named(key) };
+    if (!printed) warnings.push(t('The model read {value} as {field}, which is not on the document — left empty, type it from the invoice', read));
+    else if (key === 'iban' && ours.has(value as string)) warnings.push(t('The model read {value} as {field}, which is your own — left empty, type it from the invoice', read));
+    else continue;
     (fields as unknown as Record<string, unknown>)[key] = null;
     delete confidence[key];
   }
@@ -241,7 +247,7 @@ export function heldToText(read: Read, text: string, own: OwnIdentity): Read {
     const label = labels.fields[key];
     if (value === null || label === null || value === label || labels.confidence[key] !== 'found') continue;
     confidence[key] = 'doubtful';
-    warnings.push(`The model read ${show(key, value)} as ${NAMES[key]}, the label on the invoice says ${show(key, label)} — compare before paying`);
+    warnings.push(t('The model read {value} as {field}, the label on the invoice says {label} — compare before paying', { value: show(key, value), field: named(key), label: show(key, label) }));
   }
   return { ...read, fields, confidence, warnings };
 }
@@ -251,29 +257,30 @@ export function heldToText(read: Read, text: string, own: OwnIdentity): Read {
 function check(read: Read): string[] {
   const f = read.fields;
   const out = [...read.warnings];
-  if (f.document_type === 'credit_note' && !out.some((w) => w.includes('credit note'))) {
-    out.push('This is a credit note, not an invoice — it is money owed to you');
+  if (f.document_type === 'credit_note' && !out.includes(t('This reads as a credit note, not an invoice — it is money owed to you'))) {
+    out.push(t('This is a credit note, not an invoice — it is money owed to you'));
   }
-  if (f.iban && !ibanValid(f.iban)) out.push(`The IBAN ${f.iban} fails its check digits — do not pay to it before comparing with the document`);
+  if (f.iban && !ibanValid(f.iban)) out.push(t('The IBAN {iban} fails its check digits — do not pay to it before comparing with the document', { iban: f.iban }));
   if (f.net_cents !== null && f.tax_cents !== null && f.gross_cents !== null && f.net_cents + f.tax_cents !== f.gross_cents) {
-    out.push(`Net ${eur(f.net_cents)} + tax ${eur(f.tax_cents)} is not the gross ${eur(f.gross_cents)}`);
+    out.push(t('Net {net} + tax {tax} is not the gross {gross}', { net: eur(f.net_cents), tax: eur(f.tax_cents), gross: eur(f.gross_cents) }));
   }
   if (f.payable_cents !== null && f.gross_cents !== null && f.payable_cents !== f.gross_cents) {
-    out.push(`Only ${eur(f.payable_cents)} of ${eur(f.gross_cents)} is still to pay — something was prepaid or deducted`);
+    out.push(t('Only {payable} of {gross} is still to pay — something was prepaid or deducted', { payable: eur(f.payable_cents), gross: eur(f.gross_cents) }));
   }
   if (read.lines.length > 0 && f.net_cents !== null && read.lines.every((l) => l.net_cents !== null)) {
     const sum = read.lines.reduce((acc, l) => acc + l.net_cents!, 0);
     // Not an error by itself: EN 16931 allows allowances and charges on the whole invoice (BT-107/108).
-    if (sum !== f.net_cents) out.push(`The lines add up to ${eur(sum)} net, the invoice says ${eur(f.net_cents)} — an allowance or charge on the whole invoice?`);
+    if (sum !== f.net_cents) out.push(t('The lines add up to {sum} net, the invoice says {net} — an allowance or charge on the whole invoice?', { sum: eur(sum), net: eur(f.net_cents) }));
   }
-  if (f.currency && f.currency !== 'EUR') out.push(`The invoice is in ${f.currency}, not EUR`);
-  if (f.issue_date && f.due_date && f.due_date < f.issue_date) out.push('The due date is before the issue date');
+  if (f.currency && f.currency !== 'EUR') out.push(t('The invoice is in {currency}, not EUR', { currency: f.currency }));
+  if (f.issue_date && f.due_date && f.due_date < f.issue_date) out.push(t('The due date is before the invoice date'));
   const missing = (['invoice_number', 'gross_cents', 'due_date'] as const).filter((k) => f[k] === null);
-  if (missing.length > 0) out.push(`Not on the document or not readable: ${missing.join(', ')}`);
+  if (missing.length > 0) out.push(t('Not on the document or not readable: {fields}', { fields: missing.map(named).join(', ') }));
   return out;
 }
 
-const eur = (c: number) => (c / 100).toFixed(2);
+/** 1,234.50 — or 1.234,50, as the company writes an amount. */
+const eur = (c: number) => (c / 100).toLocaleString(houseLanguage(), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 // ── The entry point ─────────────────────────────────────────────────────
 

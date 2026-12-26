@@ -189,6 +189,13 @@ function schema(db: Database.Database): void {
     })();
   }
 
+  // The language it was written in. The PDF is drawn from the rows each time it
+  // is opened: a company that changes DEFAULT_LANGUAGE must get the letter that
+  // is out, not a translation of it. NULL on a draft; before this all were English.
+  if (!columns('offers').includes('language')) {
+    db.exec("ALTER TABLE offers ADD COLUMN language TEXT; UPDATE offers SET language = 'en' WHERE status <> 'draft'");
+  }
+
   // What other modules made of an accepted offer: an order in MOD-17, an
   // invoice in MOD-04, that invoice gone again. Append-only like offer_events,
   // but not one of them — it is their history, and changes no status here.

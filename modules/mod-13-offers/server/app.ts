@@ -1,5 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { houseLanguage, inReadersLanguage, t } from './language.js';
 import { isCalendarDay, requestError, rowsOf } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { countryOfVatId, standardVatRate, vatRatesFor } from '../shared/vat.js';
@@ -45,6 +46,7 @@ import {
   createDraft,
   decideOffer,
   deleteDraft,
+  languageOf,
   senderOf,
   DomainError,
   finalizeOffer,
@@ -62,6 +64,7 @@ import {
   type LineInput,
   type OfferInput,
 } from './offers.js';
+import { writerIn } from './document-language.js';
 import { renderOfferPdf } from './pdf.js';
 import { verifyOfferToken } from './tokens.js';
 import { likeTerm } from './offers.js';
@@ -434,6 +437,8 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   // Subject access for the operator's token alone, never for a session (subject-export.ts).
   mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
 
+  app.use(['/api/summary', '/api/inbox'], inReadersLanguage);
+
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
@@ -786,8 +791,8 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     void platform.audit({ actor: actorOf(res, auth), action: 'offer.sent', resource: `offer:${req.params.id}` });
     void platform.notify({
       to: sent.recipient.email ?? '',
-      subject: `Your offer ${sent.number}`,
-      body: `Dear ${sent.customer_name},\n\nplease review and accept your offer ${sent.number}: ${publicBaseUrl ?? ''}${sent.public_path ?? ''}`,
+      subject: t('Your offer {number}', { number: sent.number }),
+      body: t('Dear {customer},\n\nplease review and accept your offer {number}: {link}', { customer: sent.customer_name, number: sent.number, link: `${publicBaseUrl ?? ''}${sent.public_path ?? ''}` }),
     });
     res.json(sent);
   });
@@ -821,9 +826,9 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     res.status(201).json(offerDetail(db, newId, detailCtx()));
   });
 
-  app.get('/api/offers/:id/pdf', (req, res) => {
+  app.get('/api/offers/:id/pdf', async (req, res) => {
     const offer = offerDetail(db, Number(req.params.id), detailCtx());
-    const pdf = renderOfferPdf(offer, senderOf<SellerConfig>(db, offer.id) ?? seller);
+    const pdf = renderOfferPdf(offer, senderOf<SellerConfig>(db, offer.id) ?? seller, await writerIn(languageOf(db, offer.id) ?? houseLanguage()));
     const filename = `${offer.number ?? `draft-${offer.id}`}.pdf`;
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${filename}"`);

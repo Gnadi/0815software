@@ -1,3 +1,5 @@
+import type { ApplicationStatus, ProgramStatus } from '../shared/types';
+import { t } from './i18n';
 export { centsToInput, parseEurToCents as eurosToCents } from './numbers';
 export { fmtEur } from '../shared/money';
 export { fmtDateTime, fmtDate } from './when';
@@ -20,15 +22,31 @@ export function localToday(now: number = Date.now()): string {
  */
 export function fmtDaysUntil(date: string, now: number = Date.now()): string {
   const deltaDay = Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${localToday(now)}T00:00:00Z`)) / 86_400_000);
-  if (deltaDay === 0) return 'today';
-  return deltaDay > 0 ? `in ${deltaDay}d` : `${Math.abs(deltaDay)}d ago`;
+  if (deltaDay === 0) return t('today');
+  return deltaDay > 0 ? t('in {days}d', { days: deltaDay }) : t('{days}d ago', { days: Math.abs(deltaDay) });
+}
+
+/** The words for what the API sends and takes: `status` itself stays as it is stored. */
+const STATUS_LABELS: Record<ApplicationStatus | ProgramStatus, string> = {
+  draft: t('DRAFT'),
+  submitted: t('SUBMITTED'),
+  under_review: t('UNDER REVIEW'),
+  approved: t('APPROVED'),
+  rejected: t('REJECTED'),
+  withdrawn: t('WITHDRAWN'),
+  open: t('OPEN'),
+  closed: t('CLOSED{#program}'),
+};
+
+export function statusLabel(status: ApplicationStatus | ProgramStatus): string {
+  return STATUS_LABELS[status];
 }
 
 const OBLIGATION_LABELS: Record<string, string> = {
-  done: 'DONE',
-  overdue: 'OVERDUE',
-  at_risk: 'AT RISK',
-  upcoming: 'UPCOMING',
+  done: t('DONE'),
+  overdue: t('OVERDUE'),
+  at_risk: t('AT RISK'),
+  upcoming: t('UPCOMING'),
 };
 
 export function stateLabel(state: string): string {

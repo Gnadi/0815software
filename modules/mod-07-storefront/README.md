@@ -216,6 +216,12 @@ three days and is sent on the next tick, once. Without PS-03 the pages
 themselves are the receipt, which is not enough for a shop open to consumers —
 the settings page warns.
 
+**Languages.** Shop and admin are in English and German; a visitor gets their
+browser's language and can choose another beside the shop's name (not while
+that would lose what they typed, or a confirmation page). The two mails follow
+the company's language, `DEFAULT_LANGUAGE`, like the seller's own texts in
+them. The three words of the law above are on their buttons in every language.
+
 **A withdrawal is always taken**, whether or not its order is found, and never
 judged by the software: it waits under Admin → Withdrawals (and in the staff's
 inbox) until a person marks it handled. The public answer does not say whether

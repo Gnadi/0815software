@@ -5,6 +5,7 @@ import { fmtDate, fmtEur } from '../format';
 import { PaymentBadge, StatusBadge } from './StatusBadge';
 import { Can } from '../access';
 import { Pager } from './Pager';
+import { said, t, tn } from '../i18n';
 
 const PAGE_SIZE = 50;
 
@@ -17,12 +18,12 @@ interface Props {
 }
 
 const FILTERS = [
-  { value: '', label: 'ALL' },
-  { value: 'draft', label: 'DRAFT' },
-  { value: 'sent', label: 'SENT' },
-  { value: 'paid', label: 'PAID' },
-  { value: 'cancelled', label: 'CANCELLED' },
-  { value: 'overdue', label: 'OVERDUE' },
+  { value: '', label: t('ALL') },
+  { value: 'draft', label: t('DRAFT') },
+  { value: 'sent', label: t('SENT') },
+  { value: 'paid', label: t('PAID') },
+  { value: 'cancelled', label: t('CANCELLED') },
+  { value: 'overdue', label: t('OVERDUE') },
 ];
 
 export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props) {
@@ -42,9 +43,9 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
 
   // The same for a delivery note from MOD-17: one invoice per delivery.
   const importDocument = useCallback(
-    async (what: 'offer' | 'delivery note') => {
+    async (what: 'offer' | 'delivery_note') => {
       const number = window
-        .prompt(what === 'offer' ? 'Offer number to bill (e.g. AN-2026-0007):' : 'Delivery note number to bill (e.g. LS-2026-0001):')
+        .prompt(what === 'offer' ? t('Offer number to bill (e.g. AN-2026-0007):') : t('Delivery note number to bill (e.g. LS-2026-0001):'))
         ?.trim();
       if (!number) return;
       setImporting(true);
@@ -52,12 +53,12 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
         const invoice = what === 'offer' ? await api.importOffer(number) : await api.importDeliveryNote(number);
         setError('');
         if (!invoice.imported) {
-          window.alert(`${what === 'offer' ? 'Offer' : 'Delivery note'} ${number} was already billed — opening that invoice.`);
+          window.alert(what === 'offer' ? t('Offer {number} was already billed — opening that invoice.', { number }) : t('Delivery note {number} was already billed — opening that invoice.', { number }));
         }
         onOpen(invoice.id);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) onAuthLost();
-        else setError(err instanceof Error ? err.message : `Failed to import the ${what}`);
+        else setError(err instanceof Error ? err.message : what === 'offer' ? t('Failed to import the offer') : t('Failed to import the delivery note'));
       } finally {
         setImporting(false);
       }
@@ -83,7 +84,7 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
     // Debounced, and the previous request aborted, so a fast typist neither
     // fires a query per keystroke nor sees an older answer land last.
     const controller = new AbortController();
-    const t = setTimeout(async () => {
+    const timer = setTimeout(async () => {
       try {
         const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
         if (search.trim()) params.set('search', search.trim());
@@ -96,11 +97,11 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
       } catch (err) {
         if (controller.signal.aborted) return;
         if (err instanceof ApiError && err.status === 401) onAuthLost();
-        else setError(err instanceof Error ? err.message : 'Failed to load invoices');
+        else setError(err instanceof Error ? err.message : t('Failed to load invoices'));
       }
     }, 300);
     return () => {
-      clearTimeout(t);
+      clearTimeout(timer);
       controller.abort();
     };
   }, [search, filter, offset, onAuthLost]);
@@ -109,24 +110,24 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ INV.01 · BILLING</div>
-          <h1 className="resource__title">Invoices</h1>
-          <p className="resource__desc">draft → sent → paid; cancellations keep their number.</p>
+          <div className="resource__eyebrow mono">{t('§ INV.01 · BILLING')}</div>
+          <h1 className="resource__title">{t('Invoices')}</h1>
+          <p className="resource__desc">{t('draft → sent → paid; cancellations keep their number.')}</p>
         </div>
         <div className="resource__actions">
           <Can>
             <button className="btn" onClick={() => void importDocument('offer')} disabled={importing}>
-              {importing ? 'IMPORTING…' : 'IMPORT OFFER'}
+              {importing ? t('IMPORTING…') : t('IMPORT OFFER')}
             </button>
           </Can>
           <Can>
-            <button className="btn" onClick={() => void importDocument('delivery note')} disabled={importing}>
-              BILL DELIVERY NOTE
+            <button className="btn" onClick={() => void importDocument('delivery_note')} disabled={importing}>
+              {t('BILL DELIVERY NOTE')}
             </button>
           </Can>
           <Can>
             <button className="btn btn--primary" onClick={onNew}>
-              + NEW DRAFT
+              {t('+ NEW DRAFT')}
             </button>
           </Can>
         </div>
@@ -135,40 +136,40 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {archive && archive.configured && archive.failing > 0 && (
         <div className="resource__error mono" role="alert">
-          {archive.waiting} issued document(s) are not in the archive (PS-06) yet: {archive.last_error} · sent again every five minutes.
+          {tn(archive.waiting, '{n} issued document is not in the archive (PS-06) yet: {problem} · sent again every five minutes.', '{n} issued documents are not in the archive (PS-06) yet: {problem} · sent again every five minutes.', { problem: said(archive.last_error ?? '') })}
         </div>
       )}
 
       <div className="toolbar">
-        <input aria-label="Search number or customer"
+        <input aria-label={t('Search number or customer')}
           className="field__input toolbar__search"
-          placeholder="Search number or customer…"
+          placeholder={t('Search number or customer…')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select aria-label="Show" className="field__input toolbar__filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
+        <select aria-label={t('Show')} className="field__input toolbar__filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
           {FILTERS.map((f) => (
             <option key={f.value} value={f.value}>
               {f.label}
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? `${total} INVOICES` : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(total, '{n} INVOICE', '{n} INVOICES') : ''}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">NUMBER</th>
-              <th className="mono">CUSTOMER</th>
-              <th className="mono">STATUS</th>
-              <th className="mono">ISSUED</th>
-              <th className="mono">DUE</th>
-              <th className="mono" style={{ textAlign: 'right' }}>NET</th>
-              <th className="mono" style={{ textAlign: 'right' }}>GROSS</th>
-              <th className="mono" style={{ textAlign: 'right' }}>PAID</th>
-              <th className="mono">PAYMENT</th>
+              <th className="mono">{t('NUMBER')}</th>
+              <th className="mono">{t('CUSTOMER')}</th>
+              <th className="mono">{t('STATUS')}</th>
+              <th className="mono">{t('ISSUED')}</th>
+              <th className="mono">{t('DUE')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('NET')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('GROSS')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('PAID')}</th>
+              <th className="mono">{t('PAYMENT')}</th>
             </tr>
           </thead>
           <tbody>
@@ -176,7 +177,7 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
               <tr key={inv.id} className={inv.overdue ? 'is-overdue' : ''} onClick={() => onOpen(inv.id)}>
                 <td className="mono">
                   <button className="linklike mono" onClick={() => onOpen(inv.id)}>
-                    {inv.number ?? `DRAFT #${inv.id}`}
+                    {inv.number ?? t('DRAFT #{id}', { id: inv.id })}
                   </button>
                 </td>
                 <td>{inv.customer_name}</td>
@@ -194,7 +195,7 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
             {rows && rows.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={9}>
-                  NO INVOICES MATCH
+                  {t('NO INVOICES MATCH')}
                 </td>
               </tr>
             )}

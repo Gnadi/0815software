@@ -156,6 +156,13 @@ a module that adds a tile in a new version appears here without this module
 changing. Widgets may overlap: the grid never moves something you did not
 touch.
 
+**Languages.** The screens are in English and German, chosen in the bar or
+under ACCOUNT ([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)). Every module follows:
+it is opened with `?lang=`, and its summary and inbox are asked for in the same
+language (`test/reader-language.test.ts`).
+The Workspace writes no documents or mails of its own. A board's name stays as it was
+typed.
+
 ## An app of its own
 
 The Workspace installs as an app — "Install" in a desktop browser, "Add to
@@ -235,7 +242,7 @@ DELETE /api/boards/:id/widgets/:widgetId
 PUT    /api/boards/:id/layout          {widgets: [{id, x, y, w, h}]}
 PUT    /api/context                    {party?, party_name?, from?, to?} — 422 on a bad date or range
 GET    /api/parties                    ?q= — PS-11 parties for the context bar, {parties, configured}; 403 without a level on MOD-04, 10 or 13
-GET    /api/summaries                  every module's summary under the person's context; a module PS-01 grants them nothing on answers `ok: false` and is not asked
+GET    /api/summaries?lang=            every module's summary under the person's context, in the reader's language; a module PS-01 grants them nothing on answers `ok: false` and is not asked
 GET    /api/activity                   {events, configured, readable} — PS-07, read as the person
 GET    /api/embed/:moduleId            ?path= → {url} a single-use signed-in URL; 409 if no level there
 POST   /api/actions/:id                {item_id} — runs a cross-module action as the person
@@ -270,7 +277,7 @@ GET    /api/notify/devices
 POST   /api/notify/devices             register this device for push
 POST   /api/notify/devices/remove
 GET    /api/notifications              ?limit=&offset= — one PS-03 page
-GET    /api/inbox                      what waits for me, across every module
+GET    /api/inbox?lang=                what waits for me, across every module, in the reader's language
 GET    /api/inbox/count                the badge's number
 ```
 

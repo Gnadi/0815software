@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { requestError, rowsOf } from './request-errors.js';
@@ -58,6 +59,7 @@ import { eraseSupplierContact } from './erase.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
 import { MODULE_SLUG as INBOX_MODULE, accessPolicy } from './access.js';
+import { inReadersLanguage } from './language.js';
 import { mountMcp } from './mcp.js';
 import { MCP_SERVER, MCP_TOOLS } from './mcp-tools.js';
 import { COOKIE_NAME } from './auth.js';
@@ -286,6 +288,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       throw new DomainError(401, 'Service token required');
     }
   }
+
+  app.use(['/api/summary', '/api/inbox'], inReadersLanguage);
 
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
@@ -556,7 +560,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // Erasing the person behind a supplier (server/erase.ts). `erasure` looks, `erase-contact` does it.
   const eraseContact = (id: number, dryRun: boolean) => {
     const report = eraseSupplierContact(db, id, { today: new Date().toISOString().slice(0, 10), dryRun });
-    report.not_reached.push('MOD-06 and MOD-04 keep their own suppliers: erase the contact there too.');
+    report.not_reached.push(msg('MOD-06 and MOD-04 keep their own suppliers: erase the contact there too.'));
     return report;
   };
 

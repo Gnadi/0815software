@@ -1,3 +1,5 @@
+import { msg } from '../shared/i18n.js';
+
 /**
  * Pipeline configuration — THE one place the sales stages live.
  *
@@ -39,6 +41,12 @@ export const STAGES: Stage[] = [
   { key: WON_KEY, label: 'Won', probability: 100, terminal: true },
   { key: LOST_KEY, label: 'Lost', probability: 0, terminal: true },
 ];
+
+/**
+ * The labels as a badge on a dashboard prints them, for the catalogue of the
+ * other languages. A label that is not in it is shown as it stands above.
+ */
+export const STAGE_BADGES = [msg('LEAD'), msg('QUALIFIED'), msg('PROPOSAL'), msg('NEGOTIATION'), msg('WON'), msg('LOST')];
 
 export function stageByKey(key: string): Stage | undefined {
   return STAGES.find((s) => s.key === key);

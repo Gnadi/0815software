@@ -13,6 +13,7 @@ import { fmtEur } from '../shared/money.js';
 import type { OfferDetail } from '../shared/types.js';
 import type { SellerConfig } from './config.js';
 import { fmtRate } from '../shared/vat.js';
+import type { Writer } from './document-language.js';
 
 export const A4 = { width: 595.28, height: 841.89 };
 
@@ -121,10 +122,6 @@ const M = 56; // page margin
 const R = A4.width - M; // right edge
 const COL = { qty: 320, disc: 372, price: 452, vat: 486, net: R }; // right edges of number columns
 
-function fmtQty(quantity: number): string {
-  return String(Math.round(quantity * 1000) / 1000);
-}
-
 function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
@@ -146,14 +143,14 @@ function wrap(text: string, max: number): string[] {
   return lines;
 }
 
-function tableHead(page: Page, y: number): number {
-  page.text('F4', 7, M, y, 'POS', 0.45);
-  page.text('F4', 7, M + 26, y, 'DESCRIPTION', 0.45);
-  page.textRight('F4', 7, COL.qty, y, 'QTY', 0.45);
-  page.textRight('F4', 7, COL.disc, y, 'DISC', 0.45);
-  page.textRight('F4', 7, COL.price, y, 'UNIT', 0.45);
-  page.textRight('F4', 7, COL.vat, y, 'VAT', 0.45);
-  page.textRight('F4', 7, COL.net, y, 'NET', 0.45);
+function tableHead(page: Page, y: number, { t }: Writer): number {
+  page.text('F4', 7, M, y, t('POS'), 0.45);
+  page.text('F4', 7, M + 26, y, t('DESCRIPTION'), 0.45);
+  page.textRight('F4', 7, COL.qty, y, t('QTY'), 0.45);
+  page.textRight('F4', 7, COL.disc, y, t('DISC'), 0.45);
+  page.textRight('F4', 7, COL.price, y, t('UNIT{#price}'), 0.45);
+  page.textRight('F4', 7, COL.vat, y, t('VAT'), 0.45);
+  page.textRight('F4', 7, COL.net, y, t('NET'), 0.45);
   page.line(M, y + 6, R, 0.7, 0.3);
   return y + 22;
 }
@@ -171,8 +168,9 @@ function letterhead(page: Page, sellerName: string, title: string): void {
   page.line(M, 106, R, 0.8, 0.2);
 }
 
-/** Render an offer as a letterhead-style PDF. */
-export function renderOfferPdf(offer: OfferDetail, seller: SellerConfig): Buffer {
+/** Render an offer as a letterhead-style PDF, in the language `writer` speaks. */
+export function renderOfferPdf(offer: OfferDetail, seller: SellerConfig, writer: Writer): Buffer {
+  const { t, day, number: fmtQty } = writer;
   const customer = offer.recipient;
   const pages: Page[] = [];
   let page = new Page();
@@ -180,16 +178,16 @@ export function renderOfferPdf(offer: OfferDetail, seller: SellerConfig): Buffer
 
   const heading =
     offer.status === 'accepted'
-      ? 'OFFER — ACCEPTED'
+      ? t('OFFER — ACCEPTED')
       : offer.status === 'rejected'
-        ? 'OFFER — DECLINED'
+        ? t('OFFER — DECLINED')
         : offer.status === 'withdrawn'
-          ? 'OFFER — WITHDRAWN'
+          ? t('OFFER — WITHDRAWN')
           : offer.status === 'superseded'
-            ? 'OFFER — SUPERSEDED'
+            ? t('OFFER — SUPERSEDED')
             : offer.status === 'expired'
-              ? 'OFFER — EXPIRED'
-              : 'OFFER';
+              ? t('OFFER — EXPIRED')
+              : t('OFFER');
 
   // ── Letterhead ──
   letterhead(page, seller.name, heading);
@@ -199,11 +197,11 @@ export function renderOfferPdf(offer: OfferDetail, seller: SellerConfig): Buffer
 
   // ── Bill-to / meta ──
   let y = 150;
-  page.text('F4', 7, M, y, 'PREPARED FOR', 0.45);
+  page.text('F4', 7, M, y, t('PREPARED FOR'), 0.45);
   page.text('F2', 10, M, y + 16, customer.name);
   let addrY = y + 30;
   if (customer.contact_person) {
-    page.text('F1', 9, M, addrY, `Attn: ${customer.contact_person}`, 0.25);
+    page.text('F1', 9, M, addrY, t('Attn: {name}', { name: customer.contact_person }), 0.25);
     addrY += 13;
   }
   for (const line of customer.address?.split('\n') ?? []) {
@@ -211,18 +209,18 @@ export function renderOfferPdf(offer: OfferDetail, seller: SellerConfig): Buffer
     addrY += 13;
   }
   if (customer.vat_id) {
-    page.text('F3', 8, M, addrY + 2, `VAT ${customer.vat_id}`, 0.45);
+    page.text('F3', 8, M, addrY + 2, t('VAT {vat_id}', { vat_id: customer.vat_id }), 0.45);
     addrY += 15;
   }
 
   const metaX = 340;
   const meta: [string, string][] = [
-    ['OFFER NO', offer.number ?? 'DRAFT'],
-    ['ISSUED', offer.sent_at?.slice(0, 10) ?? '—'],
-    ['VALID UNTIL', offer.valid_until ?? '—'],
+    [t('OFFER NO'), offer.number ?? t('DRAFT')],
+    [t('ISSUED{#date}'), offer.sent_at === null ? '—' : day(offer.sent_at)],
+    [t('VALID UNTIL'), offer.valid_until === null ? '—' : day(offer.valid_until)],
   ];
-  if (offer.supersedes_number) meta.push(['REVISION OF', offer.supersedes_number]);
-  if (offer.superseded_by_number) meta.push(['SUPERSEDED BY', offer.superseded_by_number]);
+  if (offer.supersedes_number) meta.push([t('REVISION OF'), offer.supersedes_number]);
+  if (offer.superseded_by_number) meta.push([t('SUPERSEDED BY'), offer.superseded_by_number]);
   let metaY = y;
   for (const [label, value] of meta) {
     page.text('F4', 7, metaX, metaY, label, 0.45);
@@ -237,7 +235,7 @@ export function renderOfferPdf(offer: OfferDetail, seller: SellerConfig): Buffer
   y += 20;
 
   if (offer.number === null) {
-    page.text('F2', 10, M, y, 'DRAFT — NOT YET SENT', 0.3);
+    page.text('F2', 10, M, y, t('DRAFT — NOT YET SENT'), 0.3);
     y += 18;
   }
 
@@ -251,12 +249,12 @@ export function renderOfferPdf(offer: OfferDetail, seller: SellerConfig): Buffer
   }
 
   // ── Line items ──
-  y = tableHead(page, y);
+  y = tableHead(page, y, writer);
   for (const line of offer.lines) {
     if (y > A4.height - 220) {
       page = new Page();
       pages.push(page);
-      y = tableHead(page, 78);
+      y = tableHead(page, 78, writer);
     }
     page.text('F3', 9, M, y, String(line.position), 0.45);
     page.text('F1', 9, M + 26, y, truncate(line.description, 40));
@@ -282,22 +280,22 @@ export function renderOfferPdf(offer: OfferDetail, seller: SellerConfig): Buffer
     y += 16;
   };
   if (offer.discount_cents > 0) {
-    label('SUBTOTAL', fmtEur(offer.net_cents + offer.discount_cents));
-    label('LINE DISCOUNTS', fmtEur(-offer.discount_cents));
+    label(t('SUBTOTAL'), fmtEur(offer.net_cents + offer.discount_cents));
+    label(t('LINE DISCOUNTS'), fmtEur(-offer.discount_cents));
   }
-  label('NET TOTAL', fmtEur(offer.net_cents));
+  label(t('NET TOTAL'), fmtEur(offer.net_cents));
   for (const row of offer.vat_breakdown) {
     if (row.rate === 0) continue;
-    label(`VAT ${fmtRate(row.rate)}% OF ${fmtEur(row.base_cents)}`, fmtEur(row.vat_cents));
+    label(t('VAT {rate}% OF {amount}', { rate: fmtRate(row.rate), amount: fmtEur(row.base_cents) }), fmtEur(row.vat_cents));
   }
   page.line(330, y - 4, R, 0.8, 0.2);
   y += 6;
-  label('GROSS TOTAL', fmtEur(offer.gross_cents), true);
+  label(t('GROSS TOTAL'), fmtEur(offer.gross_cents), true);
 
   // ── Terms ──
   y += 12;
   if (offer.terms) {
-    page.text('F4', 7, M, y, 'TERMS', 0.45);
+    page.text('F4', 7, M, y, t('TERMS'), 0.45);
     y += 14;
     for (const line of wrap(offer.terms, 100)) {
       page.text('F1', 8.5, M, y, line, 0.3);
@@ -305,10 +303,10 @@ export function renderOfferPdf(offer: OfferDetail, seller: SellerConfig): Buffer
     }
     y += 6;
   }
-  if (offer.status === 'sent' || offer.status === 'expired') {
+  if ((offer.status === 'sent' || offer.status === 'expired') && offer.valid_until !== null) {
     page.text(
       'F1', 8.5, M, y,
-      `This offer is valid until ${offer.valid_until}. To accept it, use the acceptance link we sent you.`,
+      t('This offer is valid until {date}. To accept it, use the acceptance link we sent you.', { date: day(offer.valid_until) }),
       0.3,
     );
   }
@@ -316,9 +314,9 @@ export function renderOfferPdf(offer: OfferDetail, seller: SellerConfig): Buffer
   // ── Footer ──
   const fy = A4.height - 64;
   page.line(M, fy - 14, R, 0.5, 0.6);
-  page.text('F3', 7, M, fy, `${seller.name} · VAT ${seller.vatId}`, 0.45);
+  page.text('F3', 7, M, fy, `${seller.name} · ${t('VAT {vat_id}', { vat_id: seller.vatId })}`, 0.45);
   page.text('F3', 7, M, fy + 11, seller.email, 0.45);
-  page.textRight('F3', 7, R, fy, offer.number ?? 'DRAFT', 0.45);
+  page.textRight('F3', 7, R, fy, offer.number ?? t('DRAFT'), 0.45);
 
   return buildPdf(pages);
 }

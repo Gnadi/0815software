@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { AppConfig, ApplicationRow } from '../../shared/types';
 import { api, ApiError, EXPORT_URL, type ProgramOption } from '../api';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
-import { eurosToCents, fmtEur } from '../format';
+import { eurosToCents, fmtEur, statusLabel } from '../format';
 import { StatusBadge } from './Badges';
 import { Can } from '../access';
 import { Draft } from '../unsaved';
+import { t, tn } from '../i18n';
 
 interface Props {
   config: AppConfig;
@@ -51,7 +52,7 @@ export function ApplicationsView({ config, initialStatus = '', onOpen, onAuthLos
   const onError = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load applications');
+      else setError(err instanceof Error ? err.message : t('Failed to load applications'));
     },
     [onAuthLost],
   );
@@ -70,7 +71,7 @@ export function ApplicationsView({ config, initialStatus = '', onOpen, onAuthLos
     try {
       const eligible = eurosToCents(form.eligible);
       const requested = eurosToCents(form.requested);
-      if (eligible === null || requested === null) throw new ApiError(422, 'Amounts must look like 100000 or 100000.00');
+      if (eligible === null || requested === null) throw new ApiError(422, t('Amounts must look like 100000 or 100000.00'));
       const created = await api.createApplication({
         program_id: Number(form.program_id),
         title: form.title,
@@ -83,7 +84,7 @@ export function ApplicationsView({ config, initialStatus = '', onOpen, onAuthLos
       setShowForm(false);
       onOpen(created.id);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to create the application');
+      setError(err instanceof ApiError ? err.message : t('Failed to create the application'));
     } finally {
       setBusy(false);
     }
@@ -93,20 +94,19 @@ export function ApplicationsView({ config, initialStatus = '', onOpen, onAuthLos
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ SUB.03 · APPLICATIONS</div>
-          <h1 className="resource__title">Applications</h1>
+          <div className="resource__eyebrow mono">{t('§ SUB.03 · APPLICATIONS')}</div>
+          <h1 className="resource__title">{t('Applications')}</h1>
           <p className="resource__desc">
-            Our applications to funding programs. Requested may not exceed eligible costs × the program's funding
-            rate. Once approved, tranches and reporting obligations open up.
+            {t('Our applications to funding programs. Requested may not exceed eligible costs × the program\'s funding rate. Once approved, tranches and reporting obligations open up.')}
           </p>
         </div>
         <div className="resource__actions">
           <a className="btn btn--ghost" href={EXPORT_URL}>
-            EXPORT CSV ↓
+            {t('EXPORT CSV ↓')}
           </a>
           <Can>
             <button className="btn btn--primary" onClick={() => setShowForm((s) => !s)}>
-              {showForm ? 'CLOSE' : 'NEW APPLICATION +'}
+              {showForm ? t('CLOSE') : t('NEW APPLICATION +')}
             </button>
           </Can>
         </div>
@@ -119,41 +119,41 @@ export function ApplicationsView({ config, initialStatus = '', onOpen, onAuthLos
           <form className="form" onSubmit={(e) => void create(e)}>
             <div className="form__grid">
               <label className="field">
-                <span className="field__label mono">PROGRAM</span>
+                <span className="field__label mono">{t('PROGRAM')}</span>
                 <select className="field__input" value={form.program_id} onChange={(e) => setForm({ ...form, program_id: e.target.value })} required>
-                  <option value="">Select an open program…</option>
+                  <option value="">{t('Select an open program…')}</option>
                   {programs.map((p) => (
                     <option key={p.id} value={String(p.id)}>
-                      {p.name} · {p.funding_rate}% · max {fmtEur(p.max_grant_cents)}
+                      {t('{name} · {rate}% · max {amount}', { name: p.name, rate: p.funding_rate, amount: fmtEur(p.max_grant_cents) })}
                     </option>
                   ))}
                 </select>
               </label>
               <label className="field">
-                <span className="field__label mono">PROJECT TITLE</span>
+                <span className="field__label mono">{t('PROJECT TITLE')}</span>
                 <input className="field__input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
               </label>
               <label className="field">
-                <span className="field__label mono">ELIGIBLE COSTS (EUR)</span>
+                <span className="field__label mono">{t('ELIGIBLE COSTS (EUR)')}</span>
                 <input className="field__input" value={form.eligible} onChange={(e) => setForm({ ...form, eligible: e.target.value })} placeholder="100000.00" required />
               </label>
               <label className="field">
-                <span className="field__label mono">REQUESTED AMOUNT (EUR)</span>
+                <span className="field__label mono">{t('REQUESTED AMOUNT (EUR)')}</span>
                 <input className="field__input" value={form.requested} onChange={(e) => setForm({ ...form, requested: e.target.value })} placeholder="40000.00" required />
               </label>
               <label className="field">
-                <span className="field__label mono">CASE / REFERENCE NO.</span>
+                <span className="field__label mono">{t('CASE / REFERENCE NO.')}</span>
                 <input className="field__input" value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} />
               </label>
             </div>
             <label className="field">
-              <span className="field__label mono">NOTES</span>
+              <span className="field__label mono">{t('NOTES')}</span>
               <textarea className="field__input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
             </label>
-            <div className="form__hint mono">The requested amount is checked against the funding cap on save (422 if it exceeds it).</div>
+            <div className="form__hint mono">{t('The requested amount is checked against the funding cap on save (422 if it exceeds it).')}</div>
             <div className="form__actions">
               <button className="btn btn--primary" type="submit" disabled={busy}>
-                {busy ? 'SAVING…' : 'CREATE DRAFT →'}
+                {busy ? t('SAVING…') : t('CREATE DRAFT →')}
               </button>
             </div>
           </form>
@@ -161,38 +161,38 @@ export function ApplicationsView({ config, initialStatus = '', onOpen, onAuthLos
       )}
 
       <div className="toolbar">
-        <input aria-label="Search ref, title, reference" className="field__input toolbar__search" placeholder="Search ref, title, reference…" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <select aria-label="Status" className="field__input toolbar__filter" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="">ALL STATUS</option>
+        <input aria-label={t('Search ref, title, reference')} className="field__input toolbar__search" placeholder={t('Search ref, title, reference…')} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select aria-label={t('Status')} className="field__input toolbar__filter" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="">{t('ALL STATUS')}</option>
           {config.statuses.map((s) => (
             <option key={s} value={s}>
-              {s.replace('_', ' ').toUpperCase()}
+              {statusLabel(s)}
             </option>
           ))}
         </select>
-        <select aria-label="Program" className="field__input toolbar__filter" value={programId} onChange={(e) => setProgramId(e.target.value)}>
-          <option value="">ALL PROGRAMS</option>
+        <select aria-label={t('Program')} className="field__input toolbar__filter" value={programId} onChange={(e) => setProgramId(e.target.value)}>
+          <option value="">{t('ALL PROGRAMS')}</option>
           {programs.map((p) => (
             <option key={p.id} value={String(p.id)}>
               {p.name}
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? `${page.total} APPLICATIONS` : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(page.total, '{n} APPLICATION', '{n} APPLICATIONS') : ''}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">REF</th>
-              <th className="mono">TITLE</th>
-              <th className="mono">PROGRAM</th>
-              <th className="mono">STATUS</th>
-              <th className="mono num">REQUESTED</th>
-              <th className="mono num">APPROVED</th>
-              <th className="mono num">DISBURSED</th>
-              <th className="mono num">REMAINING</th>
+              <th className="mono">{t('REF')}</th>
+              <th className="mono">{t('TITLE')}</th>
+              <th className="mono">{t('PROGRAM')}</th>
+              <th className="mono">{t('STATUS')}</th>
+              <th className="mono num">{t('REQUESTED{#money}')}</th>
+              <th className="mono num">{t('APPROVED')}</th>
+              <th className="mono num">{t('DISBURSED')}</th>
+              <th className="mono num">{t('REMAINING')}</th>
             </tr>
           </thead>
           <tbody>
@@ -219,7 +219,7 @@ export function ApplicationsView({ config, initialStatus = '', onOpen, onAuthLos
             {rows && rows.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={8}>
-                  NO APPLICATIONS MATCH
+                  {t('NO APPLICATIONS MATCH')}
                 </td>
               </tr>
             )}

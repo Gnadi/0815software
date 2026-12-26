@@ -6,6 +6,7 @@ import { api, ApiError, type CustomerRow } from '../api';
 import { centsToInput, fmtEur, parseEurToCents } from '../format';
 import { decimalText, parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
+import { t } from '../i18n';
 
 interface Props {
   /** null → create a new draft; number → edit an existing draft. */
@@ -76,7 +77,7 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load');
+      else setError(err instanceof Error ? err.message : t('Failed to load'));
     }
   }, [id, onAuthLost]);
 
@@ -121,25 +122,25 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
         setError(err.message);
         setFieldErrors(err.details);
       } else {
-        setError('Request failed');
+        setError(t('Request failed'));
       }
     } finally {
       setBusy(false);
     }
   }
 
-  if (!loaded && !error) return <div className="boot mono">LOADING…</div>;
+  if (!loaded && !error) return <div className="boot mono">{t('LOADING…')}</div>;
 
   return (
     <div>
       <button className="backlink mono" onClick={() => onDone(id)}>
-        ← BACK
+        {t('← BACK')}
       </button>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ OFF.01 · SALES</div>
-          <h1 className="resource__title">{id === null ? 'New offer' : `Edit draft #${id}`}</h1>
-          <p className="resource__desc">Drafts have no number — one is assigned when you send the offer.</p>
+          <div className="resource__eyebrow mono">{t('§ OFF.01 · SALES')}</div>
+          <h1 className="resource__title">{id === null ? t('New offer') : t('Edit draft #{id}', { id })}</h1>
+          <p className="resource__desc">{t('Drafts have no number — one is assigned when you send the offer.')}</p>
         </div>
       </div>
 
@@ -154,7 +155,7 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
         <div className="editor__meta">
           <label className="field">
             <span className="field__label mono">
-              CUSTOMER <span className="field__req">*</span>
+              {t('CUSTOMER')} <span className="field__req">*</span>
             </span>
             <select className="field__input" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
               {customers.map((c) => (
@@ -165,7 +166,7 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
             </select>
           </label>
           <label className="field">
-            <span className="field__label mono">VALID UNTIL</span>
+            <span className="field__label mono">{t('VALID UNTIL')}</span>
             <input
               className="field__input"
               type="date"
@@ -175,26 +176,26 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
           </label>
           <label className="field editor__wide">
             <span className="field__label mono">
-              TITLE <span className="field__req">*</span>
+              {t('TITLE')} <span className="field__req">*</span>
             </span>
             <input className="field__input" value={title} onChange={(e) => setTitle(e.target.value)} />
           </label>
           <label className="field editor__wide">
-            <span className="field__label mono">INTRODUCTION</span>
+            <span className="field__label mono">{t('INTRODUCTION')}</span>
             <textarea className="field__input" rows={2} value={intro} onChange={(e) => setIntro(e.target.value)} />
           </label>
           <label className="field editor__wide">
-            <span className="field__label mono">TERMS</span>
+            <span className="field__label mono">{t('TERMS')}</span>
             <textarea className="field__input" rows={2} value={terms} onChange={(e) => setTerms(e.target.value)} />
           </label>
         </div>
 
-        <div className="section-title mono">LINE ITEMS</div>
+        <div className="section-title mono">{t('LINE ITEMS')}</div>
         {lines.map((line, i) => (
           <div key={i} className="off-line">
             <label className="field">
               <span className="field__label mono">
-                {i + 1} · DESCRIPTION <span className="field__req">*</span>
+                {t('{position} · DESCRIPTION', { position: i + 1 })} <span className="field__req">*</span>
               </span>
               <input
                 className="field__input"
@@ -203,19 +204,19 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
               />
             </label>
             <label className="field">
-              <span className="field__label mono">QTY</span>
+              <span className="field__label mono">{t('QTY')}</span>
               <DecimalInput required value={line.quantity} onText={(quantity) => setLine(i, { quantity })} />
             </label>
             <label className="field">
-              <span className="field__label mono">UNIT PRICE €</span>
+              <span className="field__label mono">{t('UNIT PRICE €')}</span>
               <DecimalInput money required placeholder="0,00" value={line.unitPrice} onText={(unitPrice) => setLine(i, { unitPrice })} />
             </label>
             <label className="field">
-              <span className="field__label mono">DISC %</span>
+              <span className="field__label mono">{t('DISC %')}</span>
               <DecimalInput value={line.discount} onText={(discount) => setLine(i, { discount })} />
             </label>
             <label className="field">
-              <span className="field__label mono">VAT</span>
+              <span className="field__label mono">{t('VAT')}</span>
               <select className="field__input" value={line.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })}>
                 {(rates.rates.includes(Number(line.vatRate)) ? rates.rates : [...rates.rates, Number(line.vatRate)]).map((r) => (
                   <option key={r} value={r}>
@@ -239,24 +240,24 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
           type="button"
           onClick={() => setLines([...lines, { ...EMPTY_LINE, vatRate: String(rates.standard) }])}
         >
-          + ADD LINE
+          {t('+ ADD LINE')}
         </button>
 
         <div className="totals">
           {totals.discount_cents > 0 && (
             <>
               <div className="totals__row mono">
-                <span>SUBTOTAL</span>
+                <span>{t('SUBTOTAL')}</span>
                 <span className="table__num">{fmtEur(totals.net_cents + totals.discount_cents)}</span>
               </div>
               <div className="totals__row totals__row--discount mono">
-                <span>LINE DISCOUNTS</span>
+                <span>{t('LINE DISCOUNTS')}</span>
                 <span className="table__num">{fmtEur(-totals.discount_cents)}</span>
               </div>
             </>
           )}
           <div className="totals__row mono">
-            <span>NET</span>
+            <span>{t('NET')}</span>
             <span className="table__num">{fmtEur(totals.net_cents)}</span>
           </div>
           {totals.by_rate
@@ -264,23 +265,23 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
             .map((r) => (
               <div key={r.rate} className="totals__row mono">
                 <span>
-                  VAT {fmtRate(r.rate)}% OF {fmtEur(r.base_cents)}
+                  {t('VAT {rate}% OF {amount}', { rate: fmtRate(r.rate), amount: fmtEur(r.base_cents) })}
                 </span>
                 <span className="table__num">{fmtEur(r.vat_cents)}</span>
               </div>
             ))}
           <div className="totals__row totals__row--gross mono">
-            <span>GROSS</span>
+            <span>{t('GROSS')}</span>
             <span className="table__num">{fmtEur(totals.gross_cents)}</span>
           </div>
         </div>
 
         <div className="editor__actions">
           <button className="btn btn--ghost" type="button" onClick={() => onDone(id)}>
-            CANCEL
+            {t('CANCEL')}
           </button>
           <button className="btn btn--primary" type="submit" disabled={busy}>
-            {busy ? 'SAVING…' : id === null ? 'CREATE DRAFT →' : 'SAVE DRAFT →'}
+            {busy ? t('SAVING…') : id === null ? t('CREATE DRAFT →') : t('SAVE DRAFT →')}
           </button>
         </div>
       </form>

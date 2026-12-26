@@ -13,6 +13,8 @@
  * audit action cannot leave a trigger that never fires.
  */
 
+import { MODULE_LABELS } from './module-labels.js';
+
 export interface EventSource {
   /** The module's slug, as in action names (`support-tickets.find`). */
   slug: string;
@@ -26,76 +28,76 @@ export const EVENT_SOURCES: readonly EventSource[] = [
   {
     slug: 'inventory-management',
     id: 'mod-03-inventory-management',
-    label: 'Lager',
+    label: MODULE_LABELS['inventory-management'],
     events: [
-      { action: 'product.created', label: 'Artikel angelegt' },
-      { action: 'stock.goods_receipt', label: 'Wareneingang gebucht' },
-      { action: 'stock.goods_issue', label: 'Warenausgang gebucht' },
-      { action: 'purchase_order.received', label: 'Bestellung eingegangen' },
+      { action: 'product.created', label: 'Product created' },
+      { action: 'stock.goods_receipt', label: 'Goods receipt booked' },
+      { action: 'stock.goods_issue', label: 'Goods issue booked' },
+      { action: 'purchase_order.received', label: 'Purchase order received' },
     ],
   },
   {
     slug: 'invoice-billing',
     id: 'mod-04-invoice-billing',
-    label: 'Rechnungen',
+    label: MODULE_LABELS['invoice-billing'],
     events: [
-      { action: 'invoice.issued', label: 'Rechnung gestellt' },
-      { action: 'invoice.payment_recorded', label: 'Zahlung erfasst' },
-      { action: 'invoice.dunning_notice', label: 'Mahnung erstellt' },
-      { action: 'invoice.cancelled', label: 'Rechnung storniert' },
+      { action: 'invoice.issued', label: 'Invoice issued' },
+      { action: 'invoice.payment_recorded', label: 'Payment recorded' },
+      { action: 'invoice.dunning_notice', label: 'Dunning notice created' },
+      { action: 'invoice.cancelled', label: 'Invoice cancelled' },
     ],
   },
   {
     slug: 'procurement-tracker',
     id: 'mod-06-procurement-tracker',
-    label: 'Einkauf',
+    label: MODULE_LABELS['procurement-tracker'],
     events: [
-      { action: 'po.submitted', label: 'Bestellung zur Freigabe eingereicht' },
-      { action: 'po.approved', label: 'Bestellung freigegeben' },
-      { action: 'po.rejected', label: 'Bestellung abgelehnt' },
+      { action: 'po.submitted', label: 'Purchase order submitted for approval' },
+      { action: 'po.approved', label: 'Purchase order approved' },
+      { action: 'po.rejected', label: 'Purchase order rejected' },
     ],
   },
   {
     slug: 'crm-lite',
     id: 'mod-10-crm-lite',
-    label: 'CRM',
+    label: MODULE_LABELS['crm-lite'],
     events: [
-      { action: 'company.created', label: 'Firma angelegt' },
-      { action: 'contact.created', label: 'Kontakt angelegt' },
-      { action: 'deal.created', label: 'Verkaufschance angelegt' },
-      { action: 'deal.stage_changed', label: 'Verkaufschance in neuer Phase' },
+      { action: 'company.created', label: 'Company created' },
+      { action: 'contact.created', label: 'Contact created' },
+      { action: 'deal.created', label: 'Deal created' },
+      { action: 'deal.stage_changed', label: 'Deal moved to another stage' },
     ],
   },
   {
     slug: 'support-tickets',
     id: 'mod-12-support-tickets',
-    label: 'Support',
-    events: [{ action: 'ticket.created', label: 'Ticket eingegangen' }],
+    label: MODULE_LABELS['support-tickets'],
+    events: [{ action: 'ticket.created', label: 'Ticket received' }],
   },
   {
     slug: 'offers',
     id: 'mod-13-offers',
-    label: 'Angebote',
-    events: [{ action: 'offer.sent', label: 'Angebot versendet' }],
+    label: MODULE_LABELS.offers,
+    events: [{ action: 'offer.sent', label: 'Offer sent' }],
   },
   {
     slug: 'subsidies-funds',
     id: 'mod-14-subsidies-funds',
-    label: 'Förderungen',
+    label: MODULE_LABELS['subsidies-funds'],
     events: [
-      { action: 'application.created', label: 'Förderantrag angelegt' },
-      { action: 'application.transitioned', label: 'Förderantrag im neuen Status' },
-      { action: 'tranche.recorded', label: 'Tranche erfasst' },
+      { action: 'application.created', label: 'Funding application created' },
+      { action: 'application.transitioned', label: 'Funding application changed status' },
+      { action: 'tranche.recorded', label: 'Tranche recorded' },
     ],
   },
   {
     slug: 'orders-delivery',
     id: 'mod-17-orders-delivery',
-    label: 'Aufträge',
+    label: MODULE_LABELS['orders-delivery'],
     events: [
-      { action: 'order.confirmed', label: 'Auftrag bestätigt' },
-      { action: 'order.delivered', label: 'Auftrag geliefert' },
-      { action: 'order.cancelled', label: 'Auftrag storniert' },
+      { action: 'order.confirmed', label: 'Order confirmed' },
+      { action: 'order.delivered', label: 'Order delivered' },
+      { action: 'order.cancelled', label: 'Order cancelled' },
     ],
   },
 ];
@@ -106,9 +108,9 @@ export function eventTypeOf(slug: string, action: string): string | null {
   return source && source.events.some((e) => e.action === action) ? `audit.${source.id}.${action}` : null;
 }
 
-/** What a person reads: "Support: Ticket eingegangen". */
-export function eventLabel(slug: string, action: string): string {
+/** What a person reads: "Support: Ticket received"; `say` puts both halves into their language. */
+export function eventLabel(slug: string, action: string, say: (text: string) => string = (text) => text): string {
   const source = EVENT_SOURCES.find((s) => s.slug === slug);
   const event = source?.events.find((e) => e.action === action);
-  return source && event ? `${source.label}: ${event.label}` : `${slug}: ${action}`;
+  return source && event ? `${say(source.label)}: ${say(event.label)}` : `${slug}: ${action}`;
 }

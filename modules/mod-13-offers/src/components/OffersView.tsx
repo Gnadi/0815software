@@ -5,6 +5,7 @@ import { fmtDate, fmtEur } from '../format';
 import { StatusBadge } from './StatusBadge';
 import { Can } from '../access';
 import { Pager } from './Pager';
+import { t, tn } from '../i18n';
 
 const PAGE_SIZE = 50;
 
@@ -17,14 +18,14 @@ interface Props {
 }
 
 const FILTERS = [
-  { value: '', label: 'ALL' },
-  { value: 'draft', label: 'DRAFT' },
-  { value: 'sent', label: 'SENT' },
-  { value: 'expired', label: 'EXPIRED' },
-  { value: 'accepted', label: 'ACCEPTED' },
-  { value: 'rejected', label: 'REJECTED' },
-  { value: 'withdrawn', label: 'WITHDRAWN' },
-  { value: 'superseded', label: 'SUPERSEDED' },
+  { value: '', label: t('ALL') },
+  { value: 'draft', label: t('DRAFT') },
+  { value: 'sent', label: t('SENT') },
+  { value: 'expired', label: t('EXPIRED') },
+  { value: 'accepted', label: t('ACCEPTED') },
+  { value: 'rejected', label: t('REJECTED') },
+  { value: 'withdrawn', label: t('WITHDRAWN') },
+  { value: 'superseded', label: t('SUPERSEDED') },
 ];
 
 export function OffersView({ initialStatus, onOpen, onNew, onAuthLost }: Props) {
@@ -55,7 +56,7 @@ export function OffersView({ initialStatus, onOpen, onNew, onAuthLost }: Props) 
     // Debounced, and the previous request aborted, so a fast typist neither
     // fires a query per keystroke nor sees an older answer land last.
     const controller = new AbortController();
-    const t = setTimeout(async () => {
+    const timer = setTimeout(async () => {
       try {
         const paged = new URLSearchParams(params);
         paged.set('limit', String(PAGE_SIZE));
@@ -67,11 +68,11 @@ export function OffersView({ initialStatus, onOpen, onNew, onAuthLost }: Props) 
       } catch (err) {
         if (controller.signal.aborted) return;
         if (err instanceof ApiError && err.status === 401) onAuthLost();
-        else setError(err instanceof Error ? err.message : 'Failed to load offers');
+        else setError(err instanceof Error ? err.message : t('Failed to load offers'));
       }
     }, 300);
     return () => {
-      clearTimeout(t);
+      clearTimeout(timer);
       controller.abort();
     };
   }, [params, offset, onAuthLost]);
@@ -80,17 +81,17 @@ export function OffersView({ initialStatus, onOpen, onNew, onAuthLost }: Props) 
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ OFF.01 · SALES</div>
-          <h1 className="resource__title">Offers</h1>
-          <p className="resource__desc">draft → sent → accepted / rejected; expired is derived from the validity date.</p>
+          <div className="resource__eyebrow mono">{t('§ OFF.01 · SALES')}</div>
+          <h1 className="resource__title">{t('Offers')}</h1>
+          <p className="resource__desc">{t('draft → sent → accepted / rejected; expired is derived from the validity date.')}</p>
         </div>
         <div className="resource__actions">
           <a className="btn btn--ghost" href={offersCsvUrl(params)}>
-            CSV ↓
+            {t('CSV ↓')}
           </a>
           <Can>
             <button className="btn btn--primary" onClick={onNew}>
-              + NEW OFFER
+              {t('+ NEW OFFER')}
             </button>
           </Can>
         </div>
@@ -99,33 +100,33 @@ export function OffersView({ initialStatus, onOpen, onNew, onAuthLost }: Props) 
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input aria-label="Search number, title or customer"
+        <input aria-label={t('Search number, title or customer')}
           className="field__input toolbar__search"
-          placeholder="Search number, title or customer…"
+          placeholder={t('Search number, title or customer…')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select aria-label="Show" className="field__input toolbar__filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
+        <select aria-label={t('Show')} className="field__input toolbar__filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
           {FILTERS.map((f) => (
             <option key={f.value} value={f.value}>
               {f.label}
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? `${total} OFFERS` : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(total, '{n} OFFER', '{n} OFFERS') : ''}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">NUMBER</th>
-              <th className="mono">TITLE</th>
-              <th className="mono">CUSTOMER</th>
-              <th className="mono">STATUS</th>
-              <th className="mono">VALID UNTIL</th>
-              <th className="mono" style={{ textAlign: 'right' }}>NET</th>
-              <th className="mono" style={{ textAlign: 'right' }}>GROSS</th>
+              <th className="mono">{t('NUMBER')}</th>
+              <th className="mono">{t('TITLE')}</th>
+              <th className="mono">{t('CUSTOMER')}</th>
+              <th className="mono">{t('STATUS')}</th>
+              <th className="mono">{t('VALID UNTIL')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('NET')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('GROSS')}</th>
             </tr>
           </thead>
           <tbody>
@@ -138,7 +139,7 @@ export function OffersView({ initialStatus, onOpen, onNew, onAuthLost }: Props) 
               >
                 <td className="mono">
                   <button className="linklike mono" onClick={() => onOpen(o.id)}>
-                    {o.number ?? `DRAFT #${o.id}`}
+                    {o.number ?? t('DRAFT #{id}', { id: o.id })}
                   </button>
                 </td>
                 <td>{o.title}</td>
@@ -154,7 +155,7 @@ export function OffersView({ initialStatus, onOpen, onNew, onAuthLost }: Props) 
             {rows && rows.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={7}>
-                  NO OFFERS MATCH
+                  {t('NO OFFERS MATCH')}
                 </td>
               </tr>
             )}

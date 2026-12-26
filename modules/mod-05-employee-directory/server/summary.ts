@@ -10,6 +10,7 @@ import {
 } from '../shared/summary.js';
 import { listDepartments, listEmployees } from './directory.js';
 import type { DepartmentRow, EmployeeRow } from '../shared/types.js';
+import { msg } from '../shared/i18n.js';
 
 /**
  * What MOD-05 tells a shell about itself.
@@ -34,12 +35,14 @@ const SUPPORTED: ContextFilter[] = [];
 
 const LIST_LIMIT = 8;
 
+const STATUS_BADGES: Record<EmployeeRow['status'], string> = { active: msg('ACTIVE'), offboarded: msg('OFFBOARDED') };
+
 function employeeItem(employee: EmployeeRow): SummaryItem {
   return {
     id: String(employee.id),
     title: employee.name,
     subtitle: `${employee.job_title} · ${employee.department_name}`,
-    badge: employee.status.toUpperCase(),
+    badge: STATUS_BADGES[employee.status],
     tone: employee.status === 'active' ? 'neutral' : 'warn',
     at: employee.start_date,
     href: `/#employee?id=${employee.id}`,
@@ -50,7 +53,7 @@ function departmentItem(department: DepartmentRow): SummaryItem {
   return {
     id: String(department.id),
     title: department.name,
-    subtitle: `${department.employee_count} people`,
+    subtitle: department.employee_count === 1 ? '1 person' : `${department.employee_count} people`,
     badge: department.code,
     tone: 'neutral',
     at: null,

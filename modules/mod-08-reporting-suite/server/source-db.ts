@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import type { QueryResult } from '../shared/types.js';
 import {
   checkReportSql,
@@ -188,7 +189,7 @@ function duplicateColumn(columns: string[]): string | null {
   return columns.find((c, i) => columns.indexOf(c) !== i) ?? null;
 }
 const duplicateMessage = (name: string): string =>
-  `Two columns are called "${name}" — name them apart with AS, e.g. a.name AS customer, b.name AS project`;
+  msg(`Two columns are called "${name}" — name them apart with AS, e.g. a.name AS customer, b.name AS project`);
 
 /** The same, told to the author when saving. Null when the query cannot be prepared: running it says why. */
 export function duplicateColumnIn(db: Database.Database, sql: string): string | null {

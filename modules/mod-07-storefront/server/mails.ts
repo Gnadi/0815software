@@ -4,6 +4,7 @@ import type { ShopSettings, Withdrawal } from '../shared/types.js';
 import type { PlatformHooks } from './platform.js';
 import { isLink } from './shop-settings.js';
 import { guestOrder, nowIso } from './store.js';
+import { day, t } from './language.js';
 import { withdrawal } from './withdrawals.js';
 import { fmtRate } from '../shared/vat.js';
 
@@ -16,6 +17,10 @@ import { fmtRate } from '../shared/vat.js';
  * What was handed over is a row in `mails_sent`, written after PS-03 took it:
  * with PS-03 away the mail stays due and the next tick sends it. The same key
  * twice is one mail at PS-03, so a crash between the two sends nothing twice.
+ *
+ * Both are in the company's language (DEFAULT_LANGUAGE), as the seller's own
+ * texts in them are: a mail may be written days after the order, and which
+ * language the buyer read the shop in is not kept.
  */
 
 /** PS-03 takes 20,000 characters; a longer text is named by its address instead. */
@@ -37,7 +42,7 @@ export interface MailContext {
 }
 
 function sellerLines(s: ShopSettings): string {
-  return [s.seller_name, s.seller_address, s.seller_email, s.seller_phone, s.seller_vat_id && `VAT ID ${s.seller_vat_id}`, s.seller_register, s.seller_more].filter(Boolean).join('\n');
+  return [s.seller_name, s.seller_address, s.seller_email, s.seller_phone, s.seller_vat_id && t('VAT ID {vat_id}', { vat_id: s.seller_vat_id }), s.seller_register, s.seller_more].filter(Boolean).join('\n');
 }
 
 export function orderMail(db: Database.Database, orderId: number, ctx: Pick<MailContext, 'publicBaseUrl' | 'orderUrl'>): { to: string; subject: string; body: string } {
@@ -53,28 +58,30 @@ export function orderMail(db: Database.Database, orderId: number, ctx: Pick<Mail
   const stored = db.prepare('SELECT data FROM shop_settings WHERE id = ?').get(row.settings_id) as { data: string } | undefined;
   const s = stored ? (JSON.parse(stored.data) as ShopSettings) : null;
   const parts = [
-    `Hello ${order.customer_name},`,
-    `we have received your order ${order.ref} of ${order.created_at.slice(0, 16).replace('T', ' ')} UTC.`,
-    order.lines.map((l) => `${l.quantity} × ${l.name} (${l.sku}) — ${fmtEur(l.unit_price_cents)} each, ${fmtEur(l.line_gross_cents)}`).join('\n'),
+    t('Hello {name},', { name: order.customer_name }),
+    t('we have received your order {ref} of {time} UTC.', { ref: order.ref, time: `${day(order.created_at)} ${order.created_at.slice(11, 16)}` }),
+    order.lines
+      .map((l) => t('{quantity} × {name} ({sku}) — {price} each, {total}', { quantity: l.quantity, name: l.name, sku: l.sku, price: fmtEur(l.unit_price_cents), total: fmtEur(l.line_gross_cents) }))
+      .join('\n'),
     [
-      ...(order.totals.shipping_cents > 0 ? [`Shipping ${fmtEur(order.totals.shipping_cents)}`] : []),
-      `Net ${fmtEur(order.totals.net_cents)}`,
-      ...order.totals.by_rate.map((r) => `VAT ${fmtRate(r.rate)} % ${fmtEur(r.vat_cents)}`),
-      `Total ${fmtEur(order.totals.gross_cents)}`,
+      ...(order.totals.shipping_cents > 0 ? [t('Shipping {amount}', { amount: fmtEur(order.totals.shipping_cents) })] : []),
+      t('Net {amount}', { amount: fmtEur(order.totals.net_cents) }),
+      ...order.totals.by_rate.map((r) => t('VAT {rate} % {amount}', { rate: fmtRate(r.rate), amount: fmtEur(r.vat_cents) })),
+      t('Total {amount}', { amount: fmtEur(order.totals.gross_cents) }),
     ].join('\n'),
-    `Goes to:\n${[row.company, order.customer_name, row.address, row.vat_id && `VAT ID ${row.vat_id}`].filter(Boolean).join('\n')}`,
-    `Status and payment: ${ctx.orderUrl(order.ref)}`,
+    `${t('Goes to:')}\n${[row.company, order.customer_name, row.address, row.vat_id && t('VAT ID {vat_id}', { vat_id: row.vat_id })].filter(Boolean).join('\n')}`,
+    t('Status and payment: {link}', { link: ctx.orderUrl(order.ref) }),
   ];
   if (s) {
     const texts: [string, string, string][] = [
-      ['Shipping and delivery', s.shipping_note, ''],
-      ...(row.buyer === 'consumer' ? ([['Right of withdrawal', s.withdrawal, 'withdrawal']] as [string, string, string][]) : []),
-      ['Terms', s.terms, 'terms'],
+      [t('Shipping and delivery'), s.shipping_note, ''],
+      ...(row.buyer === 'consumer' ? ([[t('Right of withdrawal'), s.withdrawal, 'withdrawal']] as [string, string, string][]) : []),
+      [t('Terms'), s.terms, 'terms'],
     ];
     const seller = s.seller_name ? sellerLines(s) : '';
     const closing = [
-      ...(row.buyer === 'consumer' ? [`To withdraw from the contract: ${ctx.publicBaseUrl}/withdraw`] : []),
-      ...(seller ? [`Seller:\n${seller}`] : []),
+      ...(row.buyer === 'consumer' ? [t('To withdraw from the contract: {link}', { link: `${ctx.publicBaseUrl}/withdraw` })] : []),
+      ...(seller ? [`${t('Seller:')}\n${seller}`] : []),
     ];
     let room = MAX_BODY - [...parts, ...closing].join('\n\n').length;
     for (const [title, text, page] of texts) {
@@ -86,17 +93,22 @@ export function orderMail(db: Database.Database, orderId: number, ctx: Pick<Mail
     }
     parts.push(...closing);
   }
-  return { to: row.email, subject: `We received your order ${order.ref}`, body: parts.join('\n\n') };
+  return { to: row.email, subject: t('We received your order {ref}', { ref: order.ref }), body: parts.join('\n\n') };
 }
 
 export function withdrawalMail(w: Withdrawal, seller: string): { to: string; subject: string; body: string } {
   return {
     to: w.email,
-    subject: 'We received your withdrawal',
+    subject: t('We received your withdrawal'),
     body: [
-      `Hello ${w.name},`,
-      `we received your withdrawal on ${w.received_at.slice(0, 10)} at ${w.received_at.slice(11, 19)} UTC. This is what you declared:`,
-      [`Name: ${w.name}`, `Order: ${w.order_ref}`, `Withdrawn: ${w.scope || 'the whole order'}`, `Receipt to: ${w.email}`].join('\n'),
+      t('Hello {name},', { name: w.name }),
+      t('we received your withdrawal on {date} at {time} UTC. This is what you declared:', { date: day(w.received_at), time: w.received_at.slice(11, 19) }),
+      [
+        t('Name: {name}', { name: w.name }),
+        t('Order: {ref}', { ref: w.order_ref }),
+        t('Withdrawn: {items}', { items: w.scope || t('the whole order') }),
+        t('Receipt to: {email}', { email: w.email }),
+      ].join('\n'),
       ...(seller ? [seller] : []),
     ].join('\n\n'),
   };

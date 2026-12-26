@@ -227,6 +227,7 @@ textarea.field__input {
 }
 
 .shopbar__brand {
+  margin-right: auto;
   display: flex;
   gap: 10px;
   padding: 18px 0;
@@ -267,6 +268,12 @@ textarea.field__input {
 
 .shopbar__item--dim {
   color: var(--fg-mute);
+}
+
+.shopbar__lang {
+  align-self: center;
+  font-size: 11px;
+  color: var(--fg-dim);
 }
 
 .shop__main {
@@ -814,6 +821,7 @@ textarea.field__input {
 }
 
 .timeline__at {
+  white-space: nowrap;
   font-size: 11px;
   color: var(--fg-mute);
   font-variant-numeric: tabular-nums;
@@ -878,6 +886,7 @@ textarea.field__input {
 
 .table__rowactions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -1118,6 +1127,13 @@ textarea.field__input {
   .shopbar {
     padding: 0 16px;
     flex-wrap: wrap;
+    gap: 0 24px;
+  }
+
+  /* The language beside the shop's name, the way through the shop below. */
+  .shopbar__nav {
+    order: 1;
+    width: 100%;
   }
 
   .shop__main {

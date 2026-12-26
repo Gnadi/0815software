@@ -1,6 +1,8 @@
 import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
+import { fill, msg } from '../shared/i18n.js';
 import type { InboxItem } from '../shared/summary.js';
+import type { LeaveType } from '../shared/types.js';
 import type { People } from './people.js';
 import { consume } from './watch.js';
 import { mayAct } from './inbox.js';
@@ -26,7 +28,16 @@ import { addDays, weekStartOf } from '../shared/time.js';
 const emailOf = (db: Database.Database, employeeId: number): string | null =>
   ((db.prepare('SELECT email FROM employees WHERE id = ?').get(employeeId) as { email: string | null } | undefined)?.email ?? null)?.toLowerCase() ?? null;
 
-const LEAVE: Record<string, string> = { vacation: 'Vacation', sick: 'Sick leave', special: 'Special leave', unpaid: 'Unpaid leave', comp_time: 'Time off in lieu' };
+/** Written out for each kind: a shell and PS-03 are shown the whole line, and only whole texts are translated. */
+const LEAVE: Record<LeaveType, { mine: string; of: string }> = {
+  vacation: { mine: msg('Vacation · {from} – {to}'), of: msg('{name} · Vacation · {from} – {to}') },
+  sick: { mine: msg('Sick leave · {from} – {to}'), of: msg('{name} · Sick leave · {from} – {to}') },
+  special: { mine: msg('Special leave · {from} – {to}'), of: msg('{name} · Special leave · {from} – {to}') },
+  unpaid: { mine: msg('Unpaid leave · {from} – {to}'), of: msg('{name} · Unpaid leave · {from} – {to}') },
+  comp_time: { mine: msg('Time off in lieu · {from} – {to}'), of: msg('{name} · Time off in lieu · {from} – {to}') },
+};
+const leaveLine = (r: { type: LeaveType; start_date: string; end_date: string; name: string }, whose: 'mine' | 'of'): string =>
+  fill(LEAVE[r.type][whose], { name: r.name, from: r.start_date, to: r.end_date });
 
 /** Monday of last week, counted from today where the people work, not in UTC. */
 function lastWeekStart(nowMs: number): string {
@@ -41,13 +52,13 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
         `SELECT r.id, r.employee_id, r.type, r.start_date, r.end_date, r.created_at, e.name FROM leave_requests r JOIN employees e ON e.id = r.employee_id
          WHERE r.status = 'requested' AND lower(COALESCE(e.email, '')) != ? ORDER BY r.created_at`,
       )
-      .all(person) as { id: number; employee_id: number; type: string; start_date: string; end_date: string; created_at: string; name: string }[];
+      .all(person) as { id: number; employee_id: number; type: LeaveType; start_date: string; end_date: string; created_at: string; name: string }[];
     for (const r of leave) {
       items.push({
         id: `leave-${r.id}`,
         kind: 'approval',
         title: 'A leave request waits for your decision',
-        detail: `${r.name} · ${LEAVE[r.type] ?? r.type} · ${r.start_date} – ${r.end_date}`,
+        detail: leaveLine(r, 'of'),
         tone: 'neutral',
         at: r.created_at,
         href: `/#absences?employee=${r.employee_id}&year=${r.start_date.slice(0, 4)}`,
@@ -93,8 +104,7 @@ export function watchTime(db: Database.Database, people: People): void {
   consume<{ id: number; request_id: number; type: string; actor: string; note: string | null }>(db, 'leave_events', 'leave_events', (ev) => {
     const r = db
       .prepare('SELECT r.employee_id, r.type, r.start_date, r.end_date, e.name FROM leave_requests r JOIN employees e ON e.id = r.employee_id WHERE r.id = ?')
-      .get(ev.request_id) as { employee_id: number; type: string; start_date: string; end_date: string; name: string };
-    const what = `${LEAVE[r.type] ?? r.type} · ${r.start_date} – ${r.end_date}`;
+      .get(ev.request_id) as { employee_id: number; type: LeaveType; start_date: string; end_date: string; name: string };
     if (ev.type === 'requested') {
       people.notify({
         kind: 'leave-requested',
@@ -104,7 +114,7 @@ export function watchTime(db: Database.Database, people: People): void {
         recipients: [],
         actor: ev.actor,
         title: 'A leave request waits for your decision',
-        detail: `${r.name} · ${what}`,
+        detail: leaveLine(r, 'of'),
         href: `/#absences?employee=${r.employee_id}&year=${r.start_date.slice(0, 4)}`,
         key: `leave:${ev.id}`,
       });
@@ -117,7 +127,7 @@ export function watchTime(db: Database.Database, people: People): void {
         recipients: [emailOf(db, r.employee_id)],
         actor: ev.actor,
         title: ev.type === 'approved' ? 'Your leave request was approved' : 'Your leave request was rejected',
-        detail: `${what}${ev.note ? ` · ${ev.note}` : ''}`,
+        detail: `${leaveLine(r, 'mine')}${ev.note ? ` · ${ev.note}` : ''}`,
         href: `/#absences?employee=${r.employee_id}&year=${r.start_date.slice(0, 4)}`,
         key: `leave:${ev.id}`,
       });
@@ -162,7 +172,7 @@ export function watchTime(db: Database.Database, people: People): void {
         recipients: [emailOf(db, ev.employee_id)],
         actor: ev.actor,
         title: ev.action === 'approve' ? 'Your timesheet was approved' : 'Your timesheet was sent back',
-        detail: `Week of ${ev.week_start}${ev.note ? ` · ${ev.note}` : ''}`,
+        detail: ev.note ? `Week of ${ev.week_start} · ${ev.note}` : `Week of ${ev.week_start}`,
         href: `/#timesheets?employee=${ev.employee_id}&week=${ev.week_start}`,
         key: `week:${ev.id}`,
       });

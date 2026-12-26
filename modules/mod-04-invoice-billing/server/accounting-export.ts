@@ -4,6 +4,7 @@ import { BUCHUNGSSTAPEL_COLUMNS } from '../shared/datev-columns.js';
 import type { TaxExemptionCategory } from '../shared/types.js';
 import { countryOfVatId } from '../shared/address.js';
 import { isEuCountry } from '../shared/countries.js';
+import { msg } from '../shared/i18n.js';
 import { creditNoteVatRounding, DomainError, nowIso } from './invoices.js';
 
 /**
@@ -633,7 +634,7 @@ export function datevExport(
     } else {
       const revenue = b.revenue_key ? settings.revenue[b.revenue_key] : undefined;
       if (!b.revenue_key || !revenue || revenue.account === null) {
-        const what = b.revenue_key ? REVENUE_LABELS[b.revenue_key] : '0 % without a VAT category';
+        const what = b.revenue_key ? REVENUE_LABELS[b.revenue_key] : msg('0 % without a VAT category');
         problems.push({
           field: `datev.revenue.${b.revenue_key ?? 'missing_category'}`,
           message: b.revenue_key

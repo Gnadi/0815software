@@ -9,6 +9,7 @@ import { hardeningFromEnv } from './hardening.js';
 import { refreshSellerSource, startSellerSourceRefresh } from './seller.js';
 import { SellerSource } from './seller-settings.js';
 import { assertProductionConfig, demoDataFromEnv } from './guard.js';
+import { languageFromEnv, speakAtHome } from './language.js';
 import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
@@ -34,6 +35,8 @@ assertProductionConfig([
 ]);
 // Before the database: the report views count overdue days in this zone.
 setBusinessTimeZone(config.businessTimeZone);
+// Mails, documents and notifications are written in this language (server/language.ts).
+await speakAtHome(languageFromEnv());
 const db = openDb(config.databasePath);
 
 // When running the compiled server (dist/server/server/index.js), the built

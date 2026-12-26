@@ -7,6 +7,7 @@ import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
 import type { SessionConfig } from '../server/auth.js';
 import { base32Decode, hotp, stepAt } from '../server/totp.js';
+import { speakAtHome } from '../server/language.js';
 import { deviceLabel, type SecurityKind } from '../server/security-notify.js';
 
 const session: SessionConfig = { secret: 'test-secret', ttlHours: 12, secureCookie: false };
@@ -138,6 +139,18 @@ describe('security notifications to the person', () => {
     expect(sent[0]).toMatchObject({ kind: 'new-device', email: 'member@acme.test' });
     expect(sent[0]!.detail).toContain('Safari on macOS · 198.51.100.2');
     expect(db.prepare("SELECT COUNT(*) AS n FROM auth_events WHERE type = 'new_device'").get()).toEqual({ n: 1 });
+  });
+
+  it('says so in the company’s language; what is stored stays as it is', async () => {
+    await speakAtHome('de');
+    try {
+      await login('member@acme.test', 'demo-member', { device: { user_agent: PHONE } });
+      await login('member@acme.test', 'demo-member', { device: { user_agent: LAPTOP, ip: '198.51.100.2' } });
+    } finally {
+      await speakAtHome('en');
+    }
+    expect(sent[0]!.detail).toMatch(/^Safari auf macOS · 198\.51\.100\.2 · \d\d\.\d\d\.\d{4} \d\d:\d\d UTC\. Waren Sie das nicht, ändern Sie Ihr Passwort\.$/);
+    expect(db.prepare('SELECT label FROM known_devices ORDER BY id DESC LIMIT 1').get()).toEqual({ label: 'Safari on macOS' });
   });
 
   it('crossing into the backoff is told once, not once per guess', async () => {

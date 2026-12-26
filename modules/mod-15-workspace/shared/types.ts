@@ -1,3 +1,4 @@
+import { msg } from './i18n.js';
 import type { ModuleSummary, SummaryContext } from './summary.js';
 
 /** The kinds of widget a board can hold. */
@@ -23,6 +24,13 @@ export interface Widget {
   w: number;
   h: number;
 }
+
+/**
+ * The board every new person starts with, so nobody meets an empty screen. It
+ * is stored under this name; until somebody gives it one of their own, the
+ * screens show it in their language (`boardName`, src/api.ts).
+ */
+export const STARTER_BOARD = msg('Overview');
 
 export interface Board {
   id: number;

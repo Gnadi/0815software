@@ -268,6 +268,13 @@ prove overdue/upcoming against fixed inputs without touching real time.
 
 ## API reference
 
+The screens are in English and German, in the reader's language
+([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)); the module writes no
+documents or mails of its own, and its notifications follow
+`DEFAULT_LANGUAGE`. Status and category are stored and sent as their keys
+(`under_review`, `rd`) and translated only where they are shown; the CSV is the
+same for everyone (`test/german-funding.test.ts`).
+
 Session:
 
 | Method | Path | Notes |

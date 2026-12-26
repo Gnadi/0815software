@@ -3,8 +3,11 @@ import { AccessProvider, type AccessLevel } from './access';
 import type { ResourceDef } from '../shared/resources';
 import { api } from './api';
 import { ChangeLog } from './components/ChangeLog';
+import { LanguagePicker } from './components/LanguagePicker';
+import { t, verbatim } from './i18n';
 import { Login } from './components/Login';
 import { ResourceView } from './components/ResourceView';
+import { labelOf } from './resource-texts';
 import { NotRunning, SignInAgain, useSession } from './session';
 import { useView, type Screens } from './view';
 
@@ -42,8 +45,8 @@ export function App() {
         </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
-            <span className="sidebar__num">MOD-02</span>
-            <span>ADMIN DASHBOARD</span>
+            <span className="sidebar__num">{verbatim('MOD-02')}</span>
+            <span>{t('ADMIN DASHBOARD')}</span>
           </div>
           <nav className="sidebar__nav">
             {resources.map((r) => (
@@ -52,24 +55,25 @@ export function App() {
                 className={`sidebar__item mono ${r.name === resource?.name ? 'is-active' : ''}`}
                 onClick={() => go({ name: 'resource', of: r.name })}
               >
-                {r.label}
+                {labelOf(r)}
               </button>
             ))}
             {access === 'manage' && (
               <button className={`sidebar__item mono ${view.name === 'changes' ? 'is-active' : ''}`} onClick={() => go({ name: 'changes' })}>
-                Change log
+                {t('Change log')}
               </button>
             )}
           </nav>
           <div className="sidebar__foot mono">
-            <span>0815SOFTWARE · AGPL-3.0</span>
+            <span>{verbatim('0815SOFTWARE · AGPL-3.0')}</span>
+            <LanguagePicker />
             <button
               className="sidebar__logout mono"
               onClick={() => {
                 void session.signOut(api.logout);
               }}
             >
-              LOG OUT ↗
+              {t('LOG OUT ↗')}
             </button>
           </div>
         </aside>

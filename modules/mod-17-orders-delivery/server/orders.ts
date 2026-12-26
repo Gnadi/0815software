@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { businessDate } from './business-date.js';
+import { houseLanguage } from './language.js';
 import type { Page, PageResult } from './paging.js';
 import { lineNetCents, milli, QTY_SCALE, totalsOf } from '../shared/money.js';
 import type {
@@ -108,6 +109,7 @@ interface NoteStored {
   stock_returned_at: string | null;
   stock_return_error: string | null;
   request_key?: string | null;
+  language?: string;
 }
 
 export function getOrderStored(db: Database.Database, id: number): OrderStored {
@@ -170,7 +172,7 @@ function noteLines(db: Database.Database, noteId: number): DeliveryNoteLine[] {
 }
 
 function toNote(db: Database.Database, row: NoteStored, orderNumber: string): DeliveryNote {
-  const { request_key: _key, ...note } = row;
+  const { request_key: _key, language: _language, ...note } = row;
   return { ...note, order_number: orderNumber, lines: noteLines(db, row.id) };
 }
 
@@ -321,6 +323,11 @@ export function getDeliveryNote(db: Database.Database, id: number): DeliveryNote
   return toNote(db, row, getOrderStored(db, row.order_id).number);
 }
 
+/** The language an order's confirmation or a delivery note went out in: its PDF is drawn again in that one. */
+export function languageOf(db: Database.Database, document: 'orders' | 'delivery_notes', id: number): string {
+  return db.prepare(`SELECT language FROM ${document} WHERE id = ?`).pluck().get(id) as string;
+}
+
 export function deliveryNoteByNumber(db: Database.Database, number: string): DeliveryNote {
   const row = db.prepare('SELECT id FROM delivery_notes WHERE number = ?').get(number) as { id: number } | undefined;
   if (!row) throw new DomainError(404, 'Delivery note not found');
@@ -388,8 +395,8 @@ export function createOrder(db: Database.Database, input: OrderInput, actor: str
       .prepare(
         `INSERT INTO orders (number, order_date, customer_name, customer_contact, customer_email, customer_vat_id,
                              customer_address, customer_party_id, customer_source, customer_external_id,
-                             customer_reference, source_reference, source_accepted_at, note, created_at, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                             customer_reference, source_reference, source_accepted_at, note, created_at, created_by, language)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         number,
@@ -408,6 +415,7 @@ export function createOrder(db: Database.Database, input: OrderInput, actor: str
         input.note,
         nowIso(),
         actor,
+        houseLanguage(),
       );
     const id = Number(info.lastInsertRowid);
     const insert = db.prepare(
@@ -498,8 +506,8 @@ export function createDeliveryNote(db: Database.Database, orderId: number, input
 
     const number = nextNumber(db, 'delivery_note', deliveredOn);
     const info = db
-      .prepare('INSERT INTO delivery_notes (number, order_id, delivered_on, note, created_at, created_by, request_key) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(number, orderId, deliveredOn, input.note, nowIso(), actor, input.requestKey ?? null);
+      .prepare('INSERT INTO delivery_notes (number, order_id, delivered_on, note, created_at, created_by, request_key, language) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(number, orderId, deliveredOn, input.note, nowIso(), actor, input.requestKey ?? null, houseLanguage());
     const noteId = Number(info.lastInsertRowid);
     const insert = db.prepare('INSERT INTO delivery_note_lines (delivery_note_id, order_line_id, quantity) VALUES (?, ?, ?)');
     for (const l of input.lines) insert.run(noteId, l.orderLineId, l.quantity);

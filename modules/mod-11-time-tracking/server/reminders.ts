@@ -1,6 +1,8 @@
 import type Database from 'better-sqlite3';
 import { addDays, fmtHm, weekStartOf } from '../shared/time.js';
 import type { ReminderKind, ReminderSent } from '../shared/types.js';
+import { letter } from './expense-platform.js';
+import { day, t } from './language.js';
 import type { PlatformHooks } from './platform.js';
 import { localOf, readTimerSettings, runningTimers } from './timer.js';
 import { nowIso, timesheetStatus } from './tracking.js';
@@ -64,16 +66,16 @@ export function dueReminders(db: Database.Database, now = Date.now()): DueRemind
         name: p.name,
         email: p.email,
         ref: lastWeek,
-        subject: `Your timesheet for the week of ${lastWeek} is not submitted yet`,
-        body: `Hello ${p.name},\n\nyour timesheet for ${lastWeek} – ${lastWeekEnd} is still a draft (${fmtHm(booked)} booked). Please check it and submit it for approval.`,
+        subject: t('Your timesheet for the week of {week} is not submitted yet', { week: day(lastWeek) }),
+        body: letter(p.name, t('your timesheet for {from} – {to} is still a draft ({hours} booked). Please check it and submit it for approval.', { from: day(lastWeek), to: day(lastWeekEnd), hours: fmtHm(booked) })),
       });
     }
   }
 
-  const t = settings.timer_reminder;
-  if (t.enabled) {
+  const left = settings.timer_reminder;
+  if (left.enabled) {
     for (const timer of runningTimers(db, now)) {
-      if (timer.elapsed_minutes < t.after_minutes) continue;
+      if (timer.elapsed_minutes < left.after_minutes) continue;
       const person = db.prepare('SELECT name, email FROM employees WHERE id = ?').get(timer.employee_id) as { name: string; email: string | null };
       if (!person.email || person.email.trim() === '' || alreadySent(db, 'timer_running', timer.employee_id, timer.started_at)) continue;
       due.push({
@@ -82,8 +84,8 @@ export function dueReminders(db: Database.Database, now = Date.now()): DueRemind
         name: person.name,
         email: person.email,
         ref: timer.started_at,
-        subject: `Your timer on ${timer.project_name} is still running`,
-        body: `Hello ${person.name},\n\nyour timer on ${timer.project_name}${timer.task_name ? ` · ${timer.task_name}` : ''} has been running for ${fmtHm(timer.elapsed_minutes)}. If you forgot to stop it, stop it and say when you finished.`,
+        subject: t('Your timer on {project} is still running', { project: timer.project_name }),
+        body: letter(person.name, t('your timer on {project} has been running for {hours}. If you forgot to stop it, stop it and say when you finished.', { project: timer.task_name ? `${timer.project_name} · ${timer.task_name}` : timer.project_name, hours: fmtHm(timer.elapsed_minutes) })),
       });
     }
   }

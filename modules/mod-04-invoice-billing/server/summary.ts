@@ -11,6 +11,7 @@ import {
 } from '../shared/summary.js';
 import { businessDate } from './business-date.js';
 import { listInvoices, todayIso } from './invoices.js';
+import { msg } from '../shared/i18n.js';
 import type { InvoiceRow } from '../shared/types.js';
 
 /**
@@ -55,12 +56,19 @@ function tone(row: InvoiceRow): SummaryTone {
   return 'neutral';
 }
 
+const STATUS_BADGES: Record<InvoiceRow['status'], string> = {
+  draft: msg('DRAFT'),
+  sent: msg('SENT'),
+  paid: msg('PAID'),
+  cancelled: msg('CANCELLED'),
+};
+
 function toItem(row: InvoiceRow): SummaryItem {
   return {
     id: row.number ?? `draft-${row.id}`,
-    title: `${row.number ?? 'DRAFT'} · ${row.customer_name}`,
+    title: row.number === null ? `DRAFT · ${row.customer_name}` : `${row.number} · ${row.customer_name}`,
     subtitle: fmtEur(row.gross_cents),
-    badge: row.overdue ? 'OVERDUE' : row.status.toUpperCase(),
+    badge: row.overdue ? 'OVERDUE' : STATUS_BADGES[row.status],
     tone: tone(row),
     at: row.due_date ?? row.issue_date ?? row.created_at,
     href: `/#invoice?id=${row.id}`,

@@ -10,6 +10,8 @@ import { FlexView } from './components/FlexView';
 import { ExportView } from './components/ExportView';
 import { ExpensesView } from './components/ExpensesView';
 import { wipeOffline } from './pwa/outbox';
+import { LanguagePicker } from './components/LanguagePicker';
+import { t, verbatim } from './i18n';
 import { Login } from './components/Login';
 import { ProjectsView } from './components/ProjectsView';
 import { SummaryView } from './components/SummaryView';
@@ -26,19 +28,19 @@ type Screen = { name: View; employee?: number; week?: string; year?: number; tab
 
 /** `manage`: everyone's hours at once — the server refuses them below that (server/access.ts). */
 const NAV: { view: View; label: string; manage?: true }[] = [
-  { view: 'my-area', label: 'My Area' },
-  { view: 'daily', label: 'Daily Entry' },
-  { view: 'my-tasks', label: 'My Tasks' },
-  { view: 'timesheets', label: 'Timesheets' },
-  { view: 'absences', label: 'Absences' },
-  { view: 'expenses', label: 'Expenses' },
-  { view: 'flex', label: 'Flexitime' },
-  { view: 'summary', label: 'Summary', manage: true },
-  { view: 'export', label: 'Export', manage: true },
-  { view: 'projects', label: 'Projects' },
-  { view: 'employees', label: 'Employees' },
-  { view: 'ai', label: 'AI apps' },
-  { view: 'changes', label: 'Change log', manage: true },
+  { view: 'my-area', label: t('My Area') },
+  { view: 'daily', label: t('Daily Entry') },
+  { view: 'my-tasks', label: t('My Tasks') },
+  { view: 'timesheets', label: t('Timesheets') },
+  { view: 'absences', label: t('Absences') },
+  { view: 'expenses', label: t('Expenses') },
+  { view: 'flex', label: t('Flexitime') },
+  { view: 'summary', label: t('Summary'), manage: true },
+  { view: 'export', label: t('Export'), manage: true },
+  { view: 'projects', label: t('Projects') },
+  { view: 'employees', label: t('Employees') },
+  { view: 'ai', label: t('AI apps') },
+  { view: 'changes', label: t('Change log'), manage: true },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
@@ -122,8 +124,8 @@ export function App() {
         </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
-            <span className="sidebar__num">MOD-11</span>
-            <span>TIME & EXPENSES</span>
+            <span className="sidebar__num">{verbatim('MOD-11')}</span>
+            <span>{t('TIME & EXPENSES')}</span>
           </div>
           <nav className="sidebar__nav">
             {NAV.filter((n) => !n.manage || access === 'manage').map(({ view: target, label }) => (
@@ -137,7 +139,8 @@ export function App() {
             ))}
           </nav>
           <div className="sidebar__foot mono">
-            <span>0815SOFTWARE · AGPL-3.0</span>
+            <span>{verbatim('0815SOFTWARE · AGPL-3.0')}</span>
+            <LanguagePicker />
             <button
               className="sidebar__logout mono"
               onClick={() => {
@@ -146,7 +149,7 @@ export function App() {
                 void session.signOut(() => api.logout().then(() => wipeOffline().catch(() => undefined)));
               }}
             >
-              LOG OUT ↗
+              {t('LOG OUT ↗')}
             </button>
           </div>
         </aside>

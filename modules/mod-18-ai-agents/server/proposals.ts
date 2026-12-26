@@ -6,7 +6,8 @@ import { DomainError, nowIso } from './agents.js';
 import type { PlatformHooks } from './platform.js';
 import type { People } from './people.js';
 import { consume } from './watch.js';
-import type { ProposalDetail, ProposalStatus } from '../shared/types.js';
+import { msg } from '../shared/i18n.js';
+import { CONFIRMED_BY_PERSON, type ProposalDetail, type ProposalStatus } from '../shared/types.js';
 
 /**
  * Proposals (docs/AI-AGENTS-PLAN.md § 4 principle 4, invariant 7): an agent
@@ -221,6 +222,13 @@ export interface ProposalExecutor {
 /** What its person can still decide: undecided, failed, or sent without an answer. */
 const OPEN: readonly ProposalStatus[] = ['proposed', 'failed', 'unknown'];
 
+/** The status inside a sentence: marked, so that the sentence is translated whole. */
+const STATE: Record<ProposalStatus, string> = { proposed: msg('proposed'), approved: msg('approved'), rejected: msg('rejected'), executed: msg('executed'), failed: msg('failed'), unknown: msg('unknown') };
+const decided = (status: ProposalStatus): DomainError => {
+  const state = STATE[status];
+  return new DomainError(409, `The proposal was already ${state}`);
+};
+
 /** The longest excerpt of what a carried-out action answered that is kept with it. */
 const RESULT_EXCERPT = 500;
 
@@ -244,7 +252,7 @@ export async function approveProposal(
   repeat = false,
 ): Promise<ProposalDetail> {
   const before = getProposal(db, id, actor);
-  if (!OPEN.includes(before.status)) throw new DomainError(409, `The proposal was already ${before.status}`);
+  if (!OPEN.includes(before.status)) throw decided(before.status);
   if (before.status === 'unknown' && !repeat) throw new DomainError(409, 'It may already have been carried out — check there first, then confirm it or send it again');
   if (before.arguments === null) throw new DomainError(409, 'The proposal expired — its content is gone');
   if (!executor) throw new DomainError(503, 'Nothing here can carry out this action');
@@ -257,7 +265,7 @@ export async function approveProposal(
   const changed = JSON.stringify(args) !== JSON.stringify(before.arguments);
   db.transaction(() => {
     const status = (db.prepare(`SELECT ${STATUS} AS s FROM proposals WHERE id = ?`).get(id) as { s: ProposalStatus }).s;
-    if (!OPEN.includes(status)) throw new DomainError(409, `The proposal was already ${status}`);
+    if (!OPEN.includes(status)) throw decided(status);
     // final_arguments is written once: what a later approval changed goes with its event.
     if (before.final_arguments === null) db.prepare('UPDATE proposals SET final_arguments = ? WHERE id = ?').run(JSON.stringify(args), id);
     addEvent(db, id, 'approved', actor, changed ? { changed: true } : null, before.final_arguments !== null && JSON.stringify(args) !== JSON.stringify(before.final_arguments) ? { arguments: args } : null);
@@ -278,8 +286,8 @@ export async function approveProposal(
 export function rejectProposal(db: Database.Database, id: number, actor: string, reason: unknown): ProposalDetail {
   return db.transaction(() => {
     const before = getProposal(db, id, actor);
-    if (!OPEN.includes(before.status)) throw new DomainError(409, `The proposal was already ${before.status}`);
-    addEvent(db, id, 'rejected', actor, null, { reason: typeof reason === 'string' && reason.trim() !== '' ? reason.trim().slice(0, 500) : 'rejected' });
+    if (!OPEN.includes(before.status)) throw decided(before.status);
+    addEvent(db, id, 'rejected', actor, null, { reason: typeof reason === 'string' && reason.trim() !== '' ? reason.trim().slice(0, 500) : msg('rejected') });
     return getProposal(db, id, actor);
   })();
 }
@@ -288,8 +296,11 @@ export function rejectProposal(db: Database.Database, id: number, actor: string,
 export function confirmProposal(db: Database.Database, id: number, actor: string): ProposalDetail {
   return db.transaction(() => {
     const before = getProposal(db, id, actor);
-    if (before.status !== 'unknown') throw new DomainError(409, `Only a proposal without a known outcome is confirmed — this one is ${before.status}`);
-    addEvent(db, id, 'executed', actor, null, { result: 'Confirmed by its person: it was carried out, the answer was lost' });
+    if (before.status !== 'unknown') {
+      const state = STATE[before.status];
+      throw new DomainError(409, `Only a proposal without a known outcome is confirmed — this one is ${state}`);
+    }
+    addEvent(db, id, 'executed', actor, null, { result: CONFIRMED_BY_PERSON });
     return getProposal(db, id, actor);
   })();
 }
@@ -312,7 +323,7 @@ export function recoverProposals(db: Database.Database): number {
 export function purgeOldProposals(db: Database.Database, days: number, now = Date.now()): number {
   const cutoff = new Date(now - days * 86_400_000).toISOString();
   const stale = db.prepare(`SELECT id FROM proposals WHERE created_at < ? AND ${STATUS} = 'proposed'`).all(cutoff) as { id: number }[];
-  for (const { id } of stale) addEvent(db, id, 'rejected', 'retention', { reason: `expired after ${days} days` });
+  for (const { id } of stale) addEvent(db, id, 'rejected', 'retention', { reason: msg(`expired after ${days} days`) });
   db.prepare('DELETE FROM proposal_contents WHERE event_id IN (SELECT e.id FROM proposal_events e JOIN proposals p ON p.id = e.proposal_id WHERE p.created_at < ?)').run(cutoff);
   return db.prepare('UPDATE proposals SET arguments = NULL, final_arguments = NULL WHERE created_at < ? AND (arguments IS NOT NULL OR final_arguments IS NOT NULL)').run(cutoff).changes;
 }

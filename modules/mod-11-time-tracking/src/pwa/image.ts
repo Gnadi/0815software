@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { decodeQr } from '../scan/qr';
 
 /**
@@ -17,7 +18,7 @@ function canvasOf(width: number, height: number): CanvasRenderingContext2D {
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('This browser cannot draw pictures');
+  if (!ctx) throw new Error(t('This browser cannot draw pictures'));
   return ctx;
 }
 
@@ -29,7 +30,7 @@ export async function shrinkPhoto(file: Blob): Promise<Blob> {
   const ctx = canvasOf(Math.round(img.width * scale), Math.round(img.height * scale));
   ctx.drawImage(img, 0, 0, ctx.canvas.width, ctx.canvas.height);
   img.close();
-  return new Promise((resolve, reject) => ctx.canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not shrink the picture'))), 'image/jpeg', 0.82));
+  return new Promise((resolve, reject) => ctx.canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(t('Could not shrink the picture')))), 'image/jpeg', 0.82));
 }
 
 /** The text of a QR code in a photo, trying a few sizes — a small code in a big photo reads better scaled. */

@@ -3,6 +3,7 @@ import { api, ApiError, type ExpenseClaimsState } from '../api';
 import { fmtEur } from '../format';
 import { Can } from '../access';
 import { fmtDate } from '../when';
+import { said, t } from '../i18n';
 
 /**
  * Employees' approved expense claims from MOD-11, to pay by transfer: each
@@ -19,7 +20,7 @@ export function ExpenseClaimsPanel({ onImported, onAuthLost }: { onImported: () 
       setState(await api.expenseClaims());
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Could not load the expense claims');
+      else setError(err instanceof Error ? err.message : t('Could not load the expense claims'));
     }
   }, [onAuthLost]);
 
@@ -39,7 +40,7 @@ export function ExpenseClaimsPanel({ onImported, onAuthLost }: { onImported: () 
       onImported();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Could not take the claim over');
+      else setError(err instanceof Error ? err.message : t('Could not take the claim over'));
     } finally {
       setBusy(null);
     }
@@ -47,23 +48,23 @@ export function ExpenseClaimsPanel({ onImported, onAuthLost }: { onImported: () 
 
   return (
     <div className="readbox">
-      <div className="mono">EXPENSE CLAIMS · MOD-11 · {waiting.length} WAITING</div>
-      {state.unreachable && <div className="readbox__warn mono">Time tracking could not be asked: {state.unreachable}</div>}
+      <div className="mono">{t('EXPENSE CLAIMS · MOD-11 · {count} WAITING', { count: waiting.length })}</div>
+      {state.unreachable && <div className="readbox__warn mono">{t('Time tracking could not be asked: {problem}', { problem: said(state.unreachable) })}</div>}
       {state.unreported.length > 0 && (
-        <div className="readbox__warn mono">Paid here, not yet confirmed by time tracking: {state.unreported.join(', ')} — sent again on the next visit.</div>
+        <div className="readbox__warn mono">{t('Paid here, not yet confirmed by time tracking: {numbers} — sent again on the next visit.', { numbers: state.unreported.join(', ') })}</div>
       )}
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {waiting.length === 0 ? (
-        <p className="resource__desc">No approved claim is waiting to be paid by transfer.</p>
+        <p className="resource__desc">{t('No approved claim is waiting to be paid by transfer.')}</p>
       ) : (
         <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
-                <th className="mono">CLAIM</th>
-                <th className="mono">EMPLOYEE</th>
-                <th className="mono">APPROVED</th>
-                <th className="mono table__num">AMOUNT</th>
+                <th className="mono">{t('CLAIM')}</th>
+                <th className="mono">{t('EMPLOYEE')}</th>
+                <th className="mono">{t('APPROVED')}</th>
+                <th className="mono table__num">{t('AMOUNT')}</th>
                 <th />
               </tr>
             </thead>
@@ -81,11 +82,11 @@ export function ExpenseClaimsPanel({ onImported, onAuthLost }: { onImported: () 
                     {c.has_bank_account ? (
                       <Can>
                         <button className="rowbtn mono" disabled={busy !== null} onClick={() => void take(c.number)}>
-                          {busy === c.number ? 'TAKING OVER…' : 'TAKE OVER AS BILL'}
+                          {busy === c.number ? t('TAKING OVER…') : t('TAKE OVER AS BILL')}
                         </button>
                       </Can>
                     ) : (
-                      <span className="readbox__warn mono">NO BANK ACCOUNT IN TIME TRACKING</span>
+                      <span className="readbox__warn mono">{t('NO BANK ACCOUNT IN TIME TRACKING')}</span>
                     )}
                   </td>
                 </tr>

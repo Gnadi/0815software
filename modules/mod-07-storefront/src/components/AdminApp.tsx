@@ -1,4 +1,6 @@
 import { useEffect } from 'react';
+import { t, verbatim } from '../i18n';
+import { LanguagePicker } from './LanguagePicker';
 import { admin } from '../api';
 import { CategoriesAdmin } from './CategoriesAdmin';
 import { ChangeLog } from './ChangeLog';
@@ -21,12 +23,12 @@ export type AdminView =
   | { name: 'changes' };
 
 const NAV: { view: AdminView; label: string }[] = [
-  { view: { name: 'orders' }, label: 'Orders' },
-  { view: { name: 'products' }, label: 'Products' },
-  { view: { name: 'categories' }, label: 'Categories' },
-  { view: { name: 'withdrawals' }, label: 'Withdrawals' },
-  { view: { name: 'settings' }, label: 'Shop settings' },
-  { view: { name: 'changes' }, label: 'Change log' },
+  { view: { name: 'orders' }, label: t('Orders{#shop}') },
+  { view: { name: 'products' }, label: t('Products') },
+  { view: { name: 'categories' }, label: t('Categories') },
+  { view: { name: 'withdrawals' }, label: t('Withdrawals') },
+  { view: { name: 'settings' }, label: t('Shop settings') },
+  { view: { name: 'changes' }, label: t('Change log') },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
@@ -52,7 +54,7 @@ export function AdminApp() {
 
   const activeNav = view.name === 'order' ? 'orders' : view.name;
   useEffect(() => {
-    document.title = `${NAV.find((n) => n.view.name === activeNav)!.label} · Storefront admin`;
+    document.title = t('{label} · Storefront admin', { label: NAV.find((n) => n.view.name === activeNav)!.label });
   }, [activeNav]);
 
   if (!session.running) {
@@ -70,8 +72,8 @@ export function AdminApp() {
       </SignInAgain>
       <aside className="sidebar">
         <div className="sidebar__brand mono">
-          <span className="sidebar__num">MOD-07</span>
-          <span>STOREFRONT · ADMIN</span>
+          <span className="sidebar__num">{verbatim('MOD-07')}</span>
+          <span>{t('STOREFRONT · ADMIN')}</span>
         </div>
         <nav className="sidebar__nav">
           {NAV.map(({ view: target, label }) => (
@@ -84,18 +86,19 @@ export function AdminApp() {
             </button>
           ))}
           <a className="sidebar__item mono" href="/">
-            View shop ↗
+            {t('View shop ↗')}
           </a>
         </nav>
         <div className="sidebar__foot mono">
-          <span>0815SOFTWARE · AGPL-3.0</span>
+          <span>{verbatim('0815SOFTWARE · AGPL-3.0')}</span>
+          <LanguagePicker />
           <button
             className="sidebar__logout mono"
             onClick={() => {
               void session.signOut(admin.logout);
             }}
           >
-            LOG OUT ↗
+            {t('LOG OUT ↗')}
           </button>
         </div>
       </aside>

@@ -5,6 +5,7 @@ import { CronError, latestDue, nextAfter, parseCron } from './cron.js';
 import { eventTypeOf } from '../shared/events.js';
 import { validateCheck } from './checks.js';
 import { mayChangeAgent, maySeeAgent } from './ownership.js';
+import { msg } from '../shared/i18n.js';
 
 /** A refusal the API maps to a status code and `{ error, details }`. */
 export class DomainError extends Error {
@@ -96,9 +97,9 @@ export function validateDefinition(
   knownTiers: ReadonlySet<string> = new Set(),
 ): AgentDefinition {
   const errors: FieldError[] = [];
-  const title = text(input.title, 'title', 120, errors);
-  const goal = text(input.goal, 'goal', 1000, errors);
-  const instructions = text(input.instructions, 'instructions', 8000, errors, false);
+  const title = text(input.title, msg('title'), 120, errors);
+  const goal = text(input.goal, msg('goal'), 1000, errors);
+  const instructions = text(input.instructions, msg('instructions'), 8000, errors, false);
   if ([goal, instructions, title].some((t) => HR_DECISIONS.some((re) => re.test(t)))) {
     errors.push({ field: 'goal', message: 'Agents do not take decisions about people at work (applicants, ratings, dismissals) — that is high-risk AI under the AI Act' });
   }
@@ -114,7 +115,7 @@ export function validateDefinition(
   let tools: string[] = [];
   if (input.tools !== undefined) {
     if (!Array.isArray(input.tools) || input.tools.length > MAX_TOOLS || !input.tools.every((t) => typeof t === 'string' && /^[a-z0-9-]+\.[a-z0-9_]+$/.test(t))) {
-      errors.push({ field: 'tools', message: `must be at most ${MAX_TOOLS} action names like "mod-03.stock_low"` });
+      errors.push({ field: 'tools', message: `must be at most ${MAX_TOOLS} action names like “inventory-management.stock_low”` });
     } else tools = [...new Set(input.tools as string[])].sort();
     // Only what the person may give it now: the modules said so (server/connectors.ts).
     const unknown = tools.filter((t) => !knownActions.has(t));

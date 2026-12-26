@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import type { AttachmentInfo, AttachmentUpload } from '../../shared/types';
+import { t } from '../i18n';
 
 /**
  * Files on tickets, for every form that sends them and every thread that
@@ -17,7 +18,7 @@ function toBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
-    reader.onerror = () => reject(reader.error ?? new Error('Could not read the file'));
+    reader.onerror = () => reject(reader.error ?? new Error(t('Could not read the file')));
     reader.readAsDataURL(file);
   });
 }
@@ -34,8 +35,8 @@ export function FilePicker({ files, onChange, maxBytes, perMessage, disabled }: 
     const next = [...files];
     const refused: string[] = [];
     for (const f of Array.from(chosen)) {
-      if (f.size > maxBytes) refused.push(`${f.name} is ${fmtBytes(f.size)} (at most ${fmtBytes(maxBytes)})`);
-      else if (next.length >= perMessage) refused.push(`${f.name}: at most ${perMessage} files`);
+      if (f.size > maxBytes) refused.push(t('{name} is {size} (at most {maxBytes})', { name: f.name, size: fmtBytes(f.size), maxBytes: fmtBytes(maxBytes) }));
+      else if (next.length >= perMessage) refused.push(t('{name}: at most {perMessage} files', { name: f.name, perMessage }));
       else next.push(f);
     }
     setProblem(refused.join(' · '));
@@ -46,12 +47,12 @@ export function FilePicker({ files, onChange, maxBytes, perMessage, disabled }: 
     <div className="files">
       <div className="files__row">
         <button type="button" className="btn btn--ghost btn--sm" disabled={disabled || files.length >= perMessage} onClick={() => input.current?.click()}>
-          ATTACH FILES
+          {t('ATTACH FILES')}
         </button>
         <span className="files__hint mono">
-          UP TO {perMessage} · {fmtBytes(maxBytes)} EACH
+          {t('UP TO {perMessage} · {maxBytes} EACH', { perMessage, maxBytes: fmtBytes(maxBytes) })}
         </span>
-        <input aria-label="Attach files" ref={input} type="file" multiple hidden onChange={(e) => add(e.target.files)} />
+        <input aria-label={t('Attach files')} ref={input} type="file" multiple hidden onChange={(e) => add(e.target.files)} />
       </div>
       {problem && <div className="field__error mono" role="alert">{problem}</div>}
       {files.length > 0 && (
@@ -61,7 +62,7 @@ export function FilePicker({ files, onChange, maxBytes, perMessage, disabled }: 
               <span>{f.name}</span>
               <span className="mono files__size">{fmtBytes(f.size)}</span>
               <button type="button" className="linklike mono" onClick={() => onChange(files.filter((_, j) => j !== i))}>
-                REMOVE
+                {t('REMOVE')}
               </button>
             </li>
           ))}

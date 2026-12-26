@@ -41,6 +41,7 @@ import { collectInbox } from './inbox-rules.js';
 import { mountSubjectExport } from './subject-export.js';
 import { subjectRules } from './subject-rows.js';
 import { MODULE_SLUG as INBOX_MODULE, accessPolicy } from './access.js';
+import { inReadersLanguage } from './language.js';
 import { mountMcp } from './mcp.js';
 import { MCP_SERVER, MCP_TOOLS } from './mcp-tools.js';
 
@@ -209,6 +210,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       throw new DomainError(401, 'Service token required');
     }
   }
+
+  // Written in English; a shell asks for the language of its reader (`?lang=`).
+  app.use(['/api/summary', '/api/inbox'], inReadersLanguage);
 
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for

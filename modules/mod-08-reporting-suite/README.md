@@ -497,6 +497,14 @@ export the variables in your shell or use `node --env-file`.
 
 ## API
 
+The screens are in English and German, in the reader's language
+([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)). A chart is drawn, and a pivot
+sheet totalled, in the language the screen asks for (`?lang=de`); an embedded
+chart and the notifications follow `DEFAULT_LANGUAGE`. Column names are the
+author's SQL and are never translated, reports, charts and schedules are stored
+and sent with their keys (`sum`, `pie`, `daily`), and the CSV is the same for
+everyone (`test/german-reports.test.ts`).
+
 All routes under `/api`, JSON in/out, session cookie required except for
 `POST /api/login`, `GET /api/health` and valid `/embed/chart/:id` URLs.
 
@@ -517,10 +525,10 @@ DELETE /api/reports/:id                  cascades charts/schedule/history
 POST   /api/reports/:id/run              {params?} → {columns, rows, truncated, elapsed_ms}
 POST   /api/preview                      {sql, params?, values?} → run ad-hoc SQL (edit-time preview)
 GET    /api/reports/:id/export.csv       ?p_<name>= → result as a CSV download
-GET    /api/reports/:id/export.xlsx      ?p_<name>=&pivot_row=&pivot_col=&pivot_measure=&pivot_aggregation=
+GET    /api/reports/:id/export.xlsx      ?p_<name>=&pivot_row=&pivot_col=&pivot_measure=&pivot_aggregation=&lang=
                                          → Excel workbook (pivot as a second sheet)
 POST   /api/reports/:id/pivot            {row, col?, measure, aggregation, params?} → pivot
-POST   /api/reports/:id/chart-preview    {kind, x_column, y_column, series_column?, stacked?, params?} → SVG
+POST   /api/reports/:id/chart-preview    ?lang= {kind, x_column, y_column, series_column?, stacked?, params?} → SVG
 POST   /api/reports/:id/run-now          {format?, params?} run an export now → runs row
 
 GET    /api/charts
@@ -528,7 +536,7 @@ POST   /api/charts                       {report_id, name, kind, x_column, y_col
                                           series_column?, stacked?, params?}
 GET    /api/charts/:id
 DELETE /api/charts/:id
-GET    /api/charts/:id/svg               authed SVG
+GET    /api/charts/:id/svg               ?lang= → authed SVG
 GET    /api/charts/:id/embed             → {chart_id, token, path}
 
 GET    /api/schedules                    with derived next_due_at

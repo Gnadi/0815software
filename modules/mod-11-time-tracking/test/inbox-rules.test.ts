@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type Database from 'better-sqlite3';
 import { openDb } from '../server/db.js';
 import { collectInbox, watchTime } from '../server/inbox-rules.js';
+import { translatorFor } from '../shared/locales/index.js';
+import type { LeaveType } from '../shared/types.js';
 import type { People, PersonEvent } from '../server/people.js';
 
 /** MOD-11's notification rules (docs/NOTIFICATIONS-PLAN.md): deciders hear of requests, people of decisions. */
@@ -59,4 +61,22 @@ describe('MOD-11 inbox', () => {
     expect(collectInbox(db, 'ada@acme.test', 'manage').items).toEqual([]);
     expect(collectInbox(db, 'boss@acme.test', 'edit').items).toEqual([]);
   });
+});
+
+it('writes the kind of an absence so that a German shell can say it', async () => {
+  const kinds: Record<LeaveType, [string, string]> = {
+    vacation: ['Vacation', 'Urlaub'],
+    sick: ['Sick leave', 'Krankheit'],
+    special: ['Special leave', 'Sonderurlaub'],
+    unpaid: ['Unpaid leave', 'Unbezahlter Urlaub'],
+    comp_time: ['Time off in lieu', 'Zeitausgleich'],
+  };
+  const { said } = await translatorFor('de');
+  const id = leave();
+  for (const [type, [english, german]] of Object.entries(kinds)) {
+    db.prepare('UPDATE leave_requests SET type = ? WHERE id = ?').run(type, id);
+    const [item] = collectInbox(db, 'boss@acme.test', 'manage', Date.parse(T)).items;
+    expect(item!.detail).toBe(`Ada · ${english} · 2026-12-22 – 2026-12-31`);
+    expect(said(item!.detail!)).toBe(`Ada · ${german} · 22.12.2026 – 31.12.2026`);
+  }
 });

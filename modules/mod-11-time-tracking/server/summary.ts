@@ -8,11 +8,12 @@ import {
   type SummaryContext,
   type SummaryItem,
 } from '../shared/summary.js';
+import { msg } from '../shared/i18n.js';
 import { absentOn } from './leave.js';
 import { accountsOverCap } from './flextime.js';
 import { overdueCount } from './planning.js';
 import { listProjects, rangeSummary, todayIso } from './tracking.js';
-import type { TimesheetRow } from '../shared/types.js';
+import type { TimesheetRow, TimesheetStatus } from '../shared/types.js';
 import { billableCents, weekEndOf } from '../shared/time.js';
 
 /**
@@ -38,6 +39,8 @@ const SUPPORTED: ContextFilter[] = ['from', 'to'];
 
 const LIST_LIMIT = 8;
 
+const STATUS_BADGES: Record<TimesheetStatus, string> = { draft: msg('DRAFT'), submitted: msg('SUBMITTED'), approved: msg('APPROVED') };
+
 /** Hours, as this module's own screens render them. */
 function hours(minutes: number): string {
   return (Math.round((minutes / 60) * 10) / 10).toFixed(1);
@@ -62,7 +65,7 @@ function timesheetItem(row: TimesheetRow, employeeName: string): SummaryItem {
     id: `${row.employee_id}:${row.week_start}`,
     title: `${employeeName} · week of ${row.week_start}`,
     subtitle: `${hours(row.total_minutes)} h · ${hours(row.billable_minutes)} h billable`,
-    badge: row.status.toUpperCase(),
+    badge: STATUS_BADGES[row.status],
     tone: row.status === 'approved' ? 'good' : row.status === 'submitted' ? 'warn' : 'neutral',
     at: row.week_start,
     href: `/#timesheets?employee=${row.employee_id}&week=${row.week_start}`,

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
+import { CATALOGUE } from '../../shared/catalogue';
 import type { PeerStatus } from '../../shared/types';
 import { offlineUrl } from '../frame';
 import { ModuleFrame } from './ModuleFrame';
+import { t } from '../i18n';
 
 interface Props {
   module: PeerStatus | undefined;
@@ -48,7 +50,7 @@ export function PaneFrame({ module: peer, offline = false, path = '/', view }: P
         setProblem('');
       }
     } catch (err) {
-      if (live.current) setProblem(err instanceof ApiError ? err.message : 'Could not open this module');
+      if (live.current) setProblem(err instanceof ApiError ? err.message : t('Could not open this module'));
     }
   }, [id, offline, path]);
 
@@ -61,21 +63,21 @@ export function PaneFrame({ module: peer, offline = false, path = '/', view }: P
   }, [open, attempt, view]);
 
   if (!peer) {
-    return <p className="pane__state mono">THIS MODULE IS NOT IN THIS STACK</p>;
+    return <p className="pane__state mono">{t('THIS MODULE IS NOT IN THIS STACK')}</p>;
   }
   if (!peer.configured) {
-    return <p className="pane__state mono">{peer.label.toUpperCase()} IS NOT WIRED — SET {peer.id.replace(/^mod-\d+-/, '').toUpperCase()}_URL</p>;
+    return <p className="pane__state mono">{t('{label} IS NOT WIRED — SET {name}', { label: peer.label.toUpperCase(), name: CATALOGUE.find((e) => e.id === peer.id)?.urlEnv })}</p>;
   }
   if (!peer.embeddable) {
     return (
       <p className="pane__state mono">
-        {peer.label.toUpperCase()} CANNOT BE FRAMED — NO PUBLIC URL, OR IT AUTHENTICATES ITS OWN END USERS
+        {t('{label} CANNOT BE FRAMED — NO PUBLIC URL, OR IT AUTHENTICATES ITS OWN END USERS', { label: peer.label.toUpperCase() })}
       </p>
     );
   }
   if (offline) {
     const url = offlineUrl(peer);
-    if (!url) return <p className="pane__state mono">OFFLINE — {peer.label.toUpperCase()} NEEDS THE CONNECTION</p>;
+    if (!url) return <p className="pane__state mono">{t('OFFLINE — {label} NEEDS THE CONNECTION', { label: peer.label.toUpperCase() })}</p>;
     return <ModuleFrame className="pane__frame" url={url} title={peer.label} />;
   }
   if (problem) {
@@ -83,12 +85,12 @@ export function PaneFrame({ module: peer, offline = false, path = '/', view }: P
       <div className="pane__state mono">
         <p>{problem}</p>
         <button className="pane__retry mono" onClick={() => setAttempt((n) => n + 1)}>
-          TRY AGAIN
+          {t('TRY AGAIN')}
         </button>
       </div>
     );
   }
-  if (!src) return <p className="pane__state mono">OPENING {peer.label.toUpperCase()}…</p>;
+  if (!src) return <p className="pane__state mono">{t('OPENING {label}…', { label: peer.label.toUpperCase() })}</p>;
 
   return <ModuleFrame className="pane__frame" url={src} title={peer.label} />;
 }

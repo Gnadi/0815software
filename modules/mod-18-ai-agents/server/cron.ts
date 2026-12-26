@@ -21,6 +21,8 @@
  *    once, at the first.
  */
 
+import { msg } from '../shared/i18n.js';
+
 export interface Cron {
   minutes: ReadonlySet<number>;
   hours: ReadonlySet<number>;
@@ -76,14 +78,14 @@ export function parseCron(expression: string): Cron {
   const parts = text.split(/\s+/);
   if (parts.length !== 5) throw new CronError('needs five fields: minute hour day-of-month month day-of-week');
   const [mi, h, dom, mon, dow] = parts as [string, string, string, string, string];
-  const weekdays = field(dow, 0, 7, 'day of week');
+  const weekdays = field(dow, 0, 7, msg('day of week'));
   if (weekdays.has(7)) weekdays.add(0);
   weekdays.delete(7);
   return {
-    minutes: field(mi, 0, 59, 'minute'),
-    hours: field(h, 0, 23, 'hour'),
-    days: field(dom, 1, 31, 'day of month'),
-    months: field(mon, 1, 12, 'month'),
+    minutes: field(mi, 0, 59, msg('minute')),
+    hours: field(h, 0, 23, msg('hour')),
+    days: field(dom, 1, 31, msg('day of month')),
+    months: field(mon, 1, 12, msg('month')),
     weekdays,
     daysRestricted: dom !== '*',
     weekdaysRestricted: dow !== '*',

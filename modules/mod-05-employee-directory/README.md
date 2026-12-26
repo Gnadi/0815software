@@ -191,6 +191,10 @@ see below.
 - **Auth** — a local staff login from env vars, everybody's own with PS-01; signed session
   cookie naming a row in this database, so signing out ends it (HttpOnly, SameSite=Lax,
   optional Secure).
+- **Languages** — the screens are in English and German, as each reader
+  chooses ([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)). The module writes no
+  documents, mails or notifications of its own. The CSV, stored states and the
+  name an erased person is left with stay as they are.
 
 ## Configuration
 

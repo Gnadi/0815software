@@ -101,7 +101,7 @@ describe('IntegrationClient ↔ PS-05 contract', () => {
     const approved = await client.approveConnector(connector.id, { actions: [{ name: 'mail_search' }], actor: 'admin@firma.example' });
     expect(approved.connector.version).toMatchObject({ version: 1, approved_by: 'admin@firma.example' });
     const { actions } = await client.gatewayCatalogue('ben@firma.example');
-    expect(actions).toEqual([expect.objectContaining({ action: 'm365.mail_search', ready: false, reason: 'Eigenes Konto noch nicht verbunden.' })]);
+    expect(actions).toEqual([expect.objectContaining({ action: 'm365.mail_search', ready: false, reason: 'Your own account is not connected yet.' })]);
     expect((await client.getConnector(connector.id)).events.map((e) => e.type)).toEqual(['requested', 'configured', 'discovered', 'approved']);
     expect((await client.listConnectors()).connectors).toHaveLength(1);
     expect(await client.listGatewayCalls({ connector_id: connector.id })).toMatchObject({ calls: [], total: 0 });

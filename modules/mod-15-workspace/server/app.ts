@@ -39,11 +39,12 @@ import { mountSubjectExport } from './subject-export.js';
 import { subjectRules } from './subject-rows.js';
 import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { createGrants, type Grants } from './grants.js';
-import { accountRouter, collectShellInbox } from './account.js';
+import { accountRouter, collectShellInbox, readerLanguage } from './account.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import { CATALOGUE } from '../shared/catalogue.js';
 import { ACTIONS, actionById } from '../shared/actions.js';
 import { isModulePath } from '../shared/summary.js';
+import { msg } from '../shared/i18n.js';
 import type { WidgetPlacement } from '../shared/types.js';
 
 function body(req: Request): Record<string, unknown> {
@@ -303,12 +304,12 @@ export function createApp({
       },
       relink: (res, token) => logins.relink(res.locals.sessionId as string, token),
       actorOf: (res) => actorOf(res, auth),
-      inbox: (actor) =>
+      inbox: (actor, language) =>
         collectShellInbox(
           actor,
           CATALOGUE.filter((entry) => entry.id !== 'mod-15-workspace' && peers.has(entry.id)),
           (who, moduleId) => grants.levelFor(who, moduleId),
-          (moduleId, who, access) => peers.inbox(moduleId, who, access),
+          (moduleId, who, access) => peers.inbox(moduleId, who, access, language),
         ),
     }),
   );
@@ -431,13 +432,13 @@ export function createApp({
    * module is checked here, as for a pane, an action or the inbox: a board
    * never shows more than signing in to the module would.
    */
-  app.get('/api/summaries', async (_req, res) => {
+  app.get('/api/summaries', async (req, res) => {
     const actor = actorOf(res, auth);
     const { context } = readPreferences(db, actor);
     const summaries = await peers.summaries(context, (moduleId) => {
       const level = grants.levelFor(actor, moduleId);
-      return level.ok ? null : `is not shown: ${level.problem}`;
-    });
+      return level.ok ? null : msg(`is not shown: ${level.problem}`);
+    }, readerLanguage(req));
     res.json({ summaries, context });
   });
 

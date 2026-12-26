@@ -28,7 +28,8 @@ browser — Windows, macOS and Linux alike; Node 22.13 or newer is all it needs,
 `npm ci`. The wizard asks, in German or English and with every choice
 explained:
 
-1. **Customer & domain** — the short name is suggested from the company name.
+1. **Customer & domain** — the short name is suggested from the company name;
+   and the company's language.
 2. **Modules** — the catalogue with each module's description.
 3. **Platform** — which Platform Services the selection pulls in and why,
    the ticker, module bridges, MOD-08's source database, PS-13's browsers.
@@ -130,6 +131,8 @@ in `certs/`), and optionally `--bind <ip>` — see
 [`docs/NETWORK.md`](../docs/NETWORK.md). `--mail smtp|resend` says how PS-03
 sends mail (default: not at all); the generated README lists, under "What
 leaves the network", every outside host the stack's services may reach.
+`--language de` sets the language the stack itself writes in — notifications,
+mails, documents ([`docs/LANGUAGES.md`](../docs/LANGUAGES.md); default `en`).
 `--offline` (with `--image-version`) is for a host without internet: compose
 never pulls, and `node deploy/bundle.mjs create --stack <dir>` packs the images
 (and the local model) into a bundle whose `load.sh` loads them there.

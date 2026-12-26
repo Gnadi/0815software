@@ -53,7 +53,7 @@ describe('the interview', () => {
   it('asks what is open, then proposes a draft with the person’s actions — and saves nothing', async () => {
     const first = await talk([{ role: 'user', content: 'Fasse mir die fälligen Tickets aus dem Support zusammen.' }]).expect(200);
     expect(first.body).toMatchObject({ done: false, first_agent: true, model: { id: 0 } });
-    expect(first.body.reply).toMatch(/Wann soll der Agent laufen/);
+    expect(first.body.reply).toMatch(/When should the agent run/);
 
     const second = await talk([
       { role: 'user', content: 'Fasse mir die fälligen Tickets aus dem Support zusammen.' },
@@ -80,7 +80,7 @@ describe('the interview', () => {
     const { draft, notes } = settle(proposal, [SUPPORT]);
     expect(draft).toMatchObject({ tools: [SUPPORT.name], default_schedule: { kind: 'manual' }, run_budget_cents: null });
     expect(notes.join(' ')).toMatch(/invoice-billing\.overdue/);
-    expect(notes.join(' ')).toMatch(/Zeitplan nicht übernommen/);
+    expect(notes.join(' ')).toMatch(/Schedule not taken over/);
   });
 
   it('runs on an approved model with the person named, and fails loudly when the model does', async () => {

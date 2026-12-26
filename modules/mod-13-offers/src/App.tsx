@@ -3,6 +3,8 @@ import { AccessProvider, type AccessLevel } from './access';
 import { api } from './api';
 import { CustomersView } from './components/CustomersView';
 import { Dashboard } from './components/Dashboard';
+import { LanguagePicker } from './components/LanguagePicker';
+import { t, verbatim } from './i18n';
 import { Login } from './components/Login';
 import { OfferDetail } from './components/OfferDetail';
 import { OfferEditor } from './components/OfferEditor';
@@ -40,11 +42,11 @@ const RECORDS: Record<string, (id: string) => View> = {
 };
 
 const NAV: { view: View; label: string; manage?: true }[] = [
-  { view: { name: 'dashboard' }, label: 'Dashboard' },
-  { view: { name: 'offers' }, label: 'Offers' },
-  { view: { name: 'customers' }, label: 'Customers' },
-  { view: { name: 'ai' }, label: 'AI apps' },
-  { view: { name: 'changes' }, label: 'Change log', manage: true },
+  { view: { name: 'dashboard' }, label: t('Dashboard') },
+  { view: { name: 'offers' }, label: t('Offers') },
+  { view: { name: 'customers' }, label: t('Customers') },
+  { view: { name: 'ai' }, label: t('AI apps') },
+  { view: { name: 'changes' }, label: t('Change log'), manage: true },
 ];
 
 /**
@@ -95,8 +97,8 @@ function AdminApp() {
         </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
-            <span className="sidebar__num">MOD-13</span>
-            <span>OFFERS</span>
+            <span className="sidebar__num">{verbatim('MOD-13')}</span>
+            <span>{t('OFFERS')}</span>
           </div>
           <nav className="sidebar__nav">
             {NAV.filter((n) => !n.manage || access === 'manage').map(({ view: target, label }) => (
@@ -110,14 +112,15 @@ function AdminApp() {
             ))}
           </nav>
           <div className="sidebar__foot mono">
-            <span>0815SOFTWARE · AGPL-3.0</span>
+            <span>{verbatim('0815SOFTWARE · AGPL-3.0')}</span>
+            <LanguagePicker />
             <button
               className="sidebar__logout mono"
               onClick={() => {
                 void session.signOut(api.logout);
               }}
             >
-              LOG OUT ↗
+              {t('LOG OUT ↗')}
             </button>
           </div>
         </aside>

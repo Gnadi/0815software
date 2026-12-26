@@ -97,6 +97,22 @@ bodies and email addresses, not PS-11 parties. MOD-02 and MOD-05 support
 nothing: a configured resource need not have a customer or a date column at
 all, and a staff directory has neither.
 
+### The reader's language: `?lang=`
+
+`GET /api/summary?lang=de` answers its labels, units, badges and titles in that
+language, and so does the inbox below. The shell always says it, because the
+machine token names no reader; without it, or with a language the module does
+not have, the answer is English. Codes, keys, ids and `href` never change with
+it, and names somebody typed stay as typed. A module from before this ignores
+the parameter.
+
+A shell opens a module the same way: `/?lang=de#invoice?id=12`, in front of the
+`#`, in the path a handoff ticket carries as well as in a plain address. The
+module keeps the choice for its own origin and takes it out of the address
+(`src/i18n.tsx`). Whatever a shell holds on to — a call on its way, a cache —
+it holds per language, so one reader never gets another's words. Who reads
+which language otherwise: [LANGUAGES.md](./LANGUAGES.md).
+
 ### What a module declines to put on a board
 
 **MOD-01 and MOD-09 return counts and no rows.** Their access control is per
@@ -274,7 +290,7 @@ person or a business sits in a cache.
 ## 6. The inbox — what waits for one person
 
 A summary is a board's view of a module; the inbox is ONE PERSON's. Every
-module answers `GET /api/inbox?for=<PS-01 email>&level=<view|edit|manage>`
+module answers `GET /api/inbox?for=<PS-01 email>&level=<view|edit|manage>&lang=<code>`
 with the stack's service token (`server/inbox.ts`, copy-in), in the shape of
 `ModuleInbox` in `shared/summary.ts`: a `count` and up to 50 `items` — what
 is that person's to act on there, at the level PS-01 grants them there. The

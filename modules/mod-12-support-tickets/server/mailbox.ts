@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { MailAttachment, MailMessage } from '@0815software/platform-clients';
+import { msg } from '../shared/i18n.js';
 import type { MailAction, MailIngest, MailboxStatus } from '../shared/types.js';
 import type { AttachmentLimits, NewAttachment } from './attachments.js';
 import { safeFilename } from './attachments.js';
@@ -58,6 +59,9 @@ export function replyText(text: string): string {
   const own = lines.join('\n').trim();
   return own === '' ? text.trim() : own;
 }
+
+/** Why PS-05 calls a message automatic: stored as it says it, shown in the reader's language. */
+export const AUTOMATED = [msg('auto-reply header'), msg('mailing list'), msg('delivery report'), msg('bounce (empty return path)'), msg('bounce ({address})')];
 
 function megabytes(bytes: number): string {
   return `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB`;

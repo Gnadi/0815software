@@ -408,6 +408,12 @@ select.field__input {
   background: var(--bg-3);
 }
 
+/* Free text wraps, so that the columns after it stay on the screen with the longer words of another language. */
+.table .table__text {
+  white-space: normal;
+  min-width: 110px;
+}
+
 .table__id {
   color: var(--fg-mute);
   font-size: 12px;
@@ -457,6 +463,7 @@ select.field__input {
 .linklike {
   color: var(--fg);
   font-size: inherit;
+  text-align: inherit;
   text-decoration: underline;
   text-decoration-color: var(--line-strong);
   text-underline-offset: 3px;
@@ -602,6 +609,22 @@ select.field__input {
 .tree__toggle--leaf {
   color: var(--fg-mute);
   cursor: default;
+}
+
+.tree__row .badge {
+  white-space: nowrap;
+}
+
+/* On a phone the title and the department stand below the name; beside it neither could be read. */
+@media (max-width: 600px) {
+  .tree__row {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .tree__title {
+    max-width: 60%;
+  }
 }
 
 .tree__title {

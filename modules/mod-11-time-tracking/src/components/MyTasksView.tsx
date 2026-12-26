@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BoardTask } from '../../shared/types';
 import { ApiError, planning } from '../api';
 import { fmtEffort, MoveButtons, STATUS_LABEL } from './ProjectBoard';
+import { fmtDate } from '../when';
+import { t } from '../i18n';
 
 /**
  * The tasks assigned to the signed-in person, across projects, soonest due
@@ -17,7 +19,7 @@ export function MyTasksView({ onAuthLost }: { onAuthLost: () => void }) {
   const handle = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Request failed');
+      else setError(err instanceof Error ? err.message : t('Request failed'));
     },
     [onAuthLost],
   );
@@ -57,9 +59,9 @@ export function MyTasksView({ onAuthLost }: { onAuthLost: () => void }) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ TT.08 · MY WORK</div>
-          <h1 className="resource__title">My tasks</h1>
-          <p className="resource__desc">What is assigned to you, soonest due first. Time spent is what you booked against each task.</p>
+          <div className="resource__eyebrow mono">{t('§ TT.08 · MY WORK')}</div>
+          <h1 className="resource__title">{t('My tasks')}</h1>
+          <p className="resource__desc">{t('What is assigned to you, soonest due first. Time spent is what you booked against each task.')}</p>
         </div>
       </div>
 
@@ -67,7 +69,7 @@ export function MyTasksView({ onAuthLost }: { onAuthLost: () => void }) {
 
       <div className="toolbar">
         <label className="inline-check mono">
-          <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} /> SHOW DONE
+          <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} /> {t('SHOW DONE')}
         </label>
       </div>
 
@@ -75,11 +77,11 @@ export function MyTasksView({ onAuthLost }: { onAuthLost: () => void }) {
         <table className="table">
           <thead>
             <tr>
-              <th>Task</th>
-              <th>Project</th>
-              <th>Due</th>
-              <th>Status</th>
-              <th className="table__num">Spent / estimate</th>
+              <th>{t('Task')}</th>
+              <th>{t('Project')}</th>
+              <th>{t('Due')}</th>
+              <th>{t('Status')}</th>
+              <th className="table__num">{t('Spent / estimate')}</th>
               <th />
             </tr>
           </thead>
@@ -87,22 +89,22 @@ export function MyTasksView({ onAuthLost }: { onAuthLost: () => void }) {
             {tasks?.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={6}>
-                  NOTHING ASSIGNED TO YOU
+                  {t('NOTHING ASSIGNED TO YOU')}
                 </td>
               </tr>
             )}
-            {tasks?.map((t) => (
-              <tr key={t.id}>
+            {tasks?.map((task) => (
+              <tr key={task.id}>
                 <td>
-                  {t.name}
-                  {t.description && <div className="cell-note">{t.description}</div>}
+                  {task.name}
+                  {task.description && <div className="cell-note">{task.description}</div>}
                 </td>
-                <td>{t.project_name}</td>
-                <td className={`mono ${t.overdue ? 'qty-neg' : ''}`}>{t.due_date ?? '—'}</td>
-                <td className="mono">{STATUS_LABEL[t.status].toUpperCase()}</td>
-                <td className={`table__num mono ${t.over_estimate ? 'qty-neg' : ''}`}>{fmtEffort(t)}</td>
+                <td>{task.project_name}</td>
+                <td className={`mono ${task.overdue ? 'qty-neg' : ''}`}>{fmtDate(task.due_date)}</td>
+                <td className="mono">{STATUS_LABEL[task.status].toUpperCase()}</td>
+                <td className={`table__num mono ${task.over_estimate ? 'qty-neg' : ''}`}>{fmtEffort(task)}</td>
                 <td>
-                  <MoveButtons task={t} busy={busy} onMove={(to) => void move(t, to)} />
+                  <MoveButtons task={task} busy={busy} onMove={(to) => void move(task, to)} />
                 </td>
               </tr>
             ))}

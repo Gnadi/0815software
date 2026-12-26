@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Metrics } from '../../shared/types';
 import { api, ApiError, dealsCsvUrl } from '../api';
 import { fmtEur } from '../format';
+import { said, t, tn } from '../i18n';
 
 export function Dashboard({ onAuthLost }: { onAuthLost: () => void }) {
   const [metrics, setMetrics] = useState<Metrics | null>(null);
@@ -21,7 +22,7 @@ export function Dashboard({ onAuthLost }: { onAuthLost: () => void }) {
     } catch (err) {
       if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load metrics');
+      else setError(err instanceof Error ? err.message : t('Failed to load metrics'));
     }
   }, [from, to, onAuthLost]);
 
@@ -30,7 +31,7 @@ export function Dashboard({ onAuthLost }: { onAuthLost: () => void }) {
   }, [load]);
 
   if (!metrics) {
-    return <div className="boot mono">{error || 'LOADING…'}</div>;
+    return <div className="boot mono">{error || t('LOADING…')}</div>;
   }
 
   const maxValue = Math.max(1, ...metrics.stages.map((s) => s.value_cents));
@@ -40,16 +41,15 @@ export function Dashboard({ onAuthLost }: { onAuthLost: () => void }) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">DASHBOARD</div>
-          <h1 className="resource__title">Pipeline</h1>
+          <div className="resource__eyebrow mono">{t('DASHBOARD')}</div>
+          <h1 className="resource__title">{t('Pipeline')}</h1>
           <p className="resource__desc">
-            Every figure below is derived on read from the deals and the pipeline config — nothing is
-            stored or cached.
+            {t('Every figure below is derived on read from the deals and the pipeline config — nothing is stored or cached.')}
           </p>
         </div>
         <div className="resource__actions">
           <a className="btn btn--ghost" href={dealsCsvUrl}>
-            EXPORT DEALS CSV ↓
+            {t('EXPORT DEALS CSV ↓')}
           </a>
         </div>
       </div>
@@ -58,7 +58,7 @@ export function Dashboard({ onAuthLost }: { onAuthLost: () => void }) {
 
       <div className="stat-row">
         <div className="stat stat--total">
-          <div className="stat__label mono">OPEN DEALS</div>
+          <div className="stat__label mono">{t('OPEN DEALS')}</div>
           <div className="stat__value">
             {metrics.stages
               .filter((s) => !s.terminal)
@@ -66,30 +66,30 @@ export function Dashboard({ onAuthLost }: { onAuthLost: () => void }) {
           </div>
         </div>
         <div className="stat">
-          <div className="stat__label mono">OPEN VALUE</div>
+          <div className="stat__label mono">{t('OPEN VALUE')}</div>
           <div className="stat__value">
             {fmtEur(metrics.stages.filter((s) => !s.terminal).reduce((n, s) => n + s.value_cents, 0))}
           </div>
         </div>
         <div className="stat">
-          <div className="stat__label mono">WEIGHTED (EXPECTED)</div>
+          <div className="stat__label mono">{t('WEIGHTED (EXPECTED)')}</div>
           <div className="stat__value">
             {fmtEur(metrics.stages.filter((s) => !s.terminal).reduce((n, s) => n + s.expected_value_cents, 0))}
           </div>
         </div>
         <div className="stat">
-          <div className="stat__label mono">WIN RATE</div>
+          <div className="stat__label mono">{t('WIN RATE')}</div>
           <div className="stat__value">
-            {winRate === null ? '—' : `${Math.round(winRate * 100)}%`}
+            {winRate === null ? '—' : t('{percent}%', { percent: Math.round(winRate * 100) })}
           </div>
         </div>
       </div>
 
-      <div className="section-title mono">PER-STAGE — COUNT · VALUE · EXPECTED VALUE</div>
+      <div className="section-title mono">{t('PER-STAGE — COUNT · VALUE · EXPECTED VALUE')}</div>
       <div className="funnel">
         {metrics.stages.map((stage) => (
           <div className="funnel__row" key={stage.key}>
-            <span className="funnel__label">{stage.label}</span>
+            <span className="funnel__label">{said(stage.label)}</span>
             <div className="funnel__bar">
               <div
                 className="funnel__fill"
@@ -98,41 +98,41 @@ export function Dashboard({ onAuthLost }: { onAuthLost: () => void }) {
               <div className="funnel__text">
                 <span>
                   {fmtEur(stage.value_cents)}
-                  <span className="funnel__count"> · exp {fmtEur(stage.expected_value_cents)}</span>
+                  <span className="funnel__count"> {t('· exp {amount}', { amount: fmtEur(stage.expected_value_cents) })}</span>
                 </span>
-                <span className="funnel__count">{stage.count} deal{stage.count === 1 ? '' : 's'} · {stage.probability}%</span>
+                <span className="funnel__count">{tn(stage.count, '{n} deal · {probability}%', '{n} deals · {probability}%', { probability: stage.probability })}</span>
               </div>
             </div>
           </div>
         ))}
       </div>
 
-      <div className="section-title mono">WIN RATE OVER A DATE RANGE</div>
+      <div className="section-title mono">{t('WIN RATE OVER A DATE RANGE')}</div>
       <div className="toolbar">
         <label className="field toolbar__filter">
-          <span className="field__label mono">FROM</span>
+          <span className="field__label mono">{t('FROM')}</span>
           <input className="field__input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
         </label>
         <label className="field toolbar__filter">
-          <span className="field__label mono">TO</span>
+          <span className="field__label mono">{t('TO{#date}')}</span>
           <input className="field__input" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
         </label>
         <button className="btn btn--ghost" onClick={() => { setFrom(''); setTo(''); }}>
-          CLEAR
+          {t('CLEAR')}
         </button>
       </div>
       <div className="stat-row">
         <div className="stat">
-          <div className="stat__label mono">WON</div>
+          <div className="stat__label mono">{t('WON')}</div>
           <div className="stat__value">{metrics.win_rate.won}</div>
         </div>
         <div className="stat">
-          <div className="stat__label mono">LOST</div>
+          <div className="stat__label mono">{t('LOST')}</div>
           <div className="stat__value">{metrics.win_rate.lost}</div>
         </div>
         <div className="stat stat--total">
-          <div className="stat__label mono">WIN RATE {from || to ? '(RANGE)' : '(ALL TIME)'}</div>
-          <div className="stat__value">{winRate === null ? '—' : `${Math.round(winRate * 100)}%`}</div>
+          <div className="stat__label mono">{from || to ? t('WIN RATE (RANGE)') : t('WIN RATE (ALL TIME)')}</div>
+          <div className="stat__value">{winRate === null ? '—' : t('{percent}%', { percent: Math.round(winRate * 100) })}</div>
         </div>
       </div>
     </div>

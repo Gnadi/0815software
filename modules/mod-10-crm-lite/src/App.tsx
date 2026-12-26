@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { AccessProvider, type AccessLevel } from './access';
 import type { AppConfig } from '../shared/types';
 import { api } from './api';
+import { LanguagePicker } from './components/LanguagePicker';
+import { t, verbatim } from './i18n';
 import { Login } from './components/Login';
 import { Dashboard } from './components/Dashboard';
 import { PipelineBoard } from './components/PipelineBoard';
@@ -29,13 +31,13 @@ export type View =
   | { name: 'changes' };
 
 const NAV: { view: View; label: string; manage?: true }[] = [
-  { view: { name: 'dashboard' }, label: 'Dashboard' },
-  { view: { name: 'pipeline' }, label: 'Pipeline' },
-  { view: { name: 'contacts' }, label: 'Contacts' },
-  { view: { name: 'companies' }, label: 'Companies' },
-  { view: { name: 'followups' }, label: 'Follow-ups' },
-  { view: { name: 'ai' }, label: 'AI apps' },
-  { view: { name: 'changes' }, label: 'Change log', manage: true },
+  { view: { name: 'dashboard' }, label: t('Dashboard') },
+  { view: { name: 'pipeline' }, label: t('Pipeline') },
+  { view: { name: 'contacts' }, label: t('Contacts') },
+  { view: { name: 'companies' }, label: t('Companies') },
+  { view: { name: 'followups' }, label: t('Follow-ups') },
+  { view: { name: 'ai' }, label: t('AI apps') },
+  { view: { name: 'changes' }, label: t('Change log'), manage: true },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
@@ -99,8 +101,8 @@ export function App() {
         </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
-            <span className="sidebar__num">MOD-10</span>
-            <span>CRM LITE</span>
+            <span className="sidebar__num">{verbatim('MOD-10')}</span>
+            <span>{t('CRM LITE')}</span>
           </div>
           <nav className="sidebar__nav">
             {NAV.filter((n) => !n.manage || access === 'manage').map(({ view: target, label }) => (
@@ -114,14 +116,15 @@ export function App() {
             ))}
           </nav>
           <div className="sidebar__foot mono">
-            <span>0815SOFTWARE · AGPL-3.0</span>
+            <span>{verbatim('0815SOFTWARE · AGPL-3.0')}</span>
+            <LanguagePicker />
             <button
               className="sidebar__logout mono"
               onClick={() => {
                 void session.signOut(api.logout);
               }}
             >
-              LOG OUT ↗
+              {t('LOG OUT ↗')}
             </button>
           </div>
         </aside>

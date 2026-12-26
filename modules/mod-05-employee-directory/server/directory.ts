@@ -11,6 +11,7 @@ import type {
   OrgNode,
   PersonRef,
 } from '../shared/types.js';
+import { msg } from '../shared/i18n.js';
 
 /** A LIKE pattern that matches the term literally — see the ESCAPE clauses below. */
 function likeTerm(term: string): string {
@@ -74,7 +75,7 @@ export function listDepartments(db: Database.Database): DepartmentRow[] {
 export function getDepartment(db: Database.Database, id: number): DepartmentRow {
   return requireRow(
     db.prepare(`${DEPARTMENT_ROW_SQL} WHERE d.id = ?`).get(id) as DepartmentRow | undefined,
-    'Department',
+    msg('Department'),
   );
 }
 
@@ -243,7 +244,7 @@ export function listEmployeesPage(
 export function getEmployeeRow(db: Database.Database, id: number): EmployeeRow {
   return requireRow(
     db.prepare(`${employeeRowSql()} WHERE e.id = ?`).get(id) as EmployeeRow | undefined,
-    'Employee',
+    msg('Employee'),
   );
 }
 
@@ -342,17 +343,17 @@ function assertManagerAssignable(
   const manager = db
     .prepare(`SELECT e.id, ${statusSql('e')} AS status FROM employees e WHERE e.id = ?`)
     .get(managerId) as { id: number; status: EmployeeStatus } | undefined;
-  if (!manager) fail('Manager not found');
-  if (manager!.status !== 'active') fail('An offboarded employee cannot be a manager');
+  if (!manager) fail(msg('Manager not found'));
+  if (manager!.status !== 'active') fail(msg('An offboarded employee cannot be a manager'));
   if (employeeId === null) return; // a brand-new employee cannot be anyone's ancestor
 
-  if (managerId === employeeId) fail('An employee cannot manage themselves');
+  if (managerId === employeeId) fail(msg('An employee cannot manage themselves'));
   const step = db.prepare('SELECT manager_id FROM employees WHERE id = ?');
   const seen = new Set<number>();
   let cursor: number | null = managerId;
   while (cursor !== null) {
     if (cursor === employeeId) {
-      fail('That assignment would create a management cycle — the proposed manager is a (transitive) report of this employee');
+      fail(msg('That assignment would create a management cycle — the proposed manager is a (transitive) report of this employee'));
     }
     if (seen.has(cursor)) break; // defensive: an existing cycle would loop forever
     seen.add(cursor);

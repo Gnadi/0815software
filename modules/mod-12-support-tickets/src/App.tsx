@@ -6,6 +6,8 @@ import type { Agent, AppConfig } from '../shared/types';
 import { api } from './api';
 import { AgentsView } from './components/AgentsView';
 import { Dashboard } from './components/Dashboard';
+import { LanguagePicker } from './components/LanguagePicker';
+import { t, verbatim } from './i18n';
 import { Login } from './components/Login';
 import { PublicStatus } from './components/PublicStatus';
 import { PublicSubmit } from './components/PublicSubmit';
@@ -29,14 +31,14 @@ type AgentView =
   | { name: 'changes' };
 
 const NAV: { view: AgentView; label: string; manage?: boolean }[] = [
-  { view: { name: 'queue' }, label: 'Queue' },
-  { view: { name: 'dashboard' }, label: 'Dashboard' },
-  { view: { name: 'agents' }, label: 'Agents' },
-  { view: { name: 'policy' }, label: 'SLA Policy' },
-  { view: { name: 'canned' }, label: 'Canned Responses' },
-  { view: { name: 'settings' }, label: 'Settings', manage: true },
-  { view: { name: 'ai' }, label: 'AI apps' },
-  { view: { name: 'changes' }, label: 'Change log', manage: true },
+  { view: { name: 'queue' }, label: t('Queue') },
+  { view: { name: 'dashboard' }, label: t('Dashboard') },
+  { view: { name: 'agents' }, label: t('Agents') },
+  { view: { name: 'policy' }, label: t('SLA Policy') },
+  { view: { name: 'canned' }, label: t('Canned Responses') },
+  { view: { name: 'settings' }, label: t('Settings'), manage: true },
+  { view: { name: 'ai' }, label: t('AI apps') },
+  { view: { name: 'changes' }, label: t('Change log'), manage: true },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
@@ -94,8 +96,8 @@ function AgentConsole() {
         </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
-            <span className="sidebar__num">MOD-12</span>
-            <span>SUPPORT TICKETS</span>
+            <span className="sidebar__num">{verbatim('MOD-12')}</span>
+            <span>{t('SUPPORT TICKETS')}</span>
           </div>
           <nav className="sidebar__nav">
             {NAV.filter((n) => !n.manage || access === 'manage').map(({ view: target, label }) => (
@@ -109,15 +111,16 @@ function AgentConsole() {
             ))}
           </nav>
           <div className="sidebar__foot mono">
-            <span>SIGNED IN · {config.agent.toUpperCase()}</span>
-            <span>0815SOFTWARE · AGPL-3.0</span>
+            <span>{t('SIGNED IN · {agent}', { agent: config.agent.toUpperCase() })}</span>
+            <span>{verbatim('0815SOFTWARE · AGPL-3.0')}</span>
+            <LanguagePicker />
             <button
               className="sidebar__logout mono"
               onClick={() => {
                 void session.signOut(api.logout);
               }}
             >
-              LOG OUT ↗
+              {t('LOG OUT ↗')}
             </button>
           </div>
         </aside>

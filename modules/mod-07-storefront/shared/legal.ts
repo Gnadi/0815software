@@ -1,8 +1,9 @@
 /**
- * The words German and Austrian law put on a shop's buttons. The pages are in English;
- * these stay as the statutes have them, because a paraphrase is what a court
- * argues about — with § 312j Abs. 4 BGB saying no contract came about if the
- * order button was wrong. An English line next to each says what it means.
+ * The words German and Austrian law put on a shop's buttons. They are the same
+ * in every language of the pages and never go through `t()`: they stay as the
+ * statutes have them, because a paraphrase is what a court argues about — with
+ * § 312j Abs. 4 BGB saying no contract came about if the order button was
+ * wrong. A line next to each says what it means, in the reader's language.
  */
 
 /** § 312j Abs. 3 BGB (in Austria § 8 Abs. 2 FAGG): nothing but these words on the button. */

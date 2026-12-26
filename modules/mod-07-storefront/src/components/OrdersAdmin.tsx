@@ -2,8 +2,9 @@ import { useCallback, useMemo, useState } from 'react';
 import { ORDER_STATUSES, PAYMENT_STATUSES, type OrderRow } from '../../shared/types';
 import { admin, ApiError, ordersCsvUrl } from '../api';
 import { fmtDateTime, fmtEur } from '../format';
-import { StatusBadge, PaymentBadge } from './StatusBadge';
+import { ORDER_LABELS, PAYMENT_LABELS, StatusBadge, PaymentBadge } from './StatusBadge';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
+import { t, tn } from '../i18n';
 
 export function OrdersAdmin({
   onOpen,
@@ -37,7 +38,7 @@ export function OrdersAdmin({
   const onError = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError('Could not load orders');
+      else setError(t('Could not load orders'));
     },
     [onAuthLost],
   );
@@ -48,13 +49,13 @@ export function OrdersAdmin({
     <section>
       <div className="resource__head">
         <div>
-          <p className="resource__eyebrow mono">ORDERS</p>
-          <h1 className="resource__title">Orders</h1>
-          <p className="resource__desc">Totals are derived from the snapshot lines — nothing stored, nothing stale.</p>
+          <p className="resource__eyebrow mono">{t('ORDERS{#shop}')}</p>
+          <h1 className="resource__title">{t('Orders{#shop}')}</h1>
+          <p className="resource__desc">{t('Totals are derived from the snapshot lines — nothing stored, nothing stale.')}</p>
         </div>
         <div className="resource__actions">
           <a className="btn btn--ghost" href={ordersCsvUrl(params)}>
-            EXPORT CSV ↓
+            {t('EXPORT CSV ↓')}
           </a>
         </div>
       </div>
@@ -62,33 +63,33 @@ export function OrdersAdmin({
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input aria-label="Search ref / company / customer / email"
+        <input aria-label={t('Search ref / company / customer / email')}
           className="field__input toolbar__search"
-          placeholder="Search ref / company / customer / email…"
+          placeholder={t('Search ref / company / customer / email…')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select aria-label="Status"
+        <select aria-label={t('Status')}
           className="field__input toolbar__filter"
           value={status}
           onChange={(e) => setStatus(e.target.value)}
         >
-          <option value="">STATUS: ALL</option>
+          <option value="">{t('STATUS: ALL')}</option>
           {ORDER_STATUSES.map((s) => (
             <option key={s} value={s}>
-              {s.toUpperCase()}
+              {ORDER_LABELS[s]}
             </option>
           ))}
         </select>
-        <select aria-label="Payment"
+        <select aria-label={t('Payment')}
           className="field__input toolbar__filter"
           value={payment}
           onChange={(e) => setPayment(e.target.value)}
         >
-          <option value="">PAYMENT: ALL</option>
+          <option value="">{t('PAYMENT: ALL')}</option>
           {PAYMENT_STATUSES.map((s) => (
             <option key={s} value={s}>
-              {s.toUpperCase()}
+              {PAYMENT_LABELS[s]}
             </option>
           ))}
         </select>
@@ -101,23 +102,23 @@ export function OrdersAdmin({
               setSearch('');
             }}
           >
-            CLEAR
+            {t('CLEAR')}
           </button>
         )}
-        <span className="toolbar__count mono">{page.total} ORDERS</span>
+        <span className="toolbar__count mono">{tn(page.total, '{n} ORDER{#shop}', '{n} ORDERS{#shop}')}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">REF</th>
-              <th className="mono">PLACED</th>
-              <th className="mono">CUSTOMER</th>
-              <th className="mono">ITEMS</th>
-              <th className="mono">TOTAL</th>
-              <th className="mono">STATUS</th>
-              <th className="mono">PAYMENT</th>
+              <th className="mono">{t('REF')}</th>
+              <th className="mono">{t('PLACED')}</th>
+              <th className="mono">{t('CUSTOMER')}</th>
+              <th className="mono">{t('ITEMS')}</th>
+              <th className="mono">{t('TOTAL')}</th>
+              <th className="mono">{t('STATUS')}</th>
+              <th className="mono">{t('PAYMENT')}</th>
             </tr>
           </thead>
           <tbody>
@@ -135,7 +136,7 @@ export function OrdersAdmin({
             {orders.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={7}>
-                  NO ORDERS MATCH
+                  {t('NO ORDERS MATCH')}
                 </td>
               </tr>
             )}

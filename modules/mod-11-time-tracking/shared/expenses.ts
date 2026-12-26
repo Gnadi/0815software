@@ -23,6 +23,8 @@
  * others, so the office can correct it.
  */
 
+import { msg } from './i18n.js';
+
 export const EXPENSE_CATEGORIES = ['travel', 'accommodation', 'meals', 'fuel', 'parking', 'taxi', 'office', 'hospitality', 'other'] as const;
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
 
@@ -46,15 +48,15 @@ export type RateKind = (typeof RATE_KINDS)[number];
 export const COUNTRY_RATE_KINDS: readonly RateKind[] = ['per_diem_abroad', 'night_abroad'];
 
 export const RATE_LABELS: Record<RateKind, string> = {
-  per_diem_domestic: 'Per diem, Austria (Tagesgeld)',
-  night_domestic: 'Night allowance, Austria (Nächtigungsgeld)',
-  meal_reduction_domestic: 'Reduction per paid lunch or dinner',
-  mileage_car: 'Mileage, car (Kilometergeld)',
-  mileage_motorbike: 'Mileage, motorbike or moped',
-  mileage_bicycle: 'Mileage, bicycle',
-  mileage_passenger: 'Passenger supplement, car',
-  per_diem_abroad: 'Per diem abroad',
-  night_abroad: 'Night allowance abroad',
+  per_diem_domestic: msg('Per diem, Austria (Tagesgeld)'),
+  night_domestic: msg('Night allowance, Austria (Nächtigungsgeld)'),
+  meal_reduction_domestic: msg('Reduction per paid lunch or dinner'),
+  mileage_car: msg('Mileage, car (Kilometergeld)'),
+  mileage_motorbike: msg('Mileage, motorbike or moped'),
+  mileage_bicycle: msg('Mileage, bicycle'),
+  mileage_passenger: msg('Passenger supplement, car'),
+  per_diem_abroad: msg('Per diem abroad'),
+  night_abroad: msg('Night allowance abroad'),
 };
 
 export const PER_DIEM_MODES = ['24h', 'calendar'] as const;

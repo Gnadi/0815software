@@ -3,6 +3,7 @@ import type { Withdrawal } from '../../shared/types';
 import { admin, ApiError } from '../api';
 import { fmtDateTime } from '../format';
 import { Pager, usePagedList, type PageRequest } from '../paging';
+import { t } from '../i18n';
 
 export function WithdrawalsAdmin({ onOpenOrder, onAuthLost }: { onOpenOrder: (id: number) => void; onAuthLost: () => void }) {
   const [error, setError] = useState('');
@@ -10,7 +11,7 @@ export function WithdrawalsAdmin({ onOpenOrder, onAuthLost }: { onOpenOrder: (id
   const onError = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof ApiError ? err.message : 'Could not load the withdrawals');
+      else setError(err instanceof ApiError ? err.message : t('Could not load the withdrawals'));
     },
     [onAuthLost],
   );
@@ -34,11 +35,10 @@ export function WithdrawalsAdmin({ onOpenOrder, onAuthLost }: { onOpenOrder: (id
     <section>
       <div className="resource__head">
         <div>
-          <p className="resource__eyebrow mono">WITHDRAWALS</p>
-          <h1 className="resource__title">Withdrawals</h1>
+          <p className="resource__eyebrow mono">{t('WITHDRAWALS')}</p>
+          <h1 className="resource__title">{t('Withdrawals')}</h1>
           <p className="resource__desc">
-            As customers declared them. Check the period, cancel or refund the order, then mark it handled — the money is due
-            back within 14 days.
+            {t('As customers declared them. Check the period, cancel or refund the order, then mark it handled — the money is due back within 14 days.')}
           </p>
         </div>
       </div>
@@ -47,11 +47,11 @@ export function WithdrawalsAdmin({ onOpenOrder, onAuthLost }: { onOpenOrder: (id
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">RECEIVED</th>
-              <th className="mono">ORDER</th>
-              <th className="mono">CUSTOMER</th>
-              <th className="mono">WITHDRAWN</th>
-              <th className="mono">HANDLED</th>
+              <th className="mono">{t('RECEIVED')}</th>
+              <th className="mono">{t('ORDER{#shop}')}</th>
+              <th className="mono">{t('CUSTOMER')}</th>
+              <th className="mono">{t('WITHDRAWN{#items}')}</th>
+              <th className="mono">{t('HANDLED')}</th>
             </tr>
           </thead>
           <tbody>
@@ -62,20 +62,20 @@ export function WithdrawalsAdmin({ onOpenOrder, onAuthLost }: { onOpenOrder: (id
                   {w.order_id !== null ? (
                     <button className="linklike" onClick={() => onOpenOrder(w.order_id!)}>{w.matched_ref}</button>
                   ) : (
-                    <>{w.order_ref} <span className="field__error" role="alert">NO SUCH ORDER FOR THIS EMAIL</span></>
+                    <>{w.order_ref} <span className="field__error" role="alert">{t('NO SUCH ORDER FOR THIS EMAIL')}</span></>
                   )}
                 </td>
-                <td>{w.name}<div className="table__id mono">{w.email}</div></td>
-                <td>{w.scope || 'The whole order'}</td>
+                <td><div>{w.name}<div className="table__id mono">{w.email}</div></div></td>
+                <td>{w.scope || t('The whole order')}</td>
                 <td className="table__id mono">
                   {w.handled_at ? `${fmtDateTime(w.handled_at)} · ${w.handled_by}` : (
-                    <button className="rowbtn mono" onClick={() => void handled(w.id)}>MARK HANDLED</button>
+                    <button className="rowbtn mono" onClick={() => void handled(w.id)}>{t('MARK HANDLED')}</button>
                   )}
                 </td>
               </tr>
             ))}
             {page.items?.length === 0 && (
-              <tr><td className="table__empty mono" colSpan={5}>NONE SO FAR</td></tr>
+              <tr><td className="table__empty mono" colSpan={5}>{t('NONE SO FAR')}</td></tr>
             )}
           </tbody>
         </table>

@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import type { MasterParty } from './party-links.js';
 import type { MatchVerdict } from '../shared/types.js';
 
@@ -28,6 +29,7 @@ import {
 } from '@0815software/platform-clients';
 import type { SelfParty } from './seller.js';
 import { DomainError } from './invoices.js';
+import { t } from './language.js';
 import { bookingKey, type BankBooking } from '../shared/matching.js';
 
 /** What PS-10 is told about the invoice it numbers. */
@@ -630,6 +632,14 @@ function mailboxApi(options: { baseUrl: string; serviceToken: string }): Mailbox
   };
 }
 
+/**
+ * In German whatever DEFAULT_LANGUAGE says: the text of a level is the
+ * company's own (Settings → Dunning) and is written in German from the start,
+ * as is the letter this mail stands for (server/dunning.ts).
+ */
+const dunningMail = (info: DunningNoticeInfo): string =>
+  ['Sehr geehrte Damen und Herren,', '', info.text, '', `Offener Betrag: ${info.claimedFormatted}`, `Rechnung: ${info.invoiceNumber}`].join('\n');
+
 export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   const notify = cfg.notificationUrl
     ? new NotificationClient({ baseUrl: cfg.notificationUrl, serviceToken: cfg.serviceToken })
@@ -694,10 +704,10 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
           notify.send({
             channel,
             to: info.customerEmail,
-            subject: `Invoice ${info.number}`,
+            subject: t('Invoice {number}', { number: info.number }),
             // PS-03 carries no attachments: saying "attached" sent customers
             // looking for a file that was never there.
-            body: `Dear ${info.customerName},\n\nyour invoice ${info.number} for ${info.totalFormatted} has been issued.`,
+            body: t('Dear {customer},\n\nyour invoice {number} for {amount} has been issued.', { customer: info.customerName, number: info.number, amount: info.totalFormatted }),
           }),
         );
       }
@@ -938,7 +948,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
             channel,
             to: info.customerEmail,
             subject: `${info.levelName} – Rechnung ${info.invoiceNumber}`,
-            body: `Sehr geehrte Damen und Herren,\n\n${info.text}\n\nOffener Betrag: ${info.claimedFormatted}\nRechnung: ${info.invoiceNumber}`,
+            body: dunningMail(info),
           }),
         );
       }
@@ -1097,7 +1107,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
         return bankOrder(await bankingSubmit!.submitOrder(submission));
       } catch (err) {
         const why = err instanceof Error ? err.message : String(err);
-        if (neverConnected(err)) throw new PaymentNotSentError(`the bank service cannot be reached (${why})`);
+        if (neverConnected(err)) throw new PaymentNotSentError(msg(`the bank service cannot be reached (${why})`));
         // PS-12 records an order before it talks to the bank, so it can say
         // whether it got the file. If it cannot be asked either, the original
         // error stands, and the outcome is unknown.

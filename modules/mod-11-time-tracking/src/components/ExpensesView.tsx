@@ -9,6 +9,7 @@ import { DriveForm, ReceiptForm, TripForm, type Reference } from './expenses/Cap
 import { ClaimsPanel } from './expenses/ClaimsPanel';
 import { ExpenseSettingsPanel } from './expenses/ExpenseSettingsPanel';
 import { ItemsPanel } from './expenses/ItemsPanel';
+import { t, tn } from '../i18n';
 
 /**
  * Expenses: capture on the way (also offline), claim, and — for the office —
@@ -63,7 +64,7 @@ export function ExpensesView({ link, username, ownEmployeeId, onAuthLost }: Prop
   const handle = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else if (!(err instanceof TypeError)) setError(err instanceof Error ? err.message : 'Failed');
+      else if (!(err instanceof TypeError)) setError(err instanceof Error ? err.message : t('Failed'));
     },
     [onAuthLost],
   );
@@ -73,11 +74,11 @@ export function ExpensesView({ link, username, ownEmployeeId, onAuthLost }: Prop
     if (ownEmployeeId === null || !navigator.onLine) return;
     try {
       const q = { employee_id: ownEmployeeId, open: true };
-      const [t, m, r] = await Promise.all([api.trips(q), api.mileage(q), api.receipts(q)]);
-      setTrips(t.trips);
+      const [trip, m, r] = await Promise.all([api.trips(q), api.mileage(q), api.receipts(q)]);
+      setTrips(trip.trips);
       setMileage(m.mileage);
       setReceipts(r.receipts);
-      setBeyond(t.total - t.trips.length + (m.total - m.mileage.length) + (r.total - r.receipts.length));
+      setBeyond(trip.total - trip.trips.length + (m.total - m.mileage.length) + (r.total - r.receipts.length));
       setError('');
     } catch (err) {
       handle(err);
@@ -98,7 +99,7 @@ export function ExpensesView({ link, username, ownEmployeeId, onAuthLost }: Prop
   const sendWaiting = useCallback(async () => {
     const result = await flush(username);
     if (result.stopped === 'signed-out') onAuthLost();
-    if (result.sent > 0) setMessage(`${result.sent} capture(s) from this device sent`);
+    if (result.sent > 0) setMessage(tn(result.sent, '{n} capture from this device sent', '{n} captures from this device sent'));
     await loadItems();
   }, [username, onAuthLost, loadItems]);
 
@@ -121,8 +122,8 @@ export function ExpensesView({ link, username, ownEmployeeId, onAuthLost }: Prop
   // A capture that waits is tried again every minute while the app is open.
   useEffect(() => {
     if (waiting.length === 0) return;
-    const t = window.setInterval(() => void sendWaiting(), 60_000);
-    return () => window.clearInterval(t);
+    const again = window.setInterval(() => void sendWaiting(), 60_000);
+    return () => window.clearInterval(again);
   }, [waiting.length, sendWaiting]);
 
   const saved = useCallback(
@@ -134,12 +135,12 @@ export function ExpensesView({ link, username, ownEmployeeId, onAuthLost }: Prop
   );
 
   const tabs: { id: Tab; label: string; show: boolean }[] = [
-    { id: 'capture', label: 'Capture', show: canEdit && ownEmployeeId !== null },
-    { id: 'open', label: `Open${waiting.length ? ` · ${waiting.length} waiting` : ''}`, show: ownEmployeeId !== null },
-    { id: 'claims', label: 'My claims', show: ownEmployeeId !== null },
-    { id: 'office', label: 'Decide & pay', show: canManage },
-    { id: 'settings', label: 'Settings & rates', show: canManage },
-    { id: 'account', label: 'Bank account', show: canEdit && ownEmployeeId !== null },
+    { id: 'capture', label: t('Capture'), show: canEdit && ownEmployeeId !== null },
+    { id: 'open', label: waiting.length ? t('Open · {count} waiting', { count: waiting.length }) : t('Open{#items not claimed yet}'), show: ownEmployeeId !== null },
+    { id: 'claims', label: t('My claims'), show: ownEmployeeId !== null },
+    { id: 'office', label: t('Decide & pay'), show: canManage },
+    { id: 'settings', label: t('Settings & rates'), show: canManage },
+    { id: 'account', label: t('Bank account'), show: canEdit && ownEmployeeId !== null },
   ];
   const formProps = { owner: username, reference, openTrips: trips, onSaved: saved, onAuthLost };
 
@@ -147,31 +148,31 @@ export function ExpensesView({ link, username, ownEmployeeId, onAuthLost }: Prop
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ T.11 · EXPENSES</div>
-          <h1 className="resource__title">Expenses</h1>
-          <p className="resource__desc">Trips, mileage and receipts — captured on the way, also offline; per diem and mileage under Austrian law.</p>
+          <div className="resource__eyebrow mono">{t('§ T.11 · EXPENSES')}</div>
+          <h1 className="resource__title">{t('Expenses')}</h1>
+          <p className="resource__desc">{t('Trips, mileage and receipts — captured on the way, also offline; per diem and mileage under Austrian law.')}</p>
         </div>
       </div>
 
-      {!online && <div className="lockbar mono">OFFLINE — CAPTURES ARE KEPT ON THIS DEVICE AND SENT WHEN THE CONNECTION IS BACK</div>}
-      {ownEmployeeId === null && !canManage && <div className="resource__error mono" role="alert">No employee record carries {username} — ask a manager to add your email to it.</div>}
+      {!online && <div className="lockbar mono">{t('OFFLINE — CAPTURES ARE KEPT ON THIS DEVICE AND SENT WHEN THE CONNECTION IS BACK')}</div>}
+      {ownEmployeeId === null && !canManage && <div className="resource__error mono" role="alert">{t('No employee record carries {username} — ask a manager to add your email to it.', { username })}</div>}
 
       <div className="tabs">
         {tabs
-          .filter((t) => t.show)
-          .map((t) => (
-            <button key={t.id} type="button" className={`tab mono ${tab === t.id ? 'is-active' : ''}`} onClick={() => setTab(t.id)}>
-              {t.label.toUpperCase()}
+          .filter((entry) => entry.show)
+          .map(({ id, label }) => (
+            <button key={id} type="button" className={`tab mono ${tab === id ? 'is-active' : ''}`} onClick={() => setTab(id)}>
+              {label.toUpperCase()}
             </button>
           ))}
       </div>
 
-      {beyond > 0 && <div className="resource__error mono" role="alert">{beyond} more open item(s) not shown — claim these first.</div>}
+      {beyond > 0 && <div className="resource__error mono" role="alert">{tn(beyond, '{n} more open item not shown — claim these first.', '{n} more open items not shown — claim these first.')}</div>}
       {message && (
         <div className="lockbar mono" role="status">
           {message}{' '}
           <button type="button" className="rowbtn" onClick={() => setMessage('')}>
-            OK
+            {t('OK')}
           </button>
         </div>
       )}
@@ -182,7 +183,7 @@ export function ExpensesView({ link, username, ownEmployeeId, onAuthLost }: Prop
           <div className="segmented">
             {(['receipt', 'trip', 'drive'] as const).map((k) => (
               <button key={k} type="button" className={`toggle mono ${kind === k ? 'is-on' : ''}`} onClick={() => setKind(k)}>
-                {k === 'receipt' ? 'RECEIPT' : k === 'trip' ? 'TRIP (PER DIEM)' : 'DRIVE (MILEAGE)'}
+                {k === 'receipt' ? t('RECEIPT{#bill of an expense}') : k === 'trip' ? t('TRIP (PER DIEM)') : t('DRIVE (MILEAGE)')}
               </button>
             ))}
           </div>

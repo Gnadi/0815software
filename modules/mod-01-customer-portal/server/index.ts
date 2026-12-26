@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
 import { assertProductionConfig, demoDataFromEnv } from './guard.js';
+import { languageFromEnv, speakAtHome } from './language.js';
 import { buildPlatform } from './platform.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
@@ -17,6 +18,8 @@ assertProductionConfig([
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
   { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
+// Mails, documents and notifications are written in this language (server/language.ts).
+await speakAtHome(languageFromEnv());
 const db = openDb(config.databasePath);
 
 // First start on an empty database: load the demo data set so the portal

@@ -4,6 +4,7 @@ import { formatForLetter, publicPemFor, publicRecords } from './keystore.js';
 import { publicKeyParts } from './ebics/crypto.js';
 import { connectionDetail } from './connections.js';
 import { DomainError } from './errors.js';
+import { day, t } from './language.js';
 import type { ConnectionDetail } from '../shared/types.js';
 
 /**
@@ -23,6 +24,9 @@ import type { ConnectionDetail } from '../shared/types.js';
  * - **INI** carries the electronic-signature key (A005/A006) — the key that
  *   authorises payments. This is the one that matters.
  * - **HIA** carries the identification and encryption keys (X002, E002).
+ *
+ * They are in the company's language (server/language.ts): the person who signs
+ * must understand what they confirm.
  *
  * They are rendered as one PDF, two pages, because they go in one envelope.
  *
@@ -79,7 +83,7 @@ function keyBlock(page: Page, y: number, key: LetterKey): number {
   page.text('F2', 10, M, y, `${key.label} (${key.version})`);
   y += 16;
 
-  page.text('F1', 8, M, y, 'Exponent', 0.45);
+  page.text('F1', 8, M, y, t('Exponent'), 0.45);
   y += 12;
   for (const line of hexBlock(key.exponent)) {
     page.text('F3', 8, M + 12, y, line);
@@ -87,7 +91,7 @@ function keyBlock(page: Page, y: number, key: LetterKey): number {
   }
   y += 4;
 
-  page.text('F1', 8, M, y, 'Modulus', 0.45);
+  page.text('F1', 8, M, y, t('Modulus'), 0.45);
   y += 12;
   for (const line of hexBlock(key.modulus)) {
     page.text('F3', 8, M + 12, y, line);
@@ -98,7 +102,7 @@ function keyBlock(page: Page, y: number, key: LetterKey): number {
   // The digest is what the bank actually compares. It gets its own box.
   page.line(M, y, R, 0.5, 0.6);
   y += 14;
-  page.text('F2', 8, M, y, 'SHA-256 hash', 0.2);
+  page.text('F2', 8, M, y, t('SHA-256 hash'), 0.2);
   y += 13;
   page.text('F4', 9, M + 12, y, key.digestFormatted.slice(0, 35));
   y += 13;
@@ -109,9 +113,9 @@ function keyBlock(page: Page, y: number, key: LetterKey): number {
 }
 
 function signatureBlock(page: Page, y: number): void {
-  page.text('F1', 8, M, y, 'Place, date', 0.45);
+  page.text('F1', 8, M, y, t('Place, date'), 0.45);
   page.line(M, y + 26, M + 200, 0.5, 0.4);
-  page.text('F1', 8, M + 240, y, 'Signature of the account holder', 0.45);
+  page.text('F1', 8, M + 240, y, t('Signature of the account holder'), 0.45);
   page.line(M + 240, y + 26, R, 0.5, 0.4);
 }
 
@@ -126,13 +130,13 @@ export function renderLetterPages(input: LetterInput): Page[] {
 
   for (const [title, subtitle, keys] of [
     [
-      'EBICS INI Letter',
-      'Electronic signature key — the key that authorises payments',
+      t('EBICS INI Letter'),
+      t('Electronic signature key — the key that authorises payments'),
       es,
     ],
     [
-      'EBICS HIA Letter',
-      'Identification, authentication and encryption keys',
+      t('EBICS HIA Letter'),
+      t('Identification, authentication and encryption keys'),
       rest,
     ],
   ] as const) {
@@ -140,12 +144,12 @@ export function renderLetterPages(input: LetterInput): Page[] {
     const page = new Page();
     let y = heading(page, title, subtitle);
 
-    y = field(page, y, 'Bank connection', input.connection.display_name);
-    y = field(page, y, 'Host ID', input.connection.host_id);
-    y = field(page, y, 'Partner ID (customer)', input.connection.partner_id);
-    y = field(page, y, 'User ID (subscriber)', input.connection.user_id);
-    y = field(page, y, 'EBICS version', input.connection.ebics_version);
-    y = field(page, y, 'Date', input.date);
+    y = field(page, y, t('Bank connection'), input.connection.display_name);
+    y = field(page, y, t('Host ID'), input.connection.host_id);
+    y = field(page, y, t('Partner ID (customer)'), input.connection.partner_id);
+    y = field(page, y, t('User ID (subscriber)'), input.connection.user_id);
+    y = field(page, y, t('EBICS version'), input.connection.ebics_version);
+    y = field(page, y, t('Date'), day(input.date));
     y += 12;
 
     for (const key of keys) y = keyBlock(page, y, key);
@@ -155,7 +159,7 @@ export function renderLetterPages(input: LetterInput): Page[] {
       8,
       M,
       y,
-      'I confirm the above keys are mine and request their activation for the EBICS access named above.',
+      t('I confirm the above keys are mine and request their activation for the EBICS access named above.'),
       0.35,
     );
     signatureBlock(page, y + 30);
@@ -174,9 +178,9 @@ export function renderIniLetter(db: Database.Database, connectionKey: string, da
   }
 
   const labels: Record<string, string> = {
-    ES: 'Electronic signature key',
-    AUTH: 'Identification and authentication key',
-    ENC: 'Encryption key',
+    ES: t('Electronic signature key'),
+    AUTH: t('Identification and authentication key'),
+    ENC: t('Encryption key'),
   };
 
   const keys: LetterKey[] = records.map((record) => {

@@ -6,9 +6,10 @@ import type {
   ApplicationStatus,
 } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { eurosToCents, fmtDate, fmtDateTime, fmtEur, centsToInput, localToday } from '../format';
+import { eurosToCents, fmtDate, fmtDateTime, fmtEur, centsToInput, localToday, statusLabel } from '../format';
 import { DeadlineBadge, StatusBadge } from './Badges';
 import { Can, useCan } from '../access';
+import { t } from '../i18n';
 
 interface Props {
   applicationId: number;
@@ -16,24 +17,34 @@ interface Props {
   onAuthLost: () => void;
 }
 
+/** The states inside a sentence of the timeline; on a badge they are `statusLabel`. */
+const STEPS: Record<ApplicationStatus, string> = {
+  draft: t('draft{#state}'),
+  submitted: t('submitted{#state}'),
+  under_review: t('under review{#state}'),
+  approved: t('approved{#state}'),
+  rejected: t('rejected{#state}'),
+  withdrawn: t('withdrawn{#state}'),
+};
+
 function eventLine(ev: ApplicationEvent): string {
-  if (ev.type === 'created') return 'Application created as a draft.';
-  const base = `${ev.from_status?.replace('_', ' ')} → ${ev.to_status.replace('_', ' ')}`;
+  if (ev.type === 'created') return t('Application created as a draft.');
+  const base = `${ev.from_status ? STEPS[ev.from_status] : '—'} → ${STEPS[ev.to_status]}`;
   if (ev.to_status === 'approved' && ev.approved_amount_cents !== null) {
-    return `${base} · approved ${fmtEur(ev.approved_amount_cents)}`;
+    return t('{step} · approved {amount}', { step: base, amount: fmtEur(ev.approved_amount_cents) });
   }
   return base;
 }
 
 function correctionLine(c: AwardCorrection, app: ApplicationDetailData): string {
-  if (c.kind === 'reduction') return 'Grant reduced';
-  if (c.kind === 'repayment') return 'Paid back to the funding body';
+  if (c.kind === 'reduction') return t('Grant reduced');
+  if (c.kind === 'repayment') return t('Paid back to the funding body');
   if (c.kind === 'tranche_cancelled') {
-    const tranche = app.tranches.find((t) => t.id === c.disbursement_id);
-    return `Tranche of ${tranche ? fmtDate(tranche.disbursed_on) : ''} cancelled — entered wrongly`;
+    const tranche = app.tranches.find((x) => x.id === c.disbursement_id);
+    return t('Tranche of {date} cancelled — entered wrongly', { date: tranche ? fmtDate(tranche.disbursed_on) : '' });
   }
   const wrong = app.corrections.find((x) => x.id === c.correction_id);
-  return `Taken back: “${wrong ? correctionLine(wrong, app) : ''}”`;
+  return t('Taken back: “{entry}”', { entry: wrong ? correctionLine(wrong, app) : '' });
 }
 
 /** What the form at the bottom of the award is about to record. */
@@ -58,7 +69,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load the application');
+      else setError(err instanceof Error ? err.message : t('Failed to load the application'));
     }
   }, [applicationId, onAuthLost]);
 
@@ -73,7 +84,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
       setApp(await fn());
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof ApiError ? err.message : 'Action failed');
+      else setError(err instanceof ApiError ? err.message : t('Action failed'));
       throw err;
     } finally {
       setBusy(false);
@@ -92,7 +103,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
     event.preventDefault();
     const cents = eurosToCents(approveAmount);
     if (cents === null) {
-      setError('Approved amount must be an amount like 30000 or 30000.00');
+      setError(t('Approved amount must be an amount like 30000 or 30000.00'));
       return;
     }
     try {
@@ -108,7 +119,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
     event.preventDefault();
     const cents = eurosToCents(tranche.amount);
     if (cents === null) {
-      setError('Tranche amount must be an amount like 5000 or 5000.00');
+      setError(t('Tranche amount must be an amount like 5000 or 5000.00'));
       return;
     }
     try {
@@ -137,7 +148,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
     const withAmount = correcting.kind === 'reduction' || correcting.kind === 'repayment';
     const cents = withAmount ? eurosToCents(correction.amount) : null;
     if (withAmount && cents === null) {
-      setError('The amount must be an amount like 2000 or 2000.00');
+      setError(t('The amount must be an amount like 2000 or 2000.00'));
       return;
     }
     try {
@@ -162,9 +173,9 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
     return (
       <div>
         <button className="backlink mono" onClick={onBack}>
-          ← BACK TO APPLICATIONS
+          {t('← BACK TO APPLICATIONS')}
         </button>
-        {error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>}
+        {error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">{t('LOADING…')}</div>}
       </div>
     );
   }
@@ -175,7 +186,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
   return (
     <div>
       <button className="backlink mono" onClick={onBack}>
-        ← BACK TO APPLICATIONS
+        {t('← BACK TO APPLICATIONS')}
       </button>
 
       <div className="resource__head">
@@ -184,8 +195,8 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
           <h1 className="resource__title">{app.title}</h1>
           <p className="resource__desc">
             {app.funding_body}
-            {app.reference ? ` · case ${app.reference}` : ''}
-            {app.submission_date ? ` · submitted ${fmtDate(app.submission_date)}` : ''}
+            {app.reference ? ` · ${t('case {reference}', { reference: app.reference })}` : ''}
+            {app.submission_date ? ` · ${t('submitted {date}', { date: fmtDate(app.submission_date) })}` : ''}
           </p>
         </div>
       </div>
@@ -196,12 +207,12 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
         <div className="detail__main">
           {app.notes && (
             <div className="panel">
-              <div className="panel__title mono">NOTES</div>
+              <div className="panel__title mono">{t('NOTES')}</div>
               <div style={{ fontSize: 13, lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>{app.notes}</div>
             </div>
           )}
 
-          <div className="section-title mono">STATUS TIMELINE · APPEND-ONLY</div>
+          <div className="section-title mono">{t('STATUS TIMELINE · APPEND-ONLY')}</div>
           <div className="thread">
             {app.events.map((ev) => (
               <div className="event" key={ev.id}>
@@ -217,38 +228,38 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
             ))}
           </div>
 
-          <div className="section-title mono">DISBURSEMENTS · TRANCHES</div>
+          <div className="section-title mono">{t('DISBURSEMENTS · TRANCHES')}</div>
           <div className="rows">
-            {app.tranches.map((t) => (
-              <div className="linerow" key={t.id}>
+            {app.tranches.map((tr) => (
+              <div className="linerow" key={tr.id}>
                 <div className="linerow__main">
                   <span className="linerow__title">
-                    {fmtDate(t.disbursed_on)}
-                    {t.cancelled ? ' · CANCELLED' : ''}
+                    {fmtDate(tr.disbursed_on)}
+                    {tr.cancelled ? ` · ${t('CANCELLED')}` : ''}
                   </span>
                   <span className="linerow__meta mono">
-                    {t.reference ?? 'no reference'}
-                    {t.note ? ` · ${t.note}` : ''}
+                    {tr.reference ?? t('no reference')}
+                    {tr.note ? ` · ${tr.note}` : ''}
                   </span>
                 </div>
                 <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                  <span className="linerow__amount" style={t.cancelled ? { textDecoration: 'line-through' } : undefined}>{fmtEur(t.amount_cents)}</span>
-                  {!t.cancelled && (
+                  <span className="linerow__amount" style={tr.cancelled ? { textDecoration: 'line-through' } : undefined}>{fmtEur(tr.amount_cents)}</span>
+                  {!tr.cancelled && (
                     <Can>
                       <button
                         className="chooser__btn"
-                        aria-label={`Cancel the tranche of ${fmtDate(t.disbursed_on)}`}
+                        aria-label={t('Cancel the tranche of {date}', { date: fmtDate(tr.disbursed_on) })}
                         disabled={busy}
-                        onClick={() => startCorrecting({ kind: 'tranche_cancelled', tranche_id: t.id })}
+                        onClick={() => startCorrecting({ kind: 'tranche_cancelled', tranche_id: tr.id })}
                       >
-                        CANCEL
+                        {t('CANCEL{#document}')}
                       </button>
                     </Can>
                   )}
                 </span>
               </div>
             ))}
-            {app.tranches.length === 0 && <div className="rows__empty mono">NO TRANCHES RECORDED</div>}
+            {app.tranches.length === 0 && <div className="rows__empty mono">{t('NO TRANCHES RECORDED')}</div>}
           </div>
 
           {approved && remaining > 0 && (
@@ -256,22 +267,22 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
               <form className="form" style={{ marginTop: 16 }} onSubmit={(e) => void addTranche(e)}>
                 <div className="form__grid">
                   <label className="field">
-                    <span className="field__label mono">DISBURSED ON</span>
+                    <span className="field__label mono">{t('DISBURSED ON')}</span>
                     <input className="field__input" type="date" value={tranche.on} onChange={(e) => setTranche({ ...tranche, on: e.target.value })} required />
                   </label>
                   <label className="field">
-                    <span className="field__label mono">AMOUNT (EUR)</span>
+                    <span className="field__label mono">{t('AMOUNT (EUR)')}</span>
                     <input className="field__input" value={tranche.amount} onChange={(e) => setTranche({ ...tranche, amount: e.target.value })} placeholder={centsToInput(remaining)} required />
                   </label>
                   <label className="field">
-                    <span className="field__label mono">REFERENCE</span>
+                    <span className="field__label mono">{t('REFERENCE')}</span>
                     <input className="field__input" value={tranche.reference} onChange={(e) => setTranche({ ...tranche, reference: e.target.value })} />
                   </label>
                 </div>
-                <div className="form__hint mono">REMAINING {fmtEur(remaining)} — a tranche above this is rejected (422).</div>
+                <div className="form__hint mono">{t('REMAINING {amount} — a tranche above this is rejected (422).', { amount: fmtEur(remaining) })}</div>
                 <div className="form__actions">
                   <button className="btn btn--primary" type="submit" disabled={busy}>
-                    RECORD TRANCHE →
+                    {t('RECORD TRANCHE →')}
                   </button>
                 </div>
               </form>
@@ -280,14 +291,14 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
 
           {approved && (
             <>
-              <div className="section-title mono">CHANGES TO THE GRANT · APPEND-ONLY</div>
+              <div className="section-title mono">{t('CHANGES TO THE GRANT · APPEND-ONLY')}</div>
               <div className="rows">
                 {app.corrections.map((c) => (
                   <div className="linerow" key={c.id}>
                     <div className="linerow__main">
                       <span className="linerow__title">
                         {correctionLine(c, app)}
-                        {c.cancelled ? ' · TAKEN BACK' : ''}
+                        {c.cancelled ? ` · ${t('TAKEN BACK')}` : ''}
                       </span>
                       <span className="linerow__meta mono">
                         {fmtDate(c.effective_on)} · {c.reason} · {c.actor}
@@ -299,27 +310,27 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
                         <Can>
                           <button
                             className="chooser__btn"
-                            aria-label={`Take back: ${correctionLine(c, app)}, ${fmtDate(c.effective_on)}`}
+                            aria-label={t('Take back: {entry}, {date}', { entry: correctionLine(c, app), date: fmtDate(c.effective_on) })}
                             disabled={busy}
                             onClick={() => startCorrecting({ kind: 'cancelled', correction_id: c.id })}
                           >
-                            TAKE BACK
+                            {t('TAKE BACK{#entry}')}
                           </button>
                         </Can>
                       )}
                     </span>
                   </div>
                 ))}
-                {app.corrections.length === 0 && <div className="rows__empty mono">NONE</div>}
+                {app.corrections.length === 0 && <div className="rows__empty mono">{t('NONE')}</div>}
               </div>
               <Can>
                 <div className="chooser" style={{ marginTop: 16 }}>
                   <button className="chooser__btn" disabled={busy || app.granted_cents === 0} onClick={() => startCorrecting({ kind: 'reduction' })}>
-                    REDUCE THE GRANT
+                    {t('REDUCE THE GRANT')}
                   </button>
                   {app.repayable_cents > 0 && (
                     <button className="chooser__btn" disabled={busy} onClick={() => startCorrecting({ kind: 'repayment' }, centsToInput(app.repayable_cents))}>
-                      RECORD REPAYMENT
+                      {t('RECORD REPAYMENT')}
                     </button>
                   )}
                 </div>
@@ -327,35 +338,35 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
                   <form className="form" style={{ marginTop: 16 }} onSubmit={(e) => void submitCorrection(e)}>
                     <div className="form__hint mono">
                       {correcting.kind === 'reduction'
-                        ? 'THE FUNDING BODY GRANTS LESS THAN IT APPROVED — the whole amount if it was revoked.'
+                        ? t('THE FUNDING BODY GRANTS LESS THAN IT APPROVED — the whole amount if it was revoked.')
                         : correcting.kind === 'repayment'
-                          ? `OWED BACK ${fmtEur(app.repayable_cents)}`
+                          ? t('OWED BACK {amount}', { amount: fmtEur(app.repayable_cents) })
                           : correcting.kind === 'tranche_cancelled'
-                            ? 'THE TRANCHE WAS ENTERED WRONGLY. It stays readable and no longer counts.'
-                            : 'THE ENTRY WAS WRONG. It stays readable and no longer counts.'}
+                            ? t('THE TRANCHE WAS ENTERED WRONGLY. It stays readable and no longer counts.')
+                            : t('THE ENTRY WAS WRONG. It stays readable and no longer counts.')}
                     </div>
                     <div className="form__grid">
                       {(correcting.kind === 'reduction' || correcting.kind === 'repayment') && (
                         <label className="field">
-                          <span className="field__label mono">{correcting.kind === 'reduction' ? 'REDUCED BY (EUR)' : 'PAID BACK (EUR)'}</span>
+                          <span className="field__label mono">{correcting.kind === 'reduction' ? t('REDUCED BY (EUR)') : t('PAID BACK (EUR)')}</span>
                           <input className="field__input" value={correction.amount} onChange={(e) => setCorrection({ ...correction, amount: e.target.value })} required />
                         </label>
                       )}
                       <label className="field">
-                        <span className="field__label mono">DATE</span>
+                        <span className="field__label mono">{t('DATE')}</span>
                         <input className="field__input" type="date" value={correction.on} onChange={(e) => setCorrection({ ...correction, on: e.target.value })} required />
                       </label>
                       <label className="field">
-                        <span className="field__label mono">REASON</span>
+                        <span className="field__label mono">{t('REASON')}</span>
                         <input className="field__input" value={correction.reason} onChange={(e) => setCorrection({ ...correction, reason: e.target.value })} required maxLength={500} />
                       </label>
                     </div>
                     <div className="form__actions">
                       <button className="btn btn--primary" type="submit" disabled={busy}>
-                        RECORD →
+                        {t('RECORD →')}
                       </button>
                       <button className="btn btn--ghost" type="button" onClick={() => setCorrecting(null)}>
-                        CANCEL
+                        {t('CANCEL')}
                       </button>
                     </div>
                   </form>
@@ -364,26 +375,26 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
             </>
           )}
 
-          <div className="section-title mono">REPORTING OBLIGATIONS</div>
+          <div className="section-title mono">{t('REPORTING OBLIGATIONS')}</div>
           <div className="rows">
             {app.obligations.map((o) => (
               <div className="linerow" key={o.id}>
                 <div className="linerow__main">
                   <span className="linerow__title">{o.title}</span>
                   <span className="linerow__meta mono">
-                    due {fmtDate(o.due_date)}
-                    {o.done_at ? ` · done ${fmtDate(o.done_at)}` : ''}
+                    {t('due {date}', { date: fmtDate(o.due_date) })}
+                    {o.done_at ? ` · ${t('done {date}', { date: fmtDate(o.done_at) })}` : ''}
                   </span>
                 </div>
                 <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
                   <DeadlineBadge state={o.state} />
                   <button className={`chooser__btn ${o.done ? 'is-active' : ''}`} disabled={busy || !canEdit} onClick={() => void act(() => api.toggleObligation(o.id)).catch(() => {})}>
-                    {o.done ? 'DONE' : 'MARK DONE'}
+                    {o.done ? t('DONE') : t('MARK DONE{#obligation}')}
                   </button>
                 </span>
               </div>
             ))}
-            {app.obligations.length === 0 && <div className="rows__empty mono">NO OBLIGATIONS</div>}
+            {app.obligations.length === 0 && <div className="rows__empty mono">{t('NO OBLIGATIONS')}</div>}
           </div>
 
           {approved && (
@@ -391,17 +402,17 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
               <form className="form" style={{ marginTop: 16 }} onSubmit={(e) => void addObligation(e)}>
                 <div className="form__grid">
                   <label className="field">
-                    <span className="field__label mono">OBLIGATION TITLE</span>
-                    <input className="field__input" value={obligation.title} onChange={(e) => setObligation({ ...obligation, title: e.target.value })} placeholder="Interim report" required />
+                    <span className="field__label mono">{t('OBLIGATION TITLE')}</span>
+                    <input className="field__input" value={obligation.title} onChange={(e) => setObligation({ ...obligation, title: e.target.value })} placeholder={t('Interim report')} required />
                   </label>
                   <label className="field">
-                    <span className="field__label mono">DUE DATE</span>
+                    <span className="field__label mono">{t('DUE DATE')}</span>
                     <input className="field__input" type="date" value={obligation.due} onChange={(e) => setObligation({ ...obligation, due: e.target.value })} required />
                   </label>
                 </div>
                 <div className="form__actions">
                   <button className="btn btn--primary" type="submit" disabled={busy}>
-                    ADD OBLIGATION →
+                    {t('ADD OBLIGATION →')}
                   </button>
                 </div>
               </form>
@@ -411,54 +422,54 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
 
         <aside className="detail__side">
           <div className="panel">
-            <div className="panel__title mono">STATE</div>
+            <div className="panel__title mono">{t('STATE')}</div>
             <div className="panel__row">
-              <span className="mono">STATUS</span>
+              <span className="mono">{t('STATUS')}</span>
               <StatusBadge status={app.status} />
             </div>
             <div className="panel__row">
-              <span className="mono">ELIGIBLE COSTS</span>
+              <span className="mono">{t('ELIGIBLE COSTS')}</span>
               <span className="num mono">{fmtEur(app.eligible_costs_cents)}</span>
             </div>
             <div className="panel__row">
-              <span className="mono">FUNDING CAP · {app.funding_rate}%</span>
+              <span className="mono">{t('FUNDING CAP · {rate}%', { rate: app.funding_rate })}</span>
               <span className="num mono">{fmtEur(app.funding_cap_cents)}</span>
             </div>
             <div className="panel__row">
-              <span className="mono">REQUESTED</span>
+              <span className="mono">{t('REQUESTED{#money}')}</span>
               <span className="num mono">{fmtEur(app.requested_amount_cents)}</span>
             </div>
             <div className="panel__row">
-              <span className="mono">APPROVED</span>
+              <span className="mono">{t('APPROVED')}</span>
               <span className="num mono">{app.approved_amount_cents === null ? '—' : fmtEur(app.approved_amount_cents)}</span>
             </div>
             {app.granted_cents !== app.approved_amount_cents && (
               <div className="panel__row">
-                <span className="mono">GRANTED NOW</span>
+                <span className="mono">{t('GRANTED NOW')}</span>
                 <span className="num mono">{app.granted_cents === null ? '—' : fmtEur(app.granted_cents)}</span>
               </div>
             )}
             <div className="panel__row">
-              <span className="mono">DISBURSED</span>
+              <span className="mono">{t('DISBURSED')}</span>
               <span className="num mono">{approved ? fmtEur(app.disbursed_cents) : '—'}</span>
             </div>
             <div className="panel__row panel__row--strong">
-              <span className="mono">REMAINING</span>
+              <span className="mono">{t('REMAINING')}</span>
               <span className="num mono">{app.remaining_cents === null ? '—' : fmtEur(app.remaining_cents)}</span>
             </div>
             {app.repayable_cents > 0 && (
               <div className="panel__row panel__row--strong">
-                <span className="mono">OWED BACK</span>
+                <span className="mono">{t('OWED BACK')}</span>
                 <span className="num mono">{fmtEur(app.repayable_cents)}</span>
               </div>
             )}
-            {app.fully_disbursed && (app.granted_cents ?? 0) > 0 && <div className="form__hint mono" style={{ color: 'var(--ok)' }}>FULLY DISBURSED ✓</div>}
+            {app.fully_disbursed && (app.granted_cents ?? 0) > 0 && <div className="form__hint mono" style={{ color: 'var(--ok)' }}>{t('FULLY DISBURSED ✓')}</div>}
           </div>
 
           <div className="panel">
-            <div className="panel__title mono">ADVANCE STATUS</div>
+            <div className="panel__title mono">{t('ADVANCE STATUS')}</div>
             {app.allowed_transitions.length === 0 ? (
-              <div className="form__hint mono">TERMINAL — NO FURTHER MOVES</div>
+              <div className="form__hint mono">{t('TERMINAL — NO FURTHER MOVES')}</div>
             ) : (
               <Can>
                 <div className="chooser">
@@ -469,7 +480,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
                       disabled={busy}
                       onClick={() => void move(to)}
                     >
-                      {to.replace('_', ' ').toUpperCase()}
+                      {statusLabel(to)}
                     </button>
                   ))}
                 </div>
@@ -479,16 +490,16 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
               <Can>
                 <form onSubmit={(e) => void submitApprove(e)} style={{ display: 'grid', gap: 10, marginTop: 8 }}>
                   <label className="field">
-                    <span className="field__label mono">APPROVED AMOUNT (EUR)</span>
+                    <span className="field__label mono">{t('APPROVED AMOUNT (EUR)')}</span>
                     <input className="field__input" value={approveAmount} onChange={(e) => setApproveAmount(e.target.value)} placeholder={centsToInput(app.requested_amount_cents)} autoFocus />
                   </label>
-                  <div className="form__hint mono">MAX GRANT {fmtEur(app.max_grant_cents)} — above it is rejected (422).</div>
+                  <div className="form__hint mono">{t('MAX GRANT {amount} — above it is rejected (422).', { amount: fmtEur(app.max_grant_cents) })}</div>
                   <div className="chooser">
                     <button className="btn btn--primary btn--sm" type="submit" disabled={busy}>
-                      APPROVE →
+                      {t('APPROVE →')}
                     </button>
                     <button className="chooser__btn" type="button" onClick={() => setShowApprove(false)}>
-                      CANCEL
+                      {t('CANCEL')}
                     </button>
                   </div>
                 </form>

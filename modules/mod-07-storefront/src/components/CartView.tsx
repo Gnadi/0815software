@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import type { Cart, ShopSettings } from '../../shared/types';
 import { ApiError, shop } from '../api';
-import { fmtEur, shippingHint } from '../format';
+import { fmtEur } from '../format';
 import { ProductMark } from './ProductMark';
 import { fmtRate } from '../../shared/vat';
+import { t } from '../i18n';
 
 export function CartView({
   settings,
@@ -25,7 +26,7 @@ export function CartView({
     try {
       onCartChange(await shop.setQuantity(productId, quantity));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not update the cart');
+      setError(err instanceof ApiError ? err.message : t('Could not update the cart'));
     }
   }
 
@@ -36,11 +37,11 @@ export function CartView({
       <section>
         <div className="resource__head">
           <div>
-            <p className="resource__eyebrow mono">CART</p>
-            <h1 className="resource__title">Nothing here yet.</h1>
+            <p className="resource__eyebrow mono">{t('CART')}</p>
+            <h1 className="resource__title">{t('Nothing here yet.')}</h1>
           </div>
         </div>
-        <button className="btn btn--ghost" onClick={onBrowse}>BROWSE THE CATALOGUE →</button>
+        <button className="btn btn--ghost" onClick={onBrowse}>{t('BROWSE THE CATALOGUE →')}</button>
       </section>
     );
   }
@@ -49,10 +50,16 @@ export function CartView({
     <section>
       <div className="resource__head">
         <div>
-          <p className="resource__eyebrow mono">CART</p>
-          <h1 className="resource__title">Your cart.</h1>
-          <p className="resource__desc">Prices are live until checkout — then they are locked into the order.</p>
-          {shippingHint(settings) !== '' && <p className="resource__desc">Shipping: {shippingHint(settings).replace('plus ', '')}.</p>}
+          <p className="resource__eyebrow mono">{t('CART')}</p>
+          <h1 className="resource__title">{t('Your cart.')}</h1>
+          <p className="resource__desc">{t('Prices are live until checkout — then they are locked into the order.')}</p>
+          {settings.shipping_cents > 0 && (
+            <p className="resource__desc">
+              {settings.free_shipping_from_cents === null
+                ? t('Shipping: {cost}.', { cost: fmtEur(settings.shipping_cents) })
+                : t('Shipping: {cost}, free from {from}.', { cost: fmtEur(settings.shipping_cents), from: fmtEur(settings.free_shipping_from_cents) })}
+            </p>
+          )}
         </div>
       </div>
 
@@ -62,10 +69,10 @@ export function CartView({
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">PRODUCT</th>
-              <th className="mono">UNIT PRICE</th>
-              <th className="mono">QTY</th>
-              <th className="mono">LINE TOTAL</th>
+              <th className="mono">{t('PRODUCT')}</th>
+              <th className="mono">{t('UNIT PRICE')}</th>
+              <th className="mono">{t('QTY')}</th>
+              <th className="mono">{t('LINE TOTAL')}</th>
               <th className="mono" />
             </tr>
           </thead>
@@ -80,7 +87,7 @@ export function CartView({
                       <div className="table__id mono">{line.sku}</div>
                       {line.quantity > line.available && (
                         <div className="field__error mono" role="alert">
-                          ONLY {line.available} AVAILABLE — REDUCE THE QUANTITY
+                          {t('ONLY {available} AVAILABLE — REDUCE THE QUANTITY', { available: line.available })}
                         </div>
                       )}
                     </div>
@@ -88,7 +95,7 @@ export function CartView({
                 </td>
                 <td className="table__num mono">{fmtEur(line.unit_price_cents)}</td>
                 <td>
-                  <input aria-label={`Quantity of ${line.name}`}
+                  <input aria-label={t('Quantity of {name}', { name: line.name })}
                     className="field__input cartline__qty"
                     type="number"
                     min={0}
@@ -105,7 +112,7 @@ export function CartView({
                     className="rowbtn rowbtn--danger mono"
                     onClick={() => void setQuantity(line.product_id, 0)}
                   >
-                    REMOVE
+                    {t('REMOVE')}
                   </button>
                 </td>
               </tr>
@@ -116,30 +123,30 @@ export function CartView({
 
       <div className="totals">
         {cart.totals.shipping_cents > 0 ? (
-          <div className="totals__row mono"><span>INCL. SHIPPING</span><span>{fmtEur(cart.totals.shipping_cents)}</span></div>
+          <div className="totals__row mono"><span>{t('INCL. SHIPPING')}</span><span>{fmtEur(cart.totals.shipping_cents)}</span></div>
         ) : (
-          settings.shipping_cents > 0 && <div className="totals__row mono"><span>SHIPPING</span><span>FREE</span></div>
+          settings.shipping_cents > 0 && <div className="totals__row mono"><span>{t('SHIPPING')}</span><span>{t('FREE')}</span></div>
         )}
         {cart.totals.by_rate.map((r) => (
           <div key={r.rate} className="totals__row mono">
-            <span>INCL. {fmtRate(r.rate)}% VAT</span>
+            <span>{t('INCL. {rate}% VAT', { rate: fmtRate(r.rate) })}</span>
             <span>{fmtEur(r.vat_cents)}</span>
           </div>
         ))}
         <div className="totals__row mono">
-          <span>NET</span>
+          <span>{t('NET')}</span>
           <span>{fmtEur(cart.totals.net_cents)}</span>
         </div>
         <div className="totals__row totals__row--gross mono">
-          <span>TOTAL</span>
+          <span>{t('TOTAL')}</span>
           <span>{fmtEur(cart.totals.gross_cents)}</span>
         </div>
       </div>
 
       <div className="cart__actions">
-        <button className="btn btn--ghost" onClick={onBrowse}>← KEEP BROWSING</button>
+        <button className="btn btn--ghost" onClick={onBrowse}>{t('← KEEP BROWSING')}</button>
         <button className="btn btn--primary" onClick={onCheckout} disabled={blocked}>
-          CHECKOUT →
+          {t('CHECKOUT →')}
         </button>
       </div>
     </section>

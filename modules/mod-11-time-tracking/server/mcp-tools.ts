@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import type { JsonSchema, McpServerInfo, McpTool } from './mcp.js';
 import { MODULE_SLUG } from './access.js';
 import type { CalendarDay, CalendarRow, LeaveBalance, MyOverview, Project } from '../shared/types.js';
@@ -41,7 +42,7 @@ const leave = (b: LeaveBalance) => ({ year: b.year, entitled: b.entitled, taken:
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'time_my_week',
-    title: 'Meine Woche',
+    title: msg('My week'),
     description:
       'The calling person’s overview: minutes worked this week and last week with their timesheet status, the running timer, flexitime balance, leave balance, next absence and open tasks.',
     route: 'GET /api/my-overview',
@@ -81,7 +82,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'time_find_projects',
-    title: 'Projekte',
+    title: msg('Projects'),
     description: 'The projects time can be booked on, with client, whether billable by default, and budget in minutes. Archived projects only when asked.',
     route: 'GET /api/projects',
     inputSchema: {
@@ -115,7 +116,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'leave_my_balance',
-    title: 'Mein Urlaubsanspruch',
+    title: msg('My leave entitlement'),
     description: 'The calling person’s leave for a year in days: entitled, taken, pending approval and remaining.',
     route: 'GET /api/leave/balance',
     inputSchema: {
@@ -130,7 +131,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'leave_team_calendar',
-    title: 'Abwesenheitskalender',
+    title: msg('Absence calendar'),
     description: 'Who is away on which day of a month (colleagues are shown as "absent", without the kind of leave), with public holidays.',
     route: 'GET /api/leave/calendar',
     inputSchema: {

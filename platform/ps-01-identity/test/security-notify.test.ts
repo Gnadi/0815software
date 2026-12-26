@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { speakAtHome } from '../server/language.js';
 import { buildSecurityNotifier, noopSecurityNotifier } from '../server/security-notify.js';
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
+
+afterEach(() => speakAtHome('en'));
 
 describe('security notifier', () => {
   it('makes no call at all without NOTIFICATION_URL', () => {
@@ -27,6 +30,16 @@ describe('security notifier', () => {
       recipients: ['ada@acme.test'],
       idempotency_key: 'identity:mfa-disabled:7:1',
     });
+  });
+
+  it('writes to the person in the company’s language', async () => {
+    await speakAtHome('de');
+    const titles: string[] = [];
+    const notify = buildSecurityNotifier({ url: 'http://ps03:4003', serviceToken: 'tok' }, async (_url, init) => void titles.push((JSON.parse(init.body) as { title: string }).title));
+    notify({ kind: 'new-device', email: 'a@b.c', detail: null, key: '1' });
+    notify({ kind: 'login-throttled', email: 'a@b.c', detail: null, key: '2' });
+    await flush();
+    expect(titles).toEqual(['Neue Anmeldung bei Ihrem Konto', 'Jemand versucht wiederholt, sich mit Ihrem Konto anzumelden']);
   });
 
   it('never throws into the sign-in when PS-03 is down', async () => {

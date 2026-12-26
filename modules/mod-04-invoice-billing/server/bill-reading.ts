@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { InvoiceExtraction } from '@0815software/platform-clients';
 import type { BillProposal, BillReadingSettings, FieldError } from '../shared/types.js';
+import { msg } from '../shared/i18n.js';
 import { DomainError } from './invoices.js';
 
 /**
@@ -82,7 +83,7 @@ export function proposeBill(db: Database.Database, x: InvoiceExtraction): BillPr
   if (creditor?.matched_by === 'name' && f.iban) {
     const known = (db.prepare('SELECT iban FROM creditors WHERE id = ?').get(creditor.id) as { iban: string }).iban;
     // Same name, another account: the classic invoice-fraud letter. Never quietly.
-    if (known !== compact(f.iban)) warnings.unshift(`The invoice asks for payment to ${f.iban}, but ${creditor.name} is on file with ${known} — confirm the change with the supplier before paying`);
+    if (known !== compact(f.iban)) warnings.unshift(msg(`The invoice asks for payment to ${f.iban}, but ${creditor.name} is on file with ${known} — confirm the change with the supplier before paying`));
   }
 
   const bySha = db.prepare('SELECT id FROM bills WHERE document_sha256 = ? ORDER BY id LIMIT 1').get(x.document_sha256) as { id: number } | undefined;
@@ -91,7 +92,7 @@ export function proposeBill(db: Database.Database, x: InvoiceExtraction): BillPr
       ? (db.prepare('SELECT id FROM bills WHERE creditor_id = ? AND reference = ?').get(creditor.id, f.invoice_number) as { id: number } | undefined)
       : undefined;
   const duplicate = bySha?.id ?? byRef?.id ?? null;
-  if (duplicate !== null) warnings.unshift(`Already entered as bill #${duplicate}`);
+  if (duplicate !== null) warnings.unshift(msg(`Already entered as bill #${duplicate}`));
 
   // How sure the reading is goes through to the form: "read from the document"
   // over every field alike hid which of them a model had made out.

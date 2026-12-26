@@ -3,6 +3,7 @@ import type { PublicOffer as Offer } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDate, fmtEur, fmtQty } from '../format';
 import { fmtRate } from '../../shared/vat';
+import { t } from '../i18n';
 
 interface Props {
   refId: string;
@@ -28,7 +29,7 @@ export function PublicOffer({ refId, token }: Props) {
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) setNotFound(true);
-      else setError(err instanceof Error ? err.message : 'Failed to load offer');
+      else setError(err instanceof Error ? err.message : t('Failed to load offer'));
     }
   }, [refId, token]);
 
@@ -46,7 +47,7 @@ export function PublicOffer({ refId, token }: Props) {
           : await api.publicReject(refId, token, note.trim());
       setOffer(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Request failed');
+      setError(err instanceof Error ? err.message : t('Request failed'));
     } finally {
       setBusy(false);
     }
@@ -58,16 +59,15 @@ export function PublicOffer({ refId, token }: Props) {
         <div className="public__brand">
           <span className="public__mono">0815</span>
         </div>
-        <h1 className="public__title">Offer not found</h1>
+        <h1 className="public__title">{t('Offer not found')}</h1>
         <p className="public__intro">
-          This acceptance link is invalid or has expired. Please check the link in your email, or contact us for a
-          fresh copy.
+          {t('This acceptance link is invalid or has expired. Please check the link in your email, or contact us for a fresh copy.')}
         </p>
       </div>
     );
   }
   if (error && !offer) return <div className="boot mono">{error}</div>;
-  if (!offer) return <div className="boot mono">LOADING…</div>;
+  if (!offer) return <div className="boot mono">{t('LOADING…')}</div>;
 
   return (
     <div className="public">
@@ -78,7 +78,7 @@ export function PublicOffer({ refId, token }: Props) {
 
       <h1 className="public__title">{offer.title}</h1>
       <div className="public__meta">
-        {offer.number} · FOR {offer.customer_name.toUpperCase()} · VALID UNTIL {fmtDate(offer.valid_until)}
+        {t('{number} · FOR {customer} · VALID UNTIL {date}', { number: offer.number, customer: offer.customer_name.toUpperCase(), date: fmtDate(offer.valid_until) })}
       </div>
 
       {offer.intro && <p className="public__intro">{offer.intro}</p>}
@@ -87,13 +87,13 @@ export function PublicOffer({ refId, token }: Props) {
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">POS</th>
-              <th className="mono">DESCRIPTION</th>
-              <th className="mono" style={{ textAlign: 'right' }}>QTY</th>
-              <th className="mono" style={{ textAlign: 'right' }}>UNIT PRICE</th>
-              <th className="mono" style={{ textAlign: 'right' }}>DISC</th>
-              <th className="mono" style={{ textAlign: 'right' }}>VAT</th>
-              <th className="mono" style={{ textAlign: 'right' }}>NET</th>
+              <th className="mono">{t('POS')}</th>
+              <th className="mono">{t('DESCRIPTION')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('QTY')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('UNIT PRICE')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('DISC')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('VAT')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('NET')}</th>
             </tr>
           </thead>
           <tbody>
@@ -117,12 +117,12 @@ export function PublicOffer({ refId, token }: Props) {
       <div className="totals">
         {offer.discount_cents > 0 && (
           <div className="totals__row totals__row--discount mono">
-            <span>LINE DISCOUNTS</span>
+            <span>{t('LINE DISCOUNTS')}</span>
             <span className="table__num">{fmtEur(-offer.discount_cents)}</span>
           </div>
         )}
         <div className="totals__row mono">
-          <span>NET</span>
+          <span>{t('NET')}</span>
           <span className="table__num">{fmtEur(offer.net_cents)}</span>
         </div>
         {offer.vat_breakdown
@@ -130,20 +130,20 @@ export function PublicOffer({ refId, token }: Props) {
           .map((r) => (
             <div key={r.rate} className="totals__row mono">
               <span>
-                VAT {fmtRate(r.rate)}% OF {fmtEur(r.base_cents)}
+                {t('VAT {rate}% OF {amount}', { rate: fmtRate(r.rate), amount: fmtEur(r.base_cents) })}
               </span>
               <span className="table__num">{fmtEur(r.vat_cents)}</span>
             </div>
           ))}
         <div className="totals__row totals__row--gross mono">
-          <span>GROSS</span>
+          <span>{t('GROSS')}</span>
           <span className="table__num">{fmtEur(offer.gross_cents)}</span>
         </div>
       </div>
 
       {offer.terms && (
         <>
-          <div className="section-title mono">TERMS</div>
+          <div className="section-title mono">{t('TERMS')}</div>
           <p className="public__intro">{offer.terms}</p>
         </>
       )}
@@ -153,23 +153,23 @@ export function PublicOffer({ refId, token }: Props) {
       {offer.decidable ? (
         <div className="public__decision">
           <label className="field" style={{ flex: 1, minWidth: 220 }}>
-            <span className="field__label mono">MESSAGE (OPTIONAL)</span>
+            <span className="field__label mono">{t('MESSAGE (OPTIONAL)')}</span>
             <input className="field__input" value={note} onChange={(e) => setNote(e.target.value)} />
           </label>
           <button className="btn btn--danger" disabled={busy} onClick={() => void decide('reject')}>
-            DECLINE
+            {t('DECLINE')}
           </button>
           <button className="btn btn--primary" disabled={busy} onClick={() => void decide('accept')}>
-            ACCEPT OFFER →
+            {t('ACCEPT OFFER →')}
           </button>
         </div>
       ) : (
         <div className="public__result mono">
-          {offer.status === 'accepted' && 'You have accepted this offer. Thank you — we will be in touch shortly.'}
-          {offer.status === 'rejected' && 'You have declined this offer. Thank you for letting us know.'}
-          {offer.expired && `This offer expired on ${fmtDate(offer.valid_until)} and can no longer be accepted.`}
-          {offer.status === 'withdrawn' && 'This offer has been withdrawn by the seller.'}
-          {offer.status === 'superseded' && 'This offer has been replaced by a newer version.'}
+          {offer.status === 'accepted' && t('You have accepted this offer. Thank you — we will be in touch shortly.')}
+          {offer.status === 'rejected' && t('You have declined this offer. Thank you for letting us know.')}
+          {offer.expired && t('This offer expired on {date} and can no longer be accepted.', { date: fmtDate(offer.valid_until) })}
+          {offer.status === 'withdrawn' && t('This offer has been withdrawn by the seller.')}
+          {offer.status === 'superseded' && t('This offer has been replaced by a newer version.')}
         </div>
       )}
     </div>

@@ -46,7 +46,7 @@ function open(): Promise<IDBDatabase> {
   });
 }
 
-async function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> {
+async function inStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> {
   const db = await open();
   try {
     return await new Promise<T | undefined>((resolve, reject) => {
@@ -68,20 +68,20 @@ export function newClientId(): string {
 }
 
 export async function enqueue(item: Omit<OutboxItem, 'created_at' | 'posted_id' | 'error'>): Promise<void> {
-  await tx('readwrite', (s) => s.put({ ...item, created_at: new Date().toISOString(), posted_id: null, error: null }));
+  await inStore('readwrite', (s) => s.put({ ...item, created_at: new Date().toISOString(), posted_id: null, error: null }));
 }
 
 export async function listOutbox(owner: string): Promise<OutboxItem[]> {
-  const all = ((await tx<OutboxItem[]>('readonly', (s) => s.index('owner').getAll(owner))) ?? []) as OutboxItem[];
+  const all = ((await inStore<OutboxItem[]>('readonly', (s) => s.index('owner').getAll(owner))) ?? []) as OutboxItem[];
   return all.sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 
 export async function updateOutbox(item: OutboxItem): Promise<void> {
-  await tx('readwrite', (s) => s.put(item));
+  await inStore('readwrite', (s) => s.put(item));
 }
 
 export async function removeFromOutbox(id: string): Promise<void> {
-  await tx('readwrite', (s) => s.delete(id));
+  await inStore('readwrite', (s) => s.delete(id));
 }
 
 /** Everything this app keeps on the device about anyone: the outbox and the cached login. */

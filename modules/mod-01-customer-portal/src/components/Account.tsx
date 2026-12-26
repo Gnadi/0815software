@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import type { CustomerProfile } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { formatDate } from '../format';
+import { said, t } from '../i18n';
 
 interface Props {
   customer: CustomerProfile;
@@ -21,7 +22,7 @@ export function Account({ customer, onAuthLost }: Props) {
     setError('');
     setSaved(false);
     if (newPassword !== repeatPassword) {
-      setError('New passwords do not match');
+      setError(t('New passwords do not match'));
       return;
     }
     setBusy(true);
@@ -32,11 +33,11 @@ export function Account({ customer, onAuthLost }: Props) {
       setNewPassword('');
       setRepeatPassword('');
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401 && err.message === 'Authentication required') {
+      if (err instanceof ApiError && err.status === 401 && err.message === said('Authentication required')) {
         onAuthLost();
         return;
       }
-      setError(err instanceof Error ? err.message : 'Password change failed');
+      setError(err instanceof Error ? err.message : t('Password change failed'));
     } finally {
       setBusy(false);
     }
@@ -45,34 +46,33 @@ export function Account({ customer, onAuthLost }: Props) {
   return (
     <section>
       <header className="page__head">
-        <div className="page__eyebrow mono">SELF-SERVICE · ACCOUNT</div>
-        <h1 className="page__title">Your account</h1>
+        <div className="page__eyebrow mono">{t('SELF-SERVICE · ACCOUNT')}</div>
+        <h1 className="page__title">{t('Your account')}</h1>
       </header>
 
       <div className="detail">
         <div className="detail__col">
-          <h2 className="detail__heading mono">PROFILE</h2>
+          <h2 className="detail__heading mono">{t('PROFILE')}</h2>
           <dl className="proplist">
-            <dt className="mono">NAME</dt>
+            <dt className="mono">{t('NAME')}</dt>
             <dd>{customer.name}</dd>
-            <dt className="mono">COMPANY</dt>
+            <dt className="mono">{t('COMPANY')}</dt>
             <dd>{customer.company}</dd>
-            <dt className="mono">EMAIL</dt>
+            <dt className="mono">{t('EMAIL')}</dt>
             <dd>{customer.email}</dd>
-            <dt className="mono">CUSTOMER SINCE</dt>
+            <dt className="mono">{t('CUSTOMER SINCE')}</dt>
             <dd>{formatDate(customer.created_at)}</dd>
           </dl>
           <p className="detail__hint">
-            Profile changes go through your usual contact — this portal is read-only for master data
-            by design.
+            {t('Profile changes go through your usual contact — this portal is read-only for master data by design.')}
           </p>
         </div>
 
         <div className="detail__col">
-          <h2 className="detail__heading mono">CHANGE PASSWORD</h2>
+          <h2 className="detail__heading mono">{t('CHANGE PASSWORD')}</h2>
           <form className="pwform" onSubmit={(e) => void submit(e)}>
             <label className="field">
-              <span className="field__label mono">CURRENT PASSWORD</span>
+              <span className="field__label mono">{t('CURRENT PASSWORD')}</span>
               <input
                 className="field__input"
                 type="password"
@@ -83,7 +83,7 @@ export function Account({ customer, onAuthLost }: Props) {
               />
             </label>
             <label className="field">
-              <span className="field__label mono">NEW PASSWORD (MIN. 8 CHARS)</span>
+              <span className="field__label mono">{t('NEW PASSWORD (MIN. 8 CHARS)')}</span>
               <input
                 className="field__input"
                 type="password"
@@ -94,7 +94,7 @@ export function Account({ customer, onAuthLost }: Props) {
               />
             </label>
             <label className="field">
-              <span className="field__label mono">REPEAT NEW PASSWORD</span>
+              <span className="field__label mono">{t('REPEAT NEW PASSWORD')}</span>
               <input
                 className="field__input"
                 type="password"
@@ -105,9 +105,9 @@ export function Account({ customer, onAuthLost }: Props) {
               />
             </label>
             {error && <div className="page__error mono" role="alert">{error}</div>}
-            {saved && <div className="pwform__ok mono" role="status">PASSWORD CHANGED ✓</div>}
+            {saved && <div className="pwform__ok mono" role="status">{t('PASSWORD CHANGED ✓')}</div>}
             <button className="btn btn--primary" type="submit" disabled={busy}>
-              {busy ? 'SAVING…' : 'CHANGE PASSWORD →'}
+              {busy ? t('SAVING…') : t('CHANGE PASSWORD →')}
             </button>
           </form>
         </div>

@@ -32,7 +32,7 @@ import { nowIso } from './invoices.js';
  * writer); test/issued-documents.test.ts pins it to the golden files, so
  * regenerating them without a bump fails.
  */
-export const RENDERER_VERSION = 'mod-04-einvoice-10';
+export const RENDERER_VERSION = 'mod-04-einvoice-11';
 
 /** What is stored: an e-invoice format, or the plain PDF. */
 export type StoredFormat = EInvoiceFormat | 'pdf';

@@ -17,6 +17,7 @@ import type {
   Schedule,
 } from '../shared/types';
 import type { EventSource } from '../shared/events';
+import { t } from './i18n';
 
 export class ApiError extends Error {
   status: number;
@@ -36,7 +37,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
+    let message = t('Request failed ({status})', { status: res.status });
     let details: FieldError[] = [];
     try {
       const body = (await res.json()) as { error?: string; details?: FieldError[] };

@@ -29,6 +29,7 @@ import {
   composeNameOf,
   grantsOf,
   internalUrlOf,
+  languages,
   modules as allModules,
   peersOf,
   resolveSelection,
@@ -284,6 +285,10 @@ Optional:
                         smtp: the company's own mail server (SMTP_* in .env);
                         resend: the Resend API (RESEND_API_KEY in .env);
                         none (default): nothing is sent, only logged.
+  --language <code>     The company's language: what the stack writes to people
+                        by itself — notifications, mails, documents — because
+                        nobody can ask their reader (${languages.map((l) => `${l.code} ${l.name}`).join(', ')}; default
+                        ${languages[0].code}). On the screens everybody chooses their own.
   --source-db <id>      Point a module that accepts a source database at another
                         selected module's volume (mounted read-only). Optional:
                         without it such a module runs against its own data.
@@ -342,7 +347,7 @@ Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
 const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--reset-options', '--local-model-gpu', '--offline', '--help']);
-const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests', '--local-model', '--network', '--tls', '--bind', '--mail', '--admin-from']);
+const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests', '--local-model', '--network', '--tls', '--bind', '--mail', '--admin-from', '--language']);
 
 /** The opt-in service that runs models on this server, its engine container and that one's volume. */
 const LOCAL_AI = 'ps-14-local-models';
@@ -380,6 +385,7 @@ export function flagsOf(manifest) {
   add('--tls', manifest.tls);
   add('--bind', manifest.bind);
   add('--mail', manifest.mail);
+  add('--language', manifest.language);
   add('--admin-from', manifest.adminFrom?.join(','));
   add('--browsers', manifest.browsers);
   add('--source-db', manifest.modules?.find((m) => m.sourceDb)?.sourceDb);
@@ -408,7 +414,7 @@ export function withKnownOptions(argv, manifest) {
     if (flag === '--source-db' && !(argv[argv.indexOf('--modules') + 1] ?? '').split(',').includes(value)) continue;
     added.push([flag, value]);
   }
-  const defaults = { '--network': 'public', '--tls': 'acme', '--mail': 'none', '--browsers': String(DEFAULT_BROWSERS), '--org': manifest.customer, '--image-registry': DEFAULT_IMAGE_REGISTRY };
+  const defaults = { '--network': 'public', '--tls': 'acme', '--mail': 'none', '--language': languages[0].code, '--browsers': String(DEFAULT_BROWSERS), '--org': manifest.customer, '--image-registry': DEFAULT_IMAGE_REGISTRY };
   return {
     argv: [...argv, ...added.flatMap(([flag, value]) => (value === true ? [flag] : [flag, value]))],
     taken: added.filter(([flag, value]) => defaults[flag] !== value).map(([flag, value]) => (value === true ? flag : `${flag} ${value}`)),
@@ -517,6 +523,8 @@ export function parseArgs(argv) {
   }
   const mail = raw['--mail'] ?? 'none';
   if (!MAIL_MODES.includes(mail)) fail(`--mail "${mail}" must be one of: ${MAIL_MODES.join(', ')}`);
+  const language = raw['--language'] ?? languages[0].code;
+  if (!languages.some((l) => l.code === language)) fail(`--language "${language}" must be one of: ${languages.map((l) => l.code).join(', ')}`);
   const offline = raw['--offline'] === true;
   // Nothing to build from (npm needs the internet) and nowhere to pull from:
   // only released images, brought in as a bundle, can start there.
@@ -561,6 +569,7 @@ export function parseArgs(argv) {
     tls,
     bind,
     mail,
+    language,
     adminFrom,
     offline,
   };
@@ -778,6 +787,7 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
   // sign-in name: nothing is sent to it, so a default under the domain works.
   if (serviceById.has('ps-01-identity')) addSetting('OWNER_EMAIL', options.ownerEmail ?? `admin@${options.domain}`);
   // Mail goes out through PS-03 only: without it in the stack there is nothing to configure.
+  const language = options.language ?? languages[0].code;
   const mail = serviceById.has('ps-03-notification-hub') ? (options.mail ?? 'none') : 'none';
   if (mail === 'smtp') {
     addSetting('SMTP_HOST', PLACEHOLDER);
@@ -807,6 +817,8 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
       // the per-IP rate limiter sees only Caddy's address and throttles the
       // whole customer as one client.
       TRUST_PROXY: '1',
+      // Notifications, mails and documents: nobody can ask their reader.
+      DEFAULT_LANGUAGE: language,
     };
     // This module's OWN token — only when some service of the stack accepts it.
     const ownToken = `${prefix}PLATFORM_SERVICE_TOKEN`;
@@ -887,6 +899,8 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
       // As for the modules: one reverse proxy (Caddy) in front of the service.
       TRUST_PROXY: '1',
     };
+    // What it writes to people itself (registry `writesToPeople`), as the modules do.
+    if (service.writesToPeople) env.DEFAULT_LANGUAGE = language;
     if (service.callsModules && moduleHosts) env.EGRESS_ALLOW_HOSTS = moduleHosts;
     for (const secretName of service.secrets) env[secretName] = `\${${prefix}${secretName}}`;
     // Set even when empty: unset means "dev token, every scope" outside
@@ -1034,6 +1048,7 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     bind: options.bind ?? null,
     adminFrom: options.adminFrom ?? null,
     mail,
+    language,
     // Pull the release CI built, or build from this checkout (null).
     images: options.imageVersion ? imagesOf(options.imageVersion, options.imageRegistry ?? DEFAULT_IMAGE_REGISTRY, options.imageDigests, stack) : null,
     // Images come from a bundle, never from a registry (deploy/bundle.mjs).
@@ -2115,6 +2130,7 @@ export function renderManifest(plan) {
       bind: plan.bind ?? null,
       adminFrom: plan.adminFrom ?? null,
       mail: plan.mail ?? 'none',
+      language: plan.language,
       browsers: Number(plan.services.find(({ service }) => service.id === 'ps-13-browser')?.env.BROWSER_MAX_SESSIONS ?? 0) || null,
       images: plan.images,
       ticker: plan.needsTicker,
@@ -2216,6 +2232,18 @@ docker compose ps            # every container should become healthy
 
 \`load.sh\` refuses a bundle whose checksums do not match and changes nothing
 then. The bundle is not part of the backup — keep it until the next update.`;
+}
+
+function renderLanguage(plan) {
+  const name = (code) => languages.find((l) => l.code === code).name;
+  return `## Language
+
+What this stack writes to people by itself — notifications, mails, documents —
+is in **${name(plan.language)}**. To change it, re-run the generator with \`--language\`
+(${languages.map((l) => `\`${l.code}\` ${l.name}`).join(', ')}) and \`--force --keep-secrets\`. On the screens everybody
+chooses their own language.
+
+`;
 }
 
 function renderMail(plan) {
@@ -2564,7 +2592,7 @@ Optional per-module settings with working defaults are listed in each module's
 \`.env.example\`; a value absent from this stack's \`.env\` simply keeps its
 default.
 
-${renderMail(plan)}${renderPayments(plan)}${renderEgress(plan)}## Monitoring
+${renderLanguage(plan)}${renderMail(plan)}${renderPayments(plan)}${renderEgress(plan)}## Monitoring
 
 \`\`\`sh
 $EDITOR monitoring/alertmanager.yml     # put a real receiver in first
@@ -3075,6 +3103,7 @@ function summarize(plan, written) {
   out.push(`  Ticker    ${plan.needsTicker ? `yes — ${plan.tickTargets.map((s) => s.n).join(', ')}` : 'not needed'}`);
   const tlsLabel = { acme: 'Let\u2019s Encrypt', files: `the company\u2019s own (${CERT_DIR}/)`, internal: `Caddy\u2019s own authority (${CADDY_ROOT_FILE})` }[plan.tls ?? 'acme'];
   out.push(`  Network   ${plan.network ?? 'public'}${plan.bind ? ` on ${plan.bind}` : ''} — certificate from ${tlsLabel}`);
+  out.push(`  Language  ${languages.find((l) => l.code === plan.language).name} (--language ${plan.language}) — for notifications, mails and documents`);
   const wired = plan.modules.flatMap(({ mod, peers }) =>
     peers.map((peer) => `${mod.n} → ${peer.id} (${peer.urlEnv})`),
   );

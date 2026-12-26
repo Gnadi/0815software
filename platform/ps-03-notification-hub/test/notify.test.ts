@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
 import Database from 'better-sqlite3';
@@ -8,6 +8,7 @@ import { seed } from '../server/seed.js';
 import type { AuthConfig } from '../server/auth.js';
 import { generateVapidKeys } from '../server/webpush.js';
 import { localTime } from '../server/notify.js';
+import { speakAtHome } from '../server/language.js';
 import { createDecipheriv, createECDH, createHmac } from 'node:crypto';
 import { serviceCaller } from '../server/callers.js';
 
@@ -387,5 +388,29 @@ describe('subject access', () => {
     expect(out.body.records.notifications[0]).toMatchObject({ title: 'A ticket was assigned to you', detail: 'T-104 · Printer on fire · Acme GmbH' });
     expect(out.body.records.notification_preferences).toHaveLength(1);
     expect(JSON.stringify(out.body)).not.toMatch(/p256dh|BCVxsr7N|fcm\.googleapis/);
+  });
+});
+
+describe('the company’s language (DEFAULT_LANGUAGE)', () => {
+  beforeEach(() => speakAtHome('de'));
+  afterEach(() => speakAtHome('en'));
+
+  it('is what the briefing, the wrap-up and the lock screen are written in', async () => {
+    await subscribe('ada@acme.test');
+    await send(event({ idempotency_key: 'now', title: 'Ein Ticket wurde Ihnen zugewiesen' }));
+    await tickAsAdmin();
+    expect(decrypt(pushes[0]!.body)).toMatchObject({ title: 'Ein Ticket wurde Ihnen zugewiesen', body: 'Einzelheiten stehen in der App.' });
+
+    for (let i = 0; i < 6; i++) await send(event({ urgency: 'digest', idempotency_key: `d${i}` }));
+    clock = vienna('2026-11-09', '17:05');
+    await tickAsAdmin();
+    const wrapup = decrypt(pushes[1]!.body);
+    expect(wrapup.title).toBe('Tagesabschluss – 6 Meldungen sind eingegangen');
+    expect(wrapup.body).toMatch(/\n… und 2 weitere$/);
+
+    await send(event({ urgency: 'digest', idempotency_key: 'last' }));
+    clock = vienna('2026-11-10', '07:35');
+    await tickAsAdmin();
+    expect(decrypt(pushes[2]!.body).title).toBe('Guten Morgen – 1 Meldung wartet auf Sie');
   });
 });

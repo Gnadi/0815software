@@ -91,6 +91,11 @@ CSV export all follow the config. (Changing *fields of an existing table*
 is a schema migration — SQLite makes that easy with `ALTER TABLE ADD
 COLUMN`, or just delete `data.db` during development.)
 
+The screens show your labels as you write them. For another language run
+`npm run messages -- --write` and fill in `shared/locales/de.ts`; descriptions,
+hints and options are found when they are marked `msg('…')`, as in the examples.
+Field names and options stay what is saved, filtered by and exported.
+
 Seed data for the three example resources (customers, products, orders)
 lives in [`server/seed.ts`](server/seed.ts); replace it alongside your
 config or delete the entries you don't need. Seeding only ever touches
@@ -108,6 +113,10 @@ empty tables.
   exactly the selection as CSV.
 - **CSV export** — per-resource full export (respects the active search,
   filters and sort), RFC-4180 quoting, served as a download.
+- **Languages** — the screens, the example tables included, are in English and
+  German, as each reader chooses ([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)).
+  The module writes no documents or mails; CSV headers and stored values stay as
+  they are (`test/resource-language.test.ts`).
 - **Auth** — a local admin login from env vars, everybody's own with PS-01; signed session
   cookie naming a row in this database, so signing out ends it (HttpOnly, SameSite=Lax,
   optional Secure).

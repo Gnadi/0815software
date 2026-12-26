@@ -205,7 +205,7 @@ describe('connectors outside the stack', () => {
     const listed = (await request(s.app).get('/api/proposals?status=proposed').set('Cookie', fritz).expect(200)).body;
     expect(listed.total).toBe(1);
     const proposal = listed.proposals[0];
-    expect(proposal).toMatchObject({ action: 'm365.mail_draft', title: 'Mailentwurf anlegen', status: 'proposed', arguments: { query: 'Angebot' }, agent_title: 'Post' });
+    expect(proposal).toMatchObject({ action: 'm365.mail_draft', title: 'Create a mail draft', status: 'proposed', arguments: { query: 'Angebot' }, agent_title: 'Post' });
     // It waits in the person's inbox.
     const inbox = collectInbox(s.db, 'fritz@acme.test', 'edit');
     expect(inbox.items.map((i: { id: string }) => i.id)).toContain(`proposal-${proposal.id}`);

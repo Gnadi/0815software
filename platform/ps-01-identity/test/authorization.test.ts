@@ -119,10 +119,34 @@ describe('the authorization server', () => {
     expect(res.headers['access-control-allow-origin']).toBe('*');
   });
 
+  it('is in the language of the browser, every word of it, and formal in German', async () => {
+    const { challenge } = pkce();
+    const cookie = await cookieFor('member@acme.test', 'demo-member');
+    const open = (language: string, signedIn: boolean, over: Record<string, string> = {}) => {
+      const req = request(app).get('/oauth/authorize').query(authorizeQuery(challenge, over)).set('Accept-Language', language);
+      return signedIn ? req.set('Cookie', cookie) : req;
+    };
+    /** What a person reads: between the tags, the title, and what the script may show. */
+    const read = (html: string): string[] => {
+      const say = Object.values((JSON.parse(/id="data">(.*?)<\/script>/s.exec(html)![1]!) as { say?: Record<string, string> }).say ?? {});
+      return [...html.replace(/<script[^]*?<\/script>/g, '').split(/<[^>]*>/).map((s) => s.trim()).filter((s) => /\p{L}{2}/u.test(s)), ...say];
+    };
+    const names = ['Claude', '(claude.example)', MCP];
+    for (const [signedIn, over] of [[false, {}], [true, {}], [false, { redirect_uri: 'https://elsewhere.example/' }]] as const) {
+      const [en, de] = [await open('en', signedIn, over), await open('de-AT,de;q=0.9,en;q=0.5', signedIn, over)].map((r) => r.text);
+      expect(de).toContain('<html lang="de">');
+      expect(read(de!)).toHaveLength(read(en!).length);
+      expect(read(de!).filter((s) => read(en!).includes(s) && !names.includes(s))).toEqual([]);
+      expect(read(de!).join(' ')).not.toMatch(/\b(du|dich|dir|dein\w*)\b/i);
+    }
+    const expired = await request(app).post('/oauth/authorize/decision').set('Cookie', cookie).set('Origin', ISSUER).set('Accept-Language', 'de').send({ ticket: 'x' }).expect(400);
+    expect(expired.body.error).toBe('Diese Anfrage ist abgelaufen. Bitte beginnen Sie in der App neu.');
+  });
+
   it('signs in on its own page, asks, and hands out a token for exactly this address', async () => {
     const { challenge } = pkce();
     const anonymous = await request(app).get('/oauth/authorize').query(authorizeQuery(challenge)).expect(200);
-    expect(anonymous.text).toContain('Anmelden');
+    expect(anonymous.text).toContain('Sign in to connect an AI app');
     expect(anonymous.text).toContain('Claude');
     expect(anonymous.headers['content-security-policy']).toContain("frame-ancestors 'none'");
     expect(anonymous.headers['content-security-policy']).toContain("script-src 'self'");

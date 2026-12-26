@@ -3,7 +3,8 @@ import type { Agent, AgentDefinition, ModelChoice, Schedule, Tier, TierChoice } 
 import { api, ApiError } from '../api';
 import { centsToInput, parseEurToCents } from '../numbers';
 import { Head } from './common';
-import { fmtDateTime } from '../when';
+import { momentInput } from '../moment-input';
+import { said, t, verbatim } from '../i18n';
 
 /**
  * Create or change an agent. Saving is the confirmation: what the server
@@ -21,7 +22,7 @@ export type Draft = Pick<AgentDefinition, 'title' | 'goal' | 'instructions' | 't
  */
 const LOCAL_TOOLS_HINT = 8;
 
-const TIER_LABEL: Record<Tier, string> = { small: 'Klasse klein', medium: 'Klasse mittel', large: 'Klasse groß' };
+const TIER_LABEL: Record<Tier, string> = { small: t('Class small'), medium: t('Class medium'), large: t('Class large') };
 
 export function AgentForm({
   agent,
@@ -48,12 +49,12 @@ export function AgentForm({
   const initial = start?.default_schedule ?? { kind: 'manual' };
   const [kind, setKind] = useState<Schedule['kind']>(initial.kind);
   const [cron, setCron] = useState(initial.kind === 'cron' ? initial.cron : 'CRON_TZ=Europe/Vienna 45 7 * * 1-5');
-  const [once, setOnce] = useState(initial.kind === 'once' ? fmtDateTime(initial.at).replace(' ', 'T') : '');
+  const [once, setOnce] = useState(initial.kind === 'once' ? momentInput(initial.at) : '');
   // "module/action", e.g. "support-tickets/ticket.created".
   const [onEvent, setOnEvent] = useState(initial.kind === 'event' ? `${initial.module}/${initial.action}` : '');
   const [events, setEvents] = useState<Awaited<ReturnType<typeof api.events>> | null>(null);
   const [tools, setTools] = useState<string[]>(start?.tools ?? []);
-  // "Umsetzung prüfen" (server/checks.ts): a preview and steps make it a check agent.
+  // "Check an implementation" (server/checks.ts): a preview and steps make it a check agent.
   const [checking, setChecking] = useState(agent?.check != null);
   const [preview, setPreview] = useState(agent?.check?.preview_url ?? '');
   const [steps, setSteps] = useState((agent?.check?.steps ?? []).join('\n'));
@@ -70,10 +71,10 @@ export function AgentForm({
         setDemo(r.demo);
         // A new agent gets the small class: the admin's own order, local
         // models first, and it survives the model behind it being swapped.
-        const preset = r.tiers.find((t) => t.tier === 'small') ?? r.tiers[0];
-        setChoice((c) => c ?? (preset ? `tier:${preset.tier}` : r.models[0] ? `model:${r.models[0].id}` : null));
+        const preset = r.tiers.find((c) => c.tier === 'small') ?? r.tiers[0];
+        setChoice((was) => was ?? (preset ? `tier:${preset.tier}` : r.models[0] ? `model:${r.models[0].id}` : null));
       })
-      .catch((err) => (err instanceof ApiError && err.status === 401 ? onAuthLost() : setError(err instanceof ApiError ? err.message : 'Modelle nicht abrufbar')));
+      .catch((err) => (err instanceof ApiError && err.status === 401 ? onAuthLost() : setError(err instanceof ApiError ? said(err.message) : t('The models could not be loaded'))));
     api
       .events()
       .then(setEvents)
@@ -81,7 +82,7 @@ export function AgentForm({
     api
       .actions()
       .then(setActions)
-      .catch(() => setActions({ available: false, actions: [], problems: ['Die Aktionen konnten nicht geladen werden'] }));
+      .catch(() => setActions({ available: false, actions: [], problems: [t('The actions could not be loaded')] }));
   }, [onAuthLost]);
 
   const modules = [...new Set((actions?.actions ?? []).map((a) => a.module_label))];
@@ -122,13 +123,13 @@ export function AgentForm({
       onDone({ saved: true });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
-      if (err instanceof ApiError && err.details.length) setErrors(Object.fromEntries(err.details.map((d) => [d.field.split('.')[0]!, d.message])));
-      setError(err instanceof ApiError ? err.message : 'Speichern fehlgeschlagen');
+      if (err instanceof ApiError && err.details.length) setErrors(Object.fromEntries(err.details.map((d) => [d.field.split('.')[0]!, said(d.message)])));
+      setError(err instanceof ApiError ? said(err.message) : t('Could not be saved'));
     }
   }
 
   const local =
-    (choice?.startsWith('tier:') ? tiers.find((t) => `tier:${t.tier}` === choice)?.local : models.find((m) => `model:${m.id}` === choice)?.local) === true;
+    (choice?.startsWith('tier:') ? tiers.find((c) => `tier:${c.tier}` === choice)?.local : models.find((m) => `model:${m.id}` === choice)?.local) === true;
 
   const field = (name: string, label: string, input: React.ReactNode, hint?: string) => (
     <label className="field">
@@ -142,84 +143,87 @@ export function AgentForm({
   return (
     <section>
       <button className="backlink mono" onClick={() => onDone({ saved: false })}>
-        ← ZURÜCK
+        {t('← BACK')}
       </button>
-      <Head eyebrow={agent ? `AGENT ${agent.id} · VERSION ${agent.version}` : 'NEUER AGENT'} title={agent ? agent.title : 'Neuer Agent'} />
-      {draft && !agent && <div className="notice">Entwurf aus dem Gespräch. Gespeichert wird erst, was du hier prüfst und bestätigst.</div>}
+      <Head eyebrow={agent ? t('AGENT {id} · VERSION {version}', { id: agent.id, version: agent.version }) : t('NEW AGENT')} title={agent ? agent.title : t('New agent')} />
+      {draft && !agent && <div className="notice">{t('Draft from the conversation. Only what you check and confirm here is saved.')}</div>}
       {error && <div className="resource__error mono" role="alert">{error}</div>}
-      {demo && <div className="notice">Keine KI-Plattform verbunden: Agenten laufen mit dem Demo-Modell, das ohne KI eine Beispielantwort schreibt.</div>}
+      {demo && <div className="notice">{t('No AI platform is connected: agents run with the demo model, which writes a sample answer without AI.')}</div>}
       <form className="form" onSubmit={(e) => void save(e)}>
-        {field('title', 'Titel', <input className="field__input" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />)}
+        {field('title', t('Title'), <input className="field__input" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />)}
         {field(
           'goal',
-          'Ziel',
+          t('Goal'),
           <textarea className="field__input" rows={3} value={goal} onChange={(e) => setGoal(e.target.value)} />,
-          'Ein Satz: was danach anders sein soll. Entscheidungen über Menschen (Einstellung, Kündigung, Bewertung) trifft kein Agent.',
+          t('One sentence: what should be different afterwards. No agent takes decisions about people (hiring, dismissal, rating).'),
         )}
         {field(
           'check',
-          'Umsetzung prüfen',
+          t('Check an implementation'),
           <label className="mono">
-            <input type="checkbox" checked={checking} onChange={(e) => setChecking(e.target.checked)} /> Prüf-Agent: geht Schritte auf einer Vorschau durch und schreibt ein Prüfprotokoll mit Bildschirmfotos
+            <input type="checkbox" checked={checking} onChange={(e) => setChecking(e.target.checked)} /> {t('Check agent: goes through steps on a preview and writes a check protocol with screenshots')}
           </label>,
-          'Braucht die Browser-Aktionen (mit Bildschirmfoto). Die Vorschau-Adresse muss in der Freigabe des Browsers stehen.',
+          t('Needs the browser actions (with the screenshot). The preview address must be part of the browser’s approval.'),
         )}
-        {checking && field('check.preview_url', 'Vorschau-Adresse', <input className="field__input" value={preview} placeholder="http://vorschau.firma.internal:3000/" onChange={(e) => setPreview(e.target.value)} />)}
+        {checking && field('check.preview_url', t('Preview address'), <input className="field__input" value={preview} placeholder={verbatim('http://preview.company.internal:3000/')} onChange={(e) => setPreview(e.target.value)} />)}
         {checking &&
           field(
             'check.steps',
-            'Prüfschritte',
-            <textarea className="field__input" rows={6} value={steps} placeholder={'Als Testkunde anmelden\nAngebot anlegen\nPDF öffnen — Summe muss 1.234,00 € sein'} onChange={(e) => setSteps(e.target.value)} />,
-            'Ein Schritt je Zeile, in Alltagssprache. Jeder bekommt bestanden / nicht bestanden / nicht prüfbar mit Bildschirmfoto.',
+            t('Check steps'),
+            <textarea className="field__input" rows={6} value={steps} placeholder={t('Sign in as the test customer\nCreate an offer\nOpen the PDF — the total must be €1,234.00')} onChange={(e) => setSteps(e.target.value)} />,
+            t('One step per line, in everyday words. Each gets passed / failed / not checkable, with a screenshot.'),
           )}
-        {field('instructions', 'Anweisungen', <textarea className="field__input" rows={5} value={instructions} onChange={(e) => setInstructions(e.target.value)} />, 'Wie der Agent vorgehen soll — optional.')}
+        {field('instructions', t('Instructions'), <textarea className="field__input" rows={5} value={instructions} onChange={(e) => setInstructions(e.target.value)} />, t('How the agent should go about it — optional.'))}
         {field(
           'model_id',
-          'Modell',
+          t('Model'),
           <select className="field__input" value={choice ?? ''} onChange={(e) => setChoice(e.target.value)}>
             {tiers.length > 0 && (
-              <optgroup label="Klasse — die Administration legt die Modelle fest">
-                {tiers.map((t) => (
-                  <option key={t.tier} value={`tier:${t.tier}`}>
-                    {TIER_LABEL[t.tier]} ({t.models.join(', ')}){t.local ? ' — auf eigenem Server' : ''}
-                  </option>
-                ))}
+              <optgroup label={t('Class — the administration decides the models')}>
+                {tiers.map((c) => {
+                  const tier = TIER_LABEL[c.tier];
+                  const names = c.models.map(said).join(', ');
+                  return (
+                    <option key={c.tier} value={`tier:${c.tier}`}>
+                      {c.local ? t('{tier} ({models}) — on your own server', { tier, models: names }) : `${tier} (${names})`}
+                    </option>
+                  );
+                })}
               </optgroup>
             )}
-            <optgroup label="Ein bestimmtes Modell">
+            <optgroup label={t('One particular model')}>
               {models.map((m) => (
                 <option key={m.id} value={`model:${m.id}`}>
-                  {m.label}
-                  {m.personal_data ? '' : ' — keine personenbezogenen Daten'}
+                  {m.personal_data ? said(m.label) : t('{model} — no personal data', { model: said(m.label) })}
                 </option>
               ))}
             </optgroup>
           </select>,
           local
-            ? 'Läuft auf dem eigenen Server: kostet nichts pro Lauf, braucht aber Sekunden bis Minuten je Schritt. Am besten mit wenigen Aktionen und nachts geplant.'
-            : 'Nur Modelle, die die Administration freigegeben hat. Eine Klasse bleibt gültig, wenn die Administration das Modell dahinter tauscht.',
+            ? t('Runs on your own server: costs nothing per run, but takes seconds to minutes per step. Best with few actions, and scheduled at night.')
+            : t('Only models the administration has approved. A class stays valid when the administration swaps the model behind it.'),
         )}
         {local && tools.length > LOCAL_TOOLS_HINT && (
           <div className="notice">
-            {tools.length} Aktionen für ein Modell auf dem eigenen Server: ab etwa {LOCAL_TOOLS_HINT} wählt es öfter die falsche. Lass nur die Aktionen an, die dieser Agent wirklich braucht.
+            {t('{n} actions for a model on your own server: from about {limit} it picks the wrong one more often. Leave on only the actions this agent really needs.', { n: tools.length, limit: LOCAL_TOOLS_HINT })}
           </div>
         )}
         {field(
           'tools',
-          'Aktionen',
+          t('Actions'),
           <div className="actions">
-            {actions && !actions.available && <span className="field__hint">Keine Module angebunden — dafür braucht es PS-01 und die Adressen der Module.</span>}
+            {actions && !actions.available && <span className="field__hint">{t('No modules are connected — that needs PS-01 and the modules’ addresses.')}</span>}
             {actions?.available && actions.actions.length === 0 && actions.problems.length === 0 && (
-              <span className="field__hint">Noch keine Aktionen: die Administration schaltet Module für Agenten einzeln frei (Konnektoren → Module für Agenten).</span>
+              <span className="field__hint">{t('No actions yet: the administration switches modules on for agents one by one (Connectors → Modules for agents).')}</span>
             )}
             {actions?.problems.map((p) => (
               <span key={p} className="field__hint">
-                {p}
+                {said(p)}
               </span>
             ))}
             {modules.map((label) => (
               <fieldset key={label} className="actions__module">
-                <legend className="mono">{label}</legend>
+                <legend className="mono">{said(label)}</legend>
                 {actions!.actions
                   .filter((a) => a.module_label === label)
                   .map((a) => (
@@ -227,46 +231,46 @@ export function AgentForm({
                       <input
                         type="checkbox"
                         checked={tools.includes(a.name)}
-                        onChange={(e) => setTools((t) => (e.target.checked ? [...t, a.name] : t.filter((x) => x !== a.name)))}
+                        onChange={(e) => setTools((was) => (e.target.checked ? [...was, a.name] : was.filter((x) => x !== a.name)))}
                       />
                       <span>{a.title}</span>
                       {/* Never done by the agent itself: it becomes a proposal its person approves. */}
-                      {a.access === 'write' && <span className="badge badge--run-queued mono" title="Der Agent schlägt es nur vor; ausgeführt wird es erst nach Ihrer Freigabe.">schlägt vor</span>}
+                      {a.access === 'write' && <span className="badge badge--run-queued mono" title={t('The agent only proposes it; it is carried out once you have approved it.')}>{t('proposes')}</span>}
                     </label>
                   ))}
               </fieldset>
             ))}
             {tools
-              .filter((t) => actions && !actions.actions.some((a) => a.name === t))
-              .map((t) => (
-                <span key={t} className="field__hint">
-                  {t} steht dir gerade nicht zur Verfügung.
+              .filter((name) => actions && !actions.actions.some((a) => a.name === name))
+              .map((name) => (
+                <span key={name} className="field__hint">
+                  {t('{action} is not available to you at the moment.', { action: name })}
                 </span>
               ))}
           </div>,
-          'Nur lesend: der Agent sieht, was du im jeweiligen Modul sehen darfst — nicht mehr.',
+          t('The agent reads only what you may see in the module yourself, no more. What would change something, it only proposes.'),
         )}
-        {field('run_budget_cents', 'Höchstkosten je Lauf (€)', <input className="field__input" inputMode="decimal" value={budget} placeholder="ohne eigene Grenze" onChange={(e) => setBudget(e.target.value)} />)}
+        {field('run_budget_cents', t('Highest cost per run (€)'), <input className="field__input" inputMode="decimal" value={budget} placeholder={t('no limit of its own')} onChange={(e) => setBudget(e.target.value)} />)}
         {field(
           'default_schedule',
-          'Zeitplan',
+          t('Schedule'),
           <div className="schedule">
-            <select aria-label="Zeitplan" className="field__input" value={kind} onChange={(e) => setKind(e.target.value as Schedule['kind'])}>
-              <option value="manual">Nur von Hand</option>
-              <option value="once">Einmal</option>
-              <option value="cron">Wiederkehrend (Cron)</option>
-              {(events?.available || kind === 'event') && <option value="event">Bei einem Ereignis</option>}
+            <select aria-label={t('Schedule')} className="field__input" value={kind} onChange={(e) => setKind(e.target.value as Schedule['kind'])}>
+              <option value="manual">{t('Only by hand')}</option>
+              <option value="once">{t('Once')}</option>
+              <option value="cron">{t('Recurring (cron)')}</option>
+              {(events?.available || kind === 'event') && <option value="event">{t('On an event')}</option>}
             </select>
-            {kind === 'once' && <input aria-label="Zeitpunkt" className="field__input" type="datetime-local" value={once} onChange={(e) => setOnce(e.target.value)} />}
-            {kind === 'cron' && <input aria-label="Cron-Ausdruck" className="field__input mono" value={cron} onChange={(e) => setCron(e.target.value)} />}
+            {kind === 'once' && <input aria-label={t('Date and time')} className="field__input" type="datetime-local" value={once} onChange={(e) => setOnce(e.target.value)} />}
+            {kind === 'cron' && <input aria-label={t('Cron expression')} className="field__input mono" value={cron} onChange={(e) => setCron(e.target.value)} />}
             {kind === 'event' && (
-              <select aria-label="Ereignis" className="field__input" value={onEvent} onChange={(e) => setOnEvent(e.target.value)}>
-                <option value="">— Ereignis wählen —</option>
+              <select aria-label={t('Event')} className="field__input" value={onEvent} onChange={(e) => setOnEvent(e.target.value)}>
+                <option value="">{t('— Choose an event —')}</option>
                 {events?.sources.map((s) => (
-                  <optgroup key={s.slug} label={s.label}>
+                  <optgroup key={s.slug} label={said(s.label)}>
                     {s.events.map((ev) => (
                       <option key={ev.action} value={`${s.slug}/${ev.action}`}>
-                        {ev.label}
+                        {said(ev.label)}
                       </option>
                     ))}
                   </optgroup>
@@ -276,19 +280,19 @@ export function AgentForm({
           </div>,
           kind === 'cron'
             ? local
-              ? 'Minute Stunde Tag Monat Wochentag, mit Zeitzone davor. Auf dem eigenen Server am besten nachts (etwa CRON_TZ=Europe/Vienna 0 2 * * 1-5): dann wartet niemand hinter dem Agenten.'
-              : 'Minute Stunde Tag Monat Wochentag, mit Zeitzone davor. Höchstens alle 15 Minuten.'
+              ? t('Minute hour day month weekday, with the time zone in front. On your own server best at night (such as CRON_TZ=Europe/Vienna 0 2 * * 1-5): then nobody waits behind the agent.')
+              : t('Minute hour day month weekday, with the time zone in front. At most every 15 minutes.')
             : kind === 'event'
-              ? 'Der Agent startet, wenn das im Modul passiert, und liest den Datensatz mit seinen Aktionen — wählen Sie dafür eine Aktion dieses Moduls. Höchstens 20 Läufe am Tag.'
+              ? t('The agent starts when this happens in the module, and reads the record with its actions — choose an action of that module for it. At most 20 runs a day.')
               : undefined,
         )}
         <div className="form__actions">
           <button className="btn btn--primary" type="submit" disabled={title.trim() === '' || goal.trim() === '' || choice === null}>
-            {agent ? 'NEUE VERSION SPEICHERN' : 'AGENT ANLEGEN'}
+            {agent ? t('SAVE NEW VERSION') : t('CREATE AGENT')}
           </button>
           {!agent && (
             <button className="btn" type="submit" data-trial="yes" disabled={title.trim() === '' || goal.trim() === '' || choice === null}>
-              ANLEGEN &amp; PROBELAUF
+              {t('CREATE AND TRY OUT')}
             </button>
           )}
         </div>

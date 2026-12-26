@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { OwnProfile, ProfileChange, ProfileRequest } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { fmtDate } from '../format';
+import { fmtDate, REQUEST_STATUS } from '../format';
 import { fmtDateTime } from '../when';
+import { t } from '../i18n';
 
 /**
  * My profile (server/profile.ts): the signed-in person's own record. Phone and
@@ -12,17 +13,17 @@ import { fmtDateTime } from '../when';
  */
 
 export const FIELD_LABEL: Record<ProfileChange['field'], string> = {
-  phone: 'Work phone',
-  private_phone: 'Private phone',
-  emergency_name: 'Emergency contact',
-  emergency_relation: 'Emergency contact relation',
-  emergency_phone: 'Emergency contact phone',
-  name: 'Name',
-  address: 'Private address',
-  private_data: 'All private data',
-  person: 'The person',
+  phone: t('Work phone'),
+  private_phone: t('Private phone'),
+  emergency_name: t('Emergency contact'),
+  emergency_relation: t('Emergency contact relation'),
+  emergency_phone: t('Emergency contact phone'),
+  name: t('Name'),
+  address: t('Private address'),
+  private_data: t('All private data'),
+  person: t('The person'),
 };
-export const VIA_LABEL: Record<ProfileChange['via'], string> = { self: 'by themselves', request: 'request approved', hr: 'by HR', erased: 'erased' };
+export const VIA_LABEL: Record<ProfileChange['via'], string> = { self: t('by themselves'), request: t('request approved'), hr: t('by HR'), erased: t('erased') };
 
 export function MyProfileView({ onAuthLost }: { onAuthLost: () => void }) {
   const [p, setP] = useState<OwnProfile | null>(null);
@@ -49,8 +50,7 @@ export function MyProfileView({ onAuthLost }: { onAuthLost: () => void }) {
   const handle = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else if (err instanceof ApiError && err.status === 404 && /No employee record/.test(err.message)) setNoRecord(true);
-      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : 'Request failed');
+      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : t('Request failed'));
     },
     [onAuthLost],
   );
@@ -59,7 +59,9 @@ export function MyProfileView({ onAuthLost }: { onAuthLost: () => void }) {
     try {
       show(await api.myProfile());
     } catch (err) {
-      handle(err);
+      // By its status: the text comes in the reader's language.
+      if (err instanceof ApiError && err.status === 404) setNoRecord(true);
+      else handle(err);
     }
   }, [handle]);
 
@@ -80,8 +82,8 @@ export function MyProfileView({ onAuthLost }: { onAuthLost: () => void }) {
     }
   }
 
-  if (noRecord) return <div className="resource__error mono" role="alert">NO EMPLOYEE RECORD CARRIES YOUR LOGIN — ASK HR TO ADD YOUR EMAIL TO ONE</div>;
-  if (!p) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (noRecord) return <div className="resource__error mono" role="alert">{t('NO EMPLOYEE RECORD CARRIES YOUR LOGIN — ASK HR TO ADD YOUR EMAIL TO ONE')}</div>;
+  if (!p) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">{t('LOADING…')}</div>;
 
   const offboarded = p.employee.status !== 'active';
   const pending = (field: 'name' | 'address') => p.requests.find((r) => r.field === field && r.status === 'pending');
@@ -96,27 +98,27 @@ export function MyProfileView({ onAuthLost }: { onAuthLost: () => void }) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ EMP.05 · MY PROFILE</div>
+          <div className="resource__eyebrow mono">{t('§ EMP.05 · MY PROFILE')}</div>
           <h1 className="resource__title">{p.employee.name}</h1>
           <p className="resource__desc">
-            {p.employee.job_title} · {p.employee.department_name}. Keep your phone and emergency contact current here; a new name or address goes to HR.
+            {t('{job_title} · {department_name}. Keep your phone and emergency contact current here; a new name or address goes to HR.', { job_title: p.employee.job_title, department_name: p.employee.department_name })}
           </p>
         </div>
       </div>
 
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {notice && <div className="mono table__id">{notice}</div>}
-      {offboarded && <div className="resource__error mono" role="alert">OFFBOARDED — THIS RECORD IS READ-ONLY</div>}
+      {offboarded && <div className="resource__error mono" role="alert">{t('OFFBOARDED — THIS RECORD IS READ-ONLY')}</div>}
 
-      <div className="section-title mono">IN THE DIRECTORY</div>
-      <div className="editor__meta">{input('phone', 'WORK PHONE', '+43 1 234 567')}</div>
+      <div className="section-title mono">{t('IN THE DIRECTORY')}</div>
+      <div className="editor__meta">{input('phone', t('WORK PHONE'), '+43 1 234 567')}</div>
 
-      <div className="section-title mono">PRIVATE · SEEN BY YOU AND HR ONLY</div>
+      <div className="section-title mono">{t('PRIVATE · SEEN BY YOU AND HR ONLY')}</div>
       <div className="editor__meta">
-        {input('private_phone', 'PRIVATE PHONE')}
-        {input('emergency_name', 'EMERGENCY CONTACT')}
-        {input('emergency_relation', 'RELATION', 'Partner, parent …')}
-        {input('emergency_phone', 'EMERGENCY PHONE')}
+        {input('private_phone', t('PRIVATE PHONE'))}
+        {input('emergency_name', t('EMERGENCY CONTACT'))}
+        {input('emergency_relation', t('RELATION'), t('Partner, parent …'))}
+        {input('emergency_phone', t('EMERGENCY PHONE'))}
       </div>
       <div className="editbar">
         <button
@@ -125,54 +127,54 @@ export function MyProfileView({ onAuthLost }: { onAuthLost: () => void }) {
           onClick={() =>
             void run(async () => {
               show(await api.updateMyProfile(Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v.trim() === '' ? null : v]))));
-              return 'Saved.';
+              return t('Saved.');
             })
           }
         >
-          SAVE →
+          {t('SAVE →')}
         </button>
       </div>
 
-      <div className="section-title mono">NAME AND ADDRESS · CHANGED BY HR ON YOUR REQUEST</div>
+      <div className="section-title mono">{t('NAME AND ADDRESS · CHANGED BY HR ON YOUR REQUEST')}</div>
       <div className="card-grid">
         <div className="stat">
-          <div className="stat__label mono">NAME</div>
+          <div className="stat__label mono">{t('NAME')}</div>
           <div className="stat__text">{p.employee.name}</div>
-          {pending('name') && <div className="mono table__id">REQUESTED: {pending('name')!.proposed}</div>}
+          {pending('name') && <div className="mono table__id">{t('REQUESTED: {proposed}', { proposed: pending('name')!.proposed })}</div>}
         </div>
         <div className="stat">
-          <div className="stat__label mono">PRIVATE ADDRESS</div>
+          <div className="stat__label mono">{t('PRIVATE ADDRESS')}</div>
           <div className="stat__text" style={{ whiteSpace: 'pre-line' }}>{p.private.address ?? '—'}</div>
-          {pending('address') && <div className="mono table__id">REQUESTED: {pending('address')!.proposed}</div>}
+          {pending('address') && <div className="mono table__id">{t('REQUESTED: {proposed}', { proposed: pending('address')!.proposed })}</div>}
         </div>
       </div>
       {!offboarded && (
         <div className="editbar">
-          <select aria-label="What to change" className="field__input" value={requestField} onChange={(e) => setRequestField(e.target.value as 'name' | 'address')}>
-            <option value="address">New private address</option>
-            <option value="name">New name</option>
+          <select aria-label={t('What to change')} className="field__input" value={requestField} onChange={(e) => setRequestField(e.target.value as 'name' | 'address')}>
+            <option value="address">{t('New private address')}</option>
+            <option value="name">{t('New name')}</option>
           </select>
           {requestField === 'address' ? (
-            <textarea aria-label="New private address" className="field__input" rows={2} placeholder={'Street and number\nPostcode and town'} value={requestValue} onChange={(e) => setRequestValue(e.target.value)} />
+            <textarea aria-label={t('New private address')} className="field__input" rows={2} placeholder={t('Street and number\nPostcode and town')} value={requestValue} onChange={(e) => setRequestValue(e.target.value)} />
           ) : (
-            <input aria-label="New name" className="field__input" placeholder="Name as it should read" value={requestValue} onChange={(e) => setRequestValue(e.target.value)} />
+            <input aria-label={t('New name')} className="field__input" placeholder={t('Name as it should read')} value={requestValue} onChange={(e) => setRequestValue(e.target.value)} />
           )}
-          <input aria-label="Reason (optional)" className="field__input" placeholder="Reason (optional), e.g. moved, married" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <input aria-label={t('Reason (optional)')} className="field__input" placeholder={t('Reason (optional), e.g. moved, married')} value={reason} onChange={(e) => setReason(e.target.value)} />
           <button
             className="btn"
             disabled={busy || requestValue.trim() === '' || Boolean(pending(requestField))}
-            title={pending(requestField) ? 'A request for this is already waiting for HR' : undefined}
+            title={pending(requestField) ? t('A request for this is already waiting for HR') : undefined}
             onClick={() =>
               void run(async () => {
                 await api.requestChange({ field: requestField, value: requestValue.trim(), reason: reason.trim() || undefined });
                 setRequestValue('');
                 setReason('');
                 await load();
-                return 'Sent to HR.';
+                return t('Sent to HR.');
               })
             }
           >
-            SEND TO HR →
+            {t('SEND TO HR →')}
           </button>
         </div>
       )}
@@ -183,12 +185,12 @@ export function MyProfileView({ onAuthLost }: { onAuthLost: () => void }) {
           void run(async () => {
             await api.withdrawChange(r.id);
             await load();
-            return 'Withdrawn.';
+            return t('Withdrawn.');
           })
         }
       />
 
-      <div className="section-title mono">HISTORY · WHO CHANGED WHAT, NEVER THE VALUES</div>
+      <div className="section-title mono">{t('HISTORY · WHO CHANGED WHAT, NEVER THE VALUES')}</div>
       <ChangeList changes={p.changes} />
     </div>
   );
@@ -206,13 +208,13 @@ function RequestTable({ requests, onWithdraw }: { requests: ProfileRequest[]; on
               <td>{FIELD_LABEL[r.field]}</td>
               <td style={{ whiteSpace: 'pre-line' }}>{r.proposed}</td>
               <td className="mono">
-                {r.status.toUpperCase()}
+                {REQUEST_STATUS[r.status]}
                 {r.decision_note && ` · ${r.decision_note}`}
               </td>
               <td>
                 {r.status === 'pending' && (
                   <button className="rowbtn mono" onClick={() => onWithdraw(r)}>
-                    WITHDRAW
+                    {t('WITHDRAW')}
                   </button>
                 )}
               </td>
@@ -225,7 +227,7 @@ function RequestTable({ requests, onWithdraw }: { requests: ProfileRequest[]; on
 }
 
 export function ChangeList({ changes }: { changes: ProfileChange[] }) {
-  if (changes.length === 0) return <p className="resource__desc">No changes yet.</p>;
+  if (changes.length === 0) return <p className="resource__desc">{t('No changes yet.')}</p>;
   return (
     <div className="table-wrap">
       <table className="table">

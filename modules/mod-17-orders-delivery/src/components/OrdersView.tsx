@@ -7,6 +7,8 @@ import { parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { Pager } from './Pager';
 import { Draft } from '../unsaved';
+import { fmtDate } from '../when';
+import { t, tn } from '../i18n';
 
 const PAGE_SIZE = 50;
 
@@ -19,10 +21,10 @@ const PAGE_SIZE = 50;
  */
 
 export const STATUS_LABEL: Record<OrderStatus, string> = {
-  open: 'OPEN',
-  partially_delivered: 'PARTLY DELIVERED',
-  delivered: 'DELIVERED',
-  cancelled: 'CANCELLED',
+  open: t('OPEN'),
+  partially_delivered: t('PARTLY DELIVERED'),
+  delivered: t('DELIVERED{#goods}'),
+  cancelled: t('CANCELLED'),
 };
 
 /** The badge colours the shared stylesheet has: ordered → received. */
@@ -49,7 +51,7 @@ export function OrdersView({ onOpen, onAuthLost }: Props) {
   const handle = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Request failed');
+      else setError(err instanceof Error ? err.message : t('Request failed'));
     },
     [onAuthLost],
   );
@@ -79,9 +81,9 @@ export function OrdersView({ onOpen, onAuthLost }: Props) {
     // Debounced, and the previous request aborted, so a fast typist neither
     // fires a query per keystroke nor sees an older answer land last.
     const controller = new AbortController();
-    const t = setTimeout(() => void load(controller.signal), 300);
+    const timer = setTimeout(() => void load(controller.signal), 300);
     return () => {
-      clearTimeout(t);
+      clearTimeout(timer);
       controller.abort();
     };
   }, [load]);
@@ -115,28 +117,27 @@ export function OrdersView({ onOpen, onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ ORD.01 · SALES</div>
-          <h1 className="resource__title">Orders</h1>
+          <div className="resource__eyebrow mono">{t('§ ORD.01 · SALES')}</div>
+          <h1 className="resource__title">{t('Orders')}</h1>
           <p className="resource__desc">
-            Confirmed orders and their deliveries. An order is delivered in as many delivery notes as it takes — never
-            more than was ordered — and each delivery note is billed on its own.
+            {t('Confirmed orders and their deliveries. An order is delivered in as many delivery notes as it takes — never more than was ordered — and each delivery note is billed on its own.')}
           </p>
         </div>
         <Can>
           <div className="resource__actions">
             <form className="toolbar" onSubmit={(e) => void importOffer(e)}>
-              <input aria-label="Accepted offer number"
+              <input aria-label={t('Accepted offer number')}
                 className="field__input"
-                placeholder="Accepted offer no."
+                placeholder={t('Accepted offer no.')}
                 value={offerNumber}
                 onChange={(e) => setOfferNumber(e.target.value)}
               />
               <button className="btn btn--ghost" type="submit" disabled={offerNumber.trim() === ''}>
-                CONFIRM OFFER →
+                {t('CONFIRM OFFER →')}
               </button>
             </form>
             <button className="btn btn--primary" onClick={() => setCreating(true)}>
-              + NEW ORDER
+              {t('+ NEW ORDER')}
             </button>
           </div>
         </Can>
@@ -145,35 +146,35 @@ export function OrdersView({ onOpen, onAuthLost }: Props) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input aria-label="Search number or customer" className="toolbar__search field__input" placeholder="Search number or customer" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <select aria-label="Status" className="field__input" value={status} onChange={(e) => setStatus(e.target.value as OrderStatus | '')}>
-          <option value="">All</option>
+        <input aria-label={t('Search number or customer')} className="toolbar__search field__input" placeholder={t('Search number or customer')} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select aria-label={t('Status')} className="field__input" value={status} onChange={(e) => setStatus(e.target.value as OrderStatus | '')}>
+          <option value="">{t('All')}</option>
           {(Object.keys(STATUS_LABEL) as OrderStatus[]).map((s) => (
             <option key={s} value={s}>
               {STATUS_LABEL[s]}
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{orders ? total : '…'} ORDERS</span>
+        <span className="toolbar__count mono">{orders ? tn(total, '{n} ORDER', '{n} ORDERS') : '…'}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th>Order</th>
-              <th>Date</th>
-              <th>Customer</th>
-              <th>Status</th>
-              <th className="table__num">Delivery notes</th>
-              <th className="table__num">Gross</th>
+              <th>{t('Order')}</th>
+              <th>{t('Date')}</th>
+              <th>{t('Customer')}</th>
+              <th>{t('Status')}</th>
+              <th className="table__num">{t('Delivery notes')}</th>
+              <th className="table__num">{t('Gross')}</th>
             </tr>
           </thead>
           <tbody>
             {orders?.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={6}>
-                  NO ORDERS
+                  {t('NO ORDERS')}
                 </td>
               </tr>
             )}
@@ -184,7 +185,7 @@ export function OrdersView({ onOpen, onAuthLost }: Props) {
                     {o.number}
                   </button>
                 </td>
-                <td className="mono table__id">{o.order_date}</td>
+                <td className="mono table__id">{fmtDate(o.order_date)}</td>
                 <td>
                   {o.customer_name}
                   {o.customer_reference && <span className="table__id mono"> · {o.customer_reference}</span>}
@@ -267,7 +268,7 @@ function NewOrderForm({ onDone, onAuthLost }: { onDone: (id: number | null) => v
         onAuthLost();
         return;
       }
-      setError(err instanceof Error ? err.message : 'Request failed');
+      setError(err instanceof Error ? err.message : t('Request failed'));
       setFieldErrors(err instanceof ApiError ? err.details : []);
     } finally {
       setBusy(false);
@@ -286,13 +287,13 @@ function NewOrderForm({ onDone, onAuthLost }: { onDone: (id: number | null) => v
   return (
     <div>
       <button className="backlink mono" onClick={() => onDone(null)}>
-        ← ORDERS
+        {t('← ORDERS')}
       </button>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ ORD.01 · SALES</div>
-          <h1 className="resource__title">New order</h1>
-          <p className="resource__desc">Saving confirms it: the order gets its number, and its lines are what the customer ordered from then on.</p>
+          <div className="resource__eyebrow mono">{t('§ ORD.01 · SALES')}</div>
+          <h1 className="resource__title">{t('New order')}</h1>
+          <p className="resource__desc">{t('Saving confirms it: the order gets its number, and its lines are what the customer ordered from then on.')}</p>
         </div>
       </div>
       {error && <div className="resource__error mono" role="alert">{error}</div>}
@@ -300,44 +301,44 @@ function NewOrderForm({ onDone, onAuthLost }: { onDone: (id: number | null) => v
       <Draft>
         <form onSubmit={(e) => void submit(e)}>
           <div className="modal__fields">
-            {field('CUSTOMER', name, setName, true)}
-            {field('CONTACT', contact, setContact)}
-            {field('EMAIL', email, setEmail)}
-            {field('VAT ID', vatId, setVatId)}
+            {field(t('CUSTOMER'), name, setName, true)}
+            {field(t('CONTACT'), contact, setContact)}
+            {field(t('EMAIL'), email, setEmail)}
+            {field(t('VAT ID'), vatId, setVatId)}
             <label className="field">
-              <span className="field__label mono">ADDRESS (ONE LINE PER ROW)</span>
+              <span className="field__label mono">{t('ADDRESS (ONE LINE PER ROW)')}</span>
               <textarea className="field__input" rows={3} value={address} onChange={(e) => setAddress(e.target.value)} />
             </label>
-            {field('THEIR ORDER NO', reference, setReference)}
-            {field('NOTE', note, setNote)}
+            {field(t('THEIR ORDER NO'), reference, setReference)}
+            {field(t('NOTE'), note, setNote)}
           </div>
-          <div className="section-title mono">LINES</div>
+          <div className="section-title mono">{t('LINES')}</div>
           {lines.map((line, i) => (
             <div key={i} className="po-line">
               <label className="field">
                 <span className="field__label mono">
-                  {i + 1} · DESCRIPTION <span className="field__req">*</span>
+                  {t('{position} · DESCRIPTION', { position: i + 1 })} <span className="field__req">*</span>
                 </span>
                 <input className="field__input" value={line.description} onChange={(e) => setLine(i, { description: e.target.value })} />
               </label>
               <label className="field">
-                <span className="field__label mono">SKU</span>
-                <input className="field__input" value={line.sku} placeholder="—" title="MOD-03 article number — empty for a service" onChange={(e) => setLine(i, { sku: e.target.value })} />
+                <span className="field__label mono">{t('SKU')}</span>
+                <input className="field__input" value={line.sku} placeholder="—" title={t('MOD-03 article number — empty for a service')} onChange={(e) => setLine(i, { sku: e.target.value })} />
               </label>
               <label className="field">
-                <span className="field__label mono">QTY</span>
+                <span className="field__label mono">{t('QTY')}</span>
                 <DecimalInput required value={line.quantity} onText={(quantity) => setLine(i, { quantity })} />
               </label>
               <label className="field">
-                <span className="field__label mono">UNIT €</span>
+                <span className="field__label mono">{t('UNIT €')}</span>
                 <DecimalInput money required placeholder="0,00" value={line.unitPrice} onText={(unitPrice) => setLine(i, { unitPrice })} />
               </label>
               <label className="field">
-                <span className="field__label mono">DISC %</span>
+                <span className="field__label mono">{t('DISC %')}</span>
                 <DecimalInput value={line.discount} onText={(discount) => setLine(i, { discount })} />
               </label>
               <label className="field">
-                <span className="field__label mono">VAT</span>
+                <span className="field__label mono">{t('VAT')}</span>
                 <select className="field__input" value={line.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })}>
                   {[...rates.rates].reverse().map((r) => (
                     <option key={r} value={r}>
@@ -352,14 +353,14 @@ function NewOrderForm({ onDone, onAuthLost }: { onDone: (id: number | null) => v
             </div>
           ))}
           <button className="toolbar__clear mono" type="button" onClick={() => setLines([...lines, { ...EMPTY, vatRate: String(rates.standard) }])}>
-            + ADD LINE
+            {t('+ ADD LINE')}
           </button>
           <div className="modal__actions">
             <button className="btn btn--ghost" type="button" onClick={() => onDone(null)}>
-              CANCEL
+              {t('CANCEL')}
             </button>
             <button className="btn btn--primary" type="submit" disabled={busy}>
-              {busy ? 'SAVING…' : 'CONFIRM ORDER →'}
+              {busy ? t('SAVING…') : t('CONFIRM ORDER →')}
             </button>
           </div>
         </form>

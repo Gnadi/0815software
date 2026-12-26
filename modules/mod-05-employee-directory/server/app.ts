@@ -1,5 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { inReadersLanguage } from './language.js';
 import { isCalendarDay, requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { EMPLOYEE_STATUSES, type Employee, type EmployeeDetail, type EmployeeStatus, type FieldError } from '../shared/types.js';
@@ -287,6 +288,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // What this module looks like on a shell's board (shared/summary.ts).
   // Subject access for the operator's token alone, never for a session (subject-export.ts).
   mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
+
+  app.use(['/api/summary', '/api/inbox'], inReadersLanguage);
 
   app.get('/api/summary', (req, res, next) => {
   // Only ours when a machine token is actually presented.

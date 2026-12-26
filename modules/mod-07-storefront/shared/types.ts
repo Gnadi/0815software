@@ -4,6 +4,7 @@
  * here so server and client can never disagree.
  */
 
+import { msg } from './i18n.js';
 import type { ShippingRate, Totals } from './money.js';
 
 /**
@@ -32,6 +33,11 @@ export const NEXT_STATUS: Record<OrderStatus, OrderStatus | null> = {
 /** Derived from paid_at and the refunds — never a stored enum that could drift. */
 export const PAYMENT_STATUSES = ['unpaid', 'paid', 'refunded'] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
+
+/** The statuses as words: a refusal names one ("Order … is shipped"), and the screen says it in the reader's language. */
+export const STATUS_WORDS = [msg('placed'), msg('confirmed'), msg('shipped'), msg('delivered'), msg('cancelled'), msg('unpaid'), msg('paid'), msg('refunded')];
+/** And the fields a refusal names ("company is required"). */
+export const FIELD_WORDS = [msg('name'), msg('company'), msg('email'), msg('address'), msg('quantity'), msg('reference')];
 
 export interface Category {
   id: number;

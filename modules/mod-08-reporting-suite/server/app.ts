@@ -2,6 +2,8 @@ import { createAlert, deleteAlert, listAlerts } from './alerts.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { houseLanguage, inReadersLanguage } from './language.js';
+import { pickLanguage, translatorFor } from '../shared/locales/index.js';
 import { requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import {
@@ -178,6 +180,9 @@ function queryParams(query: Record<string, unknown>): ParamValues {
   for (const [key, value] of Object.entries(query)) if (key.startsWith('p_') && typeof value === 'string') out[key.slice(2)] = value;
   return out;
 }
+
+/** For what the server draws itself — a chart, the totals of a pivot sheet: the screen says `?lang=`. */
+const readersWords = (req: Request) => translatorFor(pickLanguage([typeof req.query.lang === 'string' ? req.query.lang : null]));
 
 const chartConfigOf = (chart: Chart): ChartConfig => ({ kind: chart.kind, x: chart.x_column, y: chart.y_column, series: chart.series_column, stacked: chart.stacked });
 
@@ -417,21 +422,25 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
       return;
     }
     const report = toReport(reportRow);
+    // Not `?lang=`: the address changes nothing about an embed (below).
+    const say = await translatorFor(houseLanguage());
     try {
       // The chart's own saved values — the query string of an embed URL
       // changes nothing; the token vouches for one chart as it was saved.
       const result = await chartResultOf(report, currentValues(report, chart.param_values));
-      const svg = renderChartSvg(result, chartConfigOf(chart));
+      const svg = renderChartSvg(result, chartConfigOf(chart), say);
       res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
       res.setHeader('Cache-Control', 'no-store');
       res.send(svg);
     } catch (err) {
       const status = (err as { status?: number }).status ?? 500;
+      const { t } = say;
+      const reason = [(err as Error).message, ...((err as { details?: FieldError[] }).details ?? []).map((d) => d.message)].map(say.said).join(': ');
       res
         .status(status === 422 ? 422 : 500)
         .type('image/svg+xml')
         .send(
-          `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="120"><rect width="720" height="120" fill="#0a0a0a"/><text x="16" y="64" fill="#d98a7a" font-family="monospace" font-size="12">chart error: ${String([(err as Error).message, ...((err as { details?: FieldError[] }).details ?? []).map((d) => d.message)].join(': ')).replace(/[<>&]/g, '')}</text></svg>`,
+          `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="120"><rect width="720" height="120" fill="#0a0a0a"/><text x="16" y="64" fill="#d98a7a" font-family="monospace" font-size="12">${t('chart error: {reason}', { reason }).replace(/[<>&]/g, '')}</text></svg>`,
         );
     }
   });
@@ -449,6 +458,8 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
 
   // Subject access for the operator's token alone, never for a session (subject-export.ts).
   mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
+
+  app.use(['/api/summary', '/api/inbox'], inReadersLanguage);
 
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
@@ -664,8 +675,9 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
     }
     const sheets = [resultSheet(report.name, result)];
     if (pivotConfig) {
+      const { t } = await readersWords(req);
       try {
-        sheets.push(pivotSheet('Pivot', pivotConfig, computePivot(result, pivotConfig)));
+        sheets.push(pivotSheet('Pivot', pivotConfig, computePivot(result, pivotConfig), t('Total')));
       } catch (err) {
         res.status(422).json({ error: (err as Error).message });
         return;
@@ -718,7 +730,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
     if (errors.length > 0) fail(errors);
     try {
       const result = await chartResultOf(report, input.params);
-      const svg = renderChartSvg(result, config);
+      const svg = renderChartSvg(result, config, await readersWords(req));
       res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
       res.send(svg);
     } catch (err) {
@@ -771,7 +783,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
     const report = getReport(db, chart.report_id);
     try {
       const result = await chartResultOf(report, currentValues(report, chart.param_values));
-      const svg = renderChartSvg(result, chartConfigOf(chart));
+      const svg = renderChartSvg(result, chartConfigOf(chart), await readersWords(req));
       res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
       res.send(svg);
     } catch (err) {

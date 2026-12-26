@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type Database from 'better-sqlite3';
+import { fill, msg } from '../shared/i18n.js';
 import { egressFetch } from './egress.js';
 import { userPermissions, type OrgRow, type UserRow } from './identity.js';
 import type { Permission } from '../shared/types.js';
@@ -208,7 +209,7 @@ export interface AuthorizeRequest {
   scope: string;
 }
 
-/** Where a bad request goes: shown here (bad client or redirect), or back to the app with an error code. */
+/** Where a bad request goes: shown here (bad client or redirect; in English, the page translates it), or back to the app with an error code. */
 export type AuthorizeVerdict =
   | { ok: true; request: AuthorizeRequest }
   | { ok: false; show: string }
@@ -230,17 +231,17 @@ export async function checkAuthorizeRequest(
   const one = (name: string): string | null => (typeof query[name] === 'string' ? (query[name] as string) : null);
   const clientId = one('client_id');
   const redirectUri = one('redirect_uri');
-  if (!clientId) return { ok: false, show: 'Die App hat sich nicht ausgewiesen (client_id fehlt).' };
+  if (!clientId) return { ok: false, show: msg('The app did not say which one it is (client_id is missing).') };
   let client: OAuthClient;
   try {
     client = await ctx.resolveClient(clientId);
   } catch (err) {
-    return { ok: false, show: `Die App ist nicht prüfbar: ${(err as Error).message}` };
+    return { ok: false, show: fill(msg('The app cannot be checked: {reason}'), { reason: (err as Error).message }) };
   }
   // Exact match against the app's own list, before anything is sent anywhere:
   // an open redirect here would hand the code to whoever wrote the link.
   if (!redirectUri || !client.redirect_uris.includes(redirectUri)) {
-    return { ok: false, show: 'Die Rücksprungadresse gehört nicht zu dieser App.' };
+    return { ok: false, show: msg('The return address does not belong to this app.') };
   }
   const state = one('state');
   const back = (code: string, description: string): AuthorizeVerdict => ({ ok: false, redirect: errorRedirect(redirectUri, ctx.issuer, code, description, state) });

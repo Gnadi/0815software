@@ -20,6 +20,8 @@ import {
   type RateKind,
   type Vehicle,
 } from '../shared/expenses.js';
+import { defaultClaimTitle } from '../shared/claim-title.js';
+import { msg } from '../shared/i18n.js';
 import { parseRksv, rksvVatLines, RksvError } from '../shared/rksv.js';
 import { ibanProblem, isValidBic, maskIban, normalizeIban } from '../shared/iban.js';
 import type {
@@ -505,8 +507,11 @@ function localToday(db: Database.Database, now: number): string {
   return localDateOf(now, readTimerSettings(db).timezone);
 }
 
-const rateProblem = (kind: RateKind, country: string | null, date: string): string =>
-  `No ${country ? `${RATE_LABELS[kind].toLowerCase()} for ${country}` : RATE_LABELS[kind].toLowerCase()} is in force on ${date} — the office enters it under Settings → Rates`;
+function rateProblem(kind: RateKind, country: string | null, date: string): string {
+  // As the list of rates writes it, so that the reader's language finds it.
+  const rate = RATE_LABELS[kind];
+  return country ? msg(`No ${rate} for ${country} is in force on ${date} — the office enters it under Settings → Rates`) : msg(`No ${rate} is in force on ${date} — the office enters it under Settings → Rates`);
+}
 
 // ── Trips ───────────────────────────────────────────────────────────────
 
@@ -1201,7 +1206,8 @@ export function putReceiptFile(db: Database.Database, id: number, data: Buffer, 
     assertMayActFor(db, viewer, row.employee_id);
     assertUnlocked(db, 'receipt', id);
     if (data.length === 0) throw new DomainError(422, 'Validation failed', [{ field: 'file', message: 'The file is empty' }]);
-    if (data.length > MAX_RECEIPT_FILE_BYTES) throw new DomainError(413, `A receipt picture is at most ${MAX_RECEIPT_FILE_BYTES / 1024 / 1024} MB`);
+    const most = MAX_RECEIPT_FILE_BYTES / 1024 / 1024;
+    if (data.length > MAX_RECEIPT_FILE_BYTES) throw new DomainError(413, `A receipt picture is at most ${most} MB`);
     const type = sniffReceiptFile(data);
     if (!type) throw new DomainError(415, 'A receipt is a JPEG, PNG or WebP picture, or a PDF');
     const sha = createHash('sha256').update(data).digest('hex');
@@ -1513,7 +1519,7 @@ export function submitClaim(db: Database.Database, input: Record<string, unknown
 
     if (!title) {
       const dates = [...items.trips.map((t) => t.start_local.slice(0, 10)), ...items.mileage.map((m) => m.travel_date), ...items.receipts.map((r) => r.receipt_date)].sort();
-      title = dates[0] === dates.at(-1) ? `Expenses ${dates[0]}` : `Expenses ${dates[0]} – ${dates.at(-1)}`;
+      title = defaultClaimTitle(dates[0]!, dates.at(-1)!);
     }
     const number = nextNumber(db, localDateOf(now, tz).slice(0, 4));
     const at = nowIso();

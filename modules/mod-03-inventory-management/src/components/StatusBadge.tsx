@@ -1,11 +1,12 @@
 import type { PoStatus } from '../../shared/types';
+import { t } from '../i18n';
 
 const LABELS: Record<PoStatus, string> = {
-  draft: 'DRAFT',
-  ordered: 'ORDERED',
-  partially_received: 'PARTIAL',
-  received: 'RECEIVED',
-  closed: 'CLOSED',
+  draft: t('DRAFT'),
+  ordered: t('ORDERED'),
+  partially_received: t('PARTIAL'),
+  received: t('RECEIVED'),
+  closed: t('CLOSED'),
 };
 
 export function StatusBadge({ status }: { status: PoStatus }) {

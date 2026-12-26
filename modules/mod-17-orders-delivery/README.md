@@ -41,7 +41,8 @@ Local dev login: `admin` / `admin`.
 
 - `orders` — the confirmation: number, date, the customer as they ordered
   (a frozen copy, plus the identity they came with for PS-11), their own
-  order number, the offer it came from, and `open` / `cancelled`.
+  order number, the offer it came from, `open` / `cancelled`, and the
+  `language` its confirmation was written in (a delivery note has its own).
 - `order_lines` — what was ordered: quantity, unit price, line discount, VAT,
   and the MOD-03 article number (`sku`, null for a service).
 - `settings` — what the admin set on the Settings screen, and who.
@@ -157,6 +158,13 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `BUSINESS_TIMEZONE` | `Europe/Berlin` | IANA zone "today" is read in: order and delivery dates, the year a number counts in. An unknown zone stops the start |
 
 ## API
+
+The screens are in English and German, in the reader's language
+([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)). Order confirmation and delivery
+note follow `DEFAULT_LANGUAGE`; each keeps the language it was written in
+(`language` on its row), so a later change of the setting does not translate a
+paper the customer already has (`test/document-language.test.ts`). The history
+is kept in English and translated where it is shown.
 
 | Method & path | Level | Purpose |
 | --- | --- | --- |

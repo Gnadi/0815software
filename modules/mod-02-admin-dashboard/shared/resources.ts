@@ -1,9 +1,16 @@
+import { msg } from './i18n.js';
+
 /**
  * Declarative resource configuration — the single place where the data
  * model is defined. Tables, forms, filters, validation and CSV exports
  * are all derived from this file. To point the dashboard at your own
  * data model, edit the `resources` array below and re-run the seed
  * script (or let the server create empty tables on first start).
+ *
+ * The screens show the names below in the reader's language. Labels are found
+ * by themselves; a description, a hint and an option are marked `msg()`.
+ * `npm run messages -- --write` enters them in `shared/locales/`; what has no
+ * translation there is shown as it is written here.
  */
 
 /** `money` is an amount in euros, kept and sent as integer cents. */
@@ -46,7 +53,7 @@ export const resources: readonly ResourceDef[] = [
   {
     name: 'customers',
     label: 'Customers',
-    description: 'Companies and contacts you do business with.',
+    description: msg('Companies and contacts you do business with.'),
     fields: [
       { name: 'name', label: 'Name', type: 'text', required: true, maxLength: 120 },
       {
@@ -56,21 +63,21 @@ export const resources: readonly ResourceDef[] = [
         required: true,
         maxLength: 200,
         pattern: '^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$',
-        patternHint: 'must be a valid email address',
+        patternHint: msg('must be a valid email address'),
       },
       { name: 'company', label: 'Company', type: 'text', maxLength: 120 },
       {
         name: 'country',
         label: 'Country',
         type: 'select',
-        options: ['DE', 'AT', 'CH', 'FR', 'NL', 'US', 'OTHER'],
+        options: ['DE', 'AT', 'CH', 'FR', 'NL', 'US', msg('OTHER')],
       },
       {
         name: 'status',
         label: 'Status',
         type: 'select',
         required: true,
-        options: ['prospect', 'active', 'inactive'],
+        options: [msg('prospect'), msg('active'), msg('inactive')],
       },
       { name: 'signed_up', label: 'Signed up', type: 'date' },
     ],
@@ -78,7 +85,7 @@ export const resources: readonly ResourceDef[] = [
   {
     name: 'products',
     label: 'Products',
-    description: 'The catalogue: SKUs, pricing and stock levels.',
+    description: msg('The catalogue: SKUs, pricing and stock levels.'),
     fields: [
       {
         name: 'sku',
@@ -87,14 +94,14 @@ export const resources: readonly ResourceDef[] = [
         required: true,
         maxLength: 32,
         pattern: '^[A-Z0-9-]+$',
-        patternHint: 'uppercase letters, digits and dashes only',
+        patternHint: msg('uppercase letters, digits and dashes only'),
       },
       { name: 'name', label: 'Name', type: 'text', required: true, maxLength: 160 },
       {
         name: 'category',
         label: 'Category',
         type: 'select',
-        options: ['hardware', 'software', 'service', 'accessory'],
+        options: [msg('hardware'), msg('software'), msg('service'), msg('accessory')],
       },
       { name: 'price', label: 'Price (EUR)', type: 'money', required: true, min: 0 },
       { name: 'stock', label: 'Stock', type: 'number', required: true, min: 0 },
@@ -104,7 +111,7 @@ export const resources: readonly ResourceDef[] = [
   {
     name: 'orders',
     label: 'Orders',
-    description: 'Incoming orders with status and totals.',
+    description: msg('Incoming orders with status and totals.'),
     fields: [
       {
         name: 'order_no',
@@ -113,7 +120,7 @@ export const resources: readonly ResourceDef[] = [
         required: true,
         maxLength: 20,
         pattern: '^ORD-\\d{4,}$',
-        patternHint: 'format ORD-0000',
+        patternHint: msg('format ORD-0000'),
       },
       { name: 'customer', label: 'Customer', type: 'text', required: true, maxLength: 120 },
       { name: 'product', label: 'Product', type: 'text', required: true, maxLength: 160 },
@@ -124,7 +131,7 @@ export const resources: readonly ResourceDef[] = [
         label: 'Status',
         type: 'select',
         required: true,
-        options: ['pending', 'paid', 'shipped', 'cancelled'],
+        options: [msg('pending'), msg('paid'), msg('shipped'), msg('cancelled')],
       },
       { name: 'ordered_at', label: 'Ordered at', type: 'date' },
     ],
@@ -134,3 +141,6 @@ export const resources: readonly ResourceDef[] = [
 export function getResource(name: string): ResourceDef | undefined {
   return resources.find((r) => r.name === name);
 }
+
+/** One row of each, as the change log names it (shared/route-words.ts). */
+export const ONE_OF_EACH = [msg('Customer'), msg('Product'), msg('Order')];

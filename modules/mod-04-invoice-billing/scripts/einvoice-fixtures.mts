@@ -29,7 +29,7 @@ const withPdf = mode === 'pdf' || mode === 'matrix';
 mkdirSync(out, { recursive: true });
 
 /** The ZUGFeRD PDF/A of a model, laid out the way the API lays out an issued invoice. */
-function zugferdPdf(model: EInvoiceModel): Buffer {
+function zugferdPdf(model: EInvoiceModel, language = 'en'): Buffer {
   const totals = computeTotals(model.lines, model.line_rounding);
   // A cancellation is laid out from the cancelled invoice; a partial credit
   // note (-GS) from a live one carrying the credit note's lines.
@@ -48,7 +48,7 @@ function zugferdPdf(model: EInvoiceModel): Buffer {
     tax_exemption_category: model.exemption?.category ?? null, tax_exemption_reason: model.exemption?.reason ?? null,
     parties_frozen: true, line_rounding: model.line_rounding, cancelled_at: cancels ? `${model.issue_date}T00:00:00Z` : null,
     cancelled_on: cancels ? model.issue_date : null,
-    cancellation_reason: cancels ? 'Doppelt fakturiert' : null,
+    cancellation_reason: cancels ? 'Doppelt fakturiert' : null, language,
     lines: model.lines.map((l, i) => ({ ...l, unit: isUnitCode(l.unit) ? l.unit : DEFAULT_UNIT, id: i + 1, invoice_id: 1, net_cents: lineNetCents(l, model.line_rounding) })),
     vat_breakdown: totals.by_rate, payments: [], open_cents: totals.gross_cents,
     credited_cents: 0, credit_notes: [], creditable: [],
@@ -69,7 +69,11 @@ function zugferdPdf(model: EInvoiceModel): Buffer {
 
 for (const [name, model] of Object.entries(CASES)) {
   for (const profile of EINVOICE_PROFILES) writeFileSync(join(out, `${name}-${profile}.xml`), renderCii(model, profile));
-  if (withPdf) writeFileSync(join(out, `${name}-zugferd.pdf`), zugferdPdf(model));
+  if (withPdf) {
+    // In both languages of the module: other words on the page, the same file within.
+    writeFileSync(join(out, `${name}-zugferd.pdf`), zugferdPdf(model));
+    writeFileSync(join(out, `${name}-zugferd-de.pdf`), zugferdPdf(model, 'de'));
+  }
 }
 
 let matrixFiles = 0;

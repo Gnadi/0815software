@@ -3,6 +3,7 @@ import type { ActivityEvent, PeerSummary, Widget } from '../../shared/types';
 import type { SummaryList, SummaryTile } from '../../shared/summary';
 import type { CatalogueAction, CatalogueModule } from '../api';
 import { fmtDate, fmtDateTime } from '../when';
+import { t } from '../i18n';
 
 /**
  * What goes inside a widget's frame.
@@ -37,7 +38,7 @@ function Tile({ tile, onOpen }: { tile: SummaryTile; onOpen: () => void }) {
       {tile.unit && <span className="tile__unit mono">{tile.unit.toUpperCase()}</span>}
       {tile.href && (
         <button className="row__act mono" style={{ alignSelf: 'flex-start', marginTop: 6 }} onClick={onOpen}>
-          OPEN →
+          {t('OPEN →')}
         </button>
       )}
     </div>
@@ -57,7 +58,7 @@ function List({
 }) {
   const [running, setRunning] = useState<string | null>(null);
 
-  if (list.items.length === 0) return <p className="widget__stale mono">NOTHING HERE</p>;
+  if (list.items.length === 0) return <p className="widget__stale mono">{t('NOTHING HERE')}</p>;
 
   return (
     <div className="rows">
@@ -107,15 +108,15 @@ export function WidgetBody({
 }: Props) {
   if (widget.kind === 'activity') {
     if (!activityConfigured && activity.length === 0) {
-      return <Unavailable reason="PS-07 Audit Log is not configured for this stack, so there is no activity to show." />;
+      return <Unavailable reason={t('PS-07 Audit Log is not configured for this stack, so there is no activity to show.')} />;
     }
     // PS-07 gates reads behind a principal, and this board holds one only while
     // it is being used. An expired one reads as an empty log, which is the one
     // thing this widget must never claim on someone else's behalf.
     if (!activityReadable) {
-      return <Unavailable reason="This board no longer holds the sign-in it reads the audit trail with. Sign in again to see activity." />;
+      return <Unavailable reason={t('This board no longer holds the sign-in it reads the audit trail with. Sign in again to see activity.')} />;
     }
-    if (activity.length === 0) return <p className="widget__stale mono">NOTHING RECORDED YET</p>;
+    if (activity.length === 0) return <p className="widget__stale mono">{t('NOTHING RECORDED YET')}</p>;
     return (
       <div className="rows">
         {activity.map((event) => (
@@ -137,7 +138,7 @@ export function WidgetBody({
   if (widget.kind === 'launcher') {
     const installed = [...modules.values()].filter((m) => m.configured);
     if (installed.length === 0) {
-      return <Unavailable reason="No modules are wired to this Workspace yet — set <MODULE>_URL to put them on the board." />;
+      return <Unavailable reason={t('No modules are wired to this Workspace yet — set <MODULE>_URL to put them on the board.')} />;
     }
     return (
       <div className="launcher">
@@ -146,7 +147,7 @@ export function WidgetBody({
             key={module.id}
             className="launcher__item"
             disabled={!module.embeddable && module.publicUrl === null}
-            title={module.embeddable ? 'Open inside the Workspace' : 'Open in a new tab'}
+            title={module.embeddable ? t('Open inside the Workspace') : t('Open in a new tab')}
             onClick={() => onOpen(module.id, '/')}
           >
             <span className="launcher__n mono">{module.n}</span>
@@ -161,36 +162,36 @@ export function WidgetBody({
   const moduleId = widget.module_id!;
   const module = modules.get(moduleId);
   if (!module?.configured) {
-    return <Unavailable reason={`${module?.label ?? moduleId} is not in this stack.`} />;
+    return <Unavailable reason={t('{label} is not in this stack.', { label: module?.label ?? moduleId })} />;
   }
 
   const peer = summaries.get(moduleId);
-  if (!peer) return <p className="widget__stale mono">LOADING…</p>;
+  if (!peer) return <p className="widget__stale mono">{t('LOADING…')}</p>;
   if (!peer.ok) return <Unavailable reason={`${module.label} ${peer.problem}.`} />;
 
   if (widget.kind === 'embed') {
     return (
       <div className="tile">
         <button className="btn" onClick={() => onOpen(moduleId, '/')}>
-          OPEN {module.label.toUpperCase()} →
+          {t('OPEN {label} →', { label: module.label.toUpperCase() })}
         </button>
       </div>
     );
   }
 
   if (widget.kind === 'tile') {
-    const tile = peer.summary.tiles.find((t) => t.key === widget.widget_key);
+    const tile = peer.summary.tiles.find((it) => it.key === widget.widget_key);
     if (!tile) {
       // The module is healthy but no longer offers this key — an upgrade
       // retired it. Saying so beats a blank card, and keeping the widget beats
       // deleting a layout on the module's behalf.
-      return <Unavailable reason={`${module.label} no longer offers “${widget.widget_key}”.`} />;
+      return <Unavailable reason={t('{label} no longer offers “{widget_key}”.', { label: module.label, widget_key: widget.widget_key })} />;
     }
     return <Tile tile={tile} onOpen={() => onOpen(moduleId, tile.href ?? '/')} />;
   }
 
   const list = peer.summary.lists.find((l) => l.key === widget.widget_key);
-  if (!list) return <Unavailable reason={`${module.label} no longer offers “${widget.widget_key}”.`} />;
+  if (!list) return <Unavailable reason={t('{label} no longer offers “{widget_key}”.', { label: module.label, widget_key: widget.widget_key })} />;
   return (
     <List
       list={list}

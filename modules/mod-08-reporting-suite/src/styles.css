@@ -747,6 +747,16 @@ textarea.sql-input {
 
 /* ── Responsive ──────────────────────────────────────────────────────── */
 @media (max-width: 900px) {
+  /* Beside five buttons a report's name has no room on a phone: they go below it. */
+  .reportcard {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .reportcard__actions {
+    flex-wrap: wrap;
+  }
+
   .shell {
     grid-template-columns: 1fr;
   }

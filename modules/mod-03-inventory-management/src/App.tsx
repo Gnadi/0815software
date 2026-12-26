@@ -3,6 +3,7 @@ import { AccessProvider, type AccessLevel } from './access';
 import type { Warehouse } from '../shared/types';
 import { api } from './api';
 import { AiApps } from './components/AiApps';
+import { LanguagePicker } from './components/LanguagePicker';
 import { ChangeLog } from './components/ChangeLog';
 import { Login } from './components/Login';
 import { ProductDetail } from './components/ProductDetail';
@@ -13,6 +14,7 @@ import { SitesView } from './components/SitesView';
 import { StockOverview } from './components/StockOverview';
 import { NotRunning, SignInAgain, useSession } from './session';
 import { useView, type Screens } from './view';
+import { t, verbatim } from './i18n';
 
 export type View =
   | { name: 'stock' }
@@ -25,12 +27,12 @@ export type View =
   | { name: 'changes' };
 
 const NAV: { view: View; label: string; manage?: true }[] = [
-  { view: { name: 'stock' }, label: 'Stock' },
-  { view: { name: 'products' }, label: 'Products' },
-  { view: { name: 'pos' }, label: 'Purchase Orders' },
-  { view: { name: 'sites' }, label: 'Warehouses & suppliers' },
-  { view: { name: 'ai' }, label: 'AI apps' },
-  { view: { name: 'changes' }, label: 'Change log', manage: true },
+  { view: { name: 'stock' }, label: t('Stock') },
+  { view: { name: 'products' }, label: t('Products') },
+  { view: { name: 'pos' }, label: t('Purchase Orders') },
+  { view: { name: 'sites' }, label: t('Warehouses & suppliers') },
+  { view: { name: 'ai' }, label: t('AI apps') },
+  { view: { name: 'changes' }, label: t('Change log'), manage: true },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
@@ -83,8 +85,8 @@ export function App() {
         </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
-            <span className="sidebar__num">MOD-03</span>
-            <span>INVENTORY MANAGEMENT</span>
+            <span className="sidebar__num">{verbatim('MOD-03')}</span>
+            <span>{t('INVENTORY MANAGEMENT')}</span>
           </div>
           <nav className="sidebar__nav">
             {NAV.filter((n) => !n.manage || access === 'manage').map(({ view: target, label }) => (
@@ -98,14 +100,15 @@ export function App() {
             ))}
           </nav>
           <div className="sidebar__foot mono">
-            <span>0815SOFTWARE · AGPL-3.0</span>
+            <span>{verbatim('0815SOFTWARE · AGPL-3.0')}</span>
+            <LanguagePicker />
             <button
               className="sidebar__logout mono"
               onClick={() => {
                 void session.signOut(api.logout);
               }}
             >
-              LOG OUT ↗
+              {t('LOG OUT ↗')}
             </button>
           </div>
         </aside>
