@@ -9,7 +9,7 @@ import {
   submitTimesheet,
   todayIso,
 } from './tracking.js';
-import { addEntitlement, createRequest, decideRequest } from './leave.js';
+import { addEntitlement, createRequest, decideRequest, workingDays } from './leave.js';
 import { addSchedule } from './schedules.js';
 import { createMilestone, moveTask, planTask } from './planning.js';
 import { addFlexEntry, flexAccount } from './flextime.js';
@@ -206,7 +206,12 @@ export function seed(db: Database.Database): void {
     const annaOff = createRequest(db, { employeeId: anna, type: 'vacation', ...weekOff(2), halfDay: false, note: 'Family visit' }, admin);
     decideRequest(db, annaOff.id, 'approved', null, admin);
     createRequest(db, { employeeId: bob, type: 'vacation', ...weekOff(3), halfDay: false, note: null }, admin);
-    createRequest(db, { employeeId: david, type: 'sick', startDate: addDays(lastWeek, 4), endDate: addDays(lastWeek, 4), halfDay: false, note: null }, admin);
+    // Last week's Friday — or the last working day before it: after Christmas or
+    // New Year on a Friday there is nothing to be absent from on that day, the
+    // request is refused, and a demo installation would not start for a week.
+    let sickDay = addDays(lastWeek, 4);
+    while (sickDay > lastWeek && workingDays(db, david, sickDay, sickDay) === 0) sickDay = addDays(sickDay, -1);
+    createRequest(db, { employeeId: david, type: 'sick', startDate: sickDay, endDate: sickDay, halfDay: false, note: null }, admin);
 
     // ── Expenses ───────────────────────────────────────────────────────
     // Anna's two days in Linz last week, waiting for a decision: the trip
