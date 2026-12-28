@@ -45,6 +45,11 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    ignore:
+      # Stays on its long-term release (deploy/third-party.Dockerfile): patches
+      # only. Move to the next one by hand; 3.13 is supported until 2027-07-31.
+      - dependency-name: 'prom/prometheus'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
     commit-message:
       prefix: 'Update'
 
